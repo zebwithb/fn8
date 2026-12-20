@@ -226,7 +226,10 @@ impl JobRowView {
         let focus_popup = popup.clone();
         let subscriptions = vec![
             cx.on_focus_in(&focus, window, move |this, _, cx| {
-                if !this.data.active && this.data.open {
+                if !this.data.open {
+                    return;
+                }
+                if !this.data.active {
                     let id = this.data.job.id;
                     let popup = focus_popup.clone();
                     // Defer to avoid re-entering `QueuePopup` if focus changed inside `shown`.
@@ -236,7 +239,11 @@ impl JobRowView {
                 }
                 cx.notify();
             }),
-            cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()),
+            cx.on_focus_out(&focus, window, |this, _, _, cx| {
+                if this.data.open {
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             data,
@@ -742,6 +749,8 @@ pub struct QueuePopup {
     /// Rows leaving with `queueRowOut` while motion is on.
     leaving: Vec<LeavingRow>,
     _leaving_timer: Option<Task<()>>,
+    /// Count of `QueuePopup::render` calls (for performance and closed-idle tests).
+    draws: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -763,6 +772,9 @@ impl QueuePopup {
         .into_iter()
         .map(|kind| {
             AppModel::observe_in(&model, kind, window, cx, |this: &mut Self, window, cx| {
+                if !this.open {
+                    return;
+                }
                 this.sync(true, window, cx);
             })
         })
@@ -787,6 +799,7 @@ impl QueuePopup {
             motion_gen: 0,
             leaving: Vec::new(),
             _leaving_timer: None,
+            draws: 0,
             _subscriptions: subscriptions,
         };
         popup.sync(false, window, cx);
@@ -841,6 +854,11 @@ impl QueuePopup {
     /// Count of `render` calls on the cached row of job `id` (for performance tests).
     pub fn row_draws(&self, id: u64, cx: &App) -> Option<u32> {
         self.rows.get(&id).map(|row| row.read(cx).draws)
+    }
+
+    /// Count of `render` calls on the popup container itself (for performance and idle tests).
+    pub fn popup_draws(&self) -> u32 {
+        self.draws
     }
 
     /// Synchronize rows and header state with `AppModel`. Notifies `QueuePopup` itself only
@@ -1027,6 +1045,9 @@ impl QueuePopup {
         self._leaving_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |popup, cx| {
+                if !popup.open {
+                    return;
+                }
                 let now = cx.background_executor().now();
                 let before = popup.leaving.len();
                 popup
@@ -1054,7 +1075,7 @@ impl QueuePopup {
     }
 
     fn set_active(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.active == Some(id) {
+        if !self.open || self.active == Some(id) {
             return;
         }
         self.active = Some(id);
@@ -1062,7 +1083,7 @@ impl QueuePopup {
     }
 
     fn move_active(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ordered.is_empty() {
+        if !self.open || self.ordered.is_empty() {
             return;
         }
         let current = self
@@ -1111,6 +1132,9 @@ impl QueuePopup {
     }
 
     fn open_job(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let Some(job) = self.job_by_id(id, cx) else {
             return;
         };
@@ -1130,6 +1154,9 @@ impl QueuePopup {
     }
 
     fn copy_job(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let Some(job) = self.job_by_id(id, cx) else {
             return;
         };
@@ -1142,9 +1169,14 @@ impl QueuePopup {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |popup, cx| match result {
-                Ok(()) => popup.mark_copied(id, cx),
-                Err(error) => popup.model.update(cx, |model, cx| model.fail(&error, cx)),
+            this.update(cx, |popup, cx| {
+                if !popup.open {
+                    return;
+                }
+                match result {
+                    Ok(()) => popup.mark_copied(id, cx),
+                    Err(error) => popup.model.update(cx, |model, cx| model.fail(&error, cx)),
+                }
             })
             .ok();
         })
@@ -1152,6 +1184,9 @@ impl QueuePopup {
     }
 
     fn mark_copied(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let prev = self.copied_id;
         self.copied_id = Some(id);
         self.copied_gen += 1;
@@ -1161,6 +1196,9 @@ impl QueuePopup {
         self._copied_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(theme::motion::CONFIRM).await;
             this.update(cx, |popup, cx| {
+                if !popup.open {
+                    return;
+                }
                 if popup.copied_gen == copied_gen {
                     let old = popup.copied_id.take();
                     popup.sync_copied_flag(old, cx);
@@ -1187,6 +1225,9 @@ impl QueuePopup {
     }
 
     fn open_job_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let Some(job) = self.job_by_id(id, cx) else {
             return;
         };
@@ -1198,6 +1239,9 @@ impl QueuePopup {
     }
 
     fn retry_job(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let Some(job) = self.job_by_id(id, cx) else {
             return;
         };
@@ -1213,19 +1257,24 @@ impl QueuePopup {
             .call(cx, move |app| app.retry_export_job(id));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update_in(cx, |popup, window, cx| match result {
-                Ok(new_id) => {
-                    if let Some(row) = popup.rows.get(&new_id).cloned() {
-                        popup.active = Some(new_id);
-                        popup.pending_retry = None;
-                        popup.sync_active_flags(cx);
-                        let handle = row.read(cx).focus_handle(cx);
-                        window.focus(&handle, cx);
-                    } else {
-                        popup.pending_retry = Some(new_id);
-                    }
+            this.update_in(cx, |popup, window, cx| {
+                if !popup.open {
+                    return;
                 }
-                Err(error) => tracing::warn!("retry export job failed: {error}"),
+                match result {
+                    Ok(new_id) => {
+                        if let Some(row) = popup.rows.get(&new_id).cloned() {
+                            popup.active = Some(new_id);
+                            popup.pending_retry = None;
+                            popup.sync_active_flags(cx);
+                            let handle = row.read(cx).focus_handle(cx);
+                            window.focus(&handle, cx);
+                        } else {
+                            popup.pending_retry = Some(new_id);
+                        }
+                    }
+                    Err(error) => tracing::warn!("retry export job failed: {error}"),
+                }
             })
             .ok();
         })
@@ -1233,6 +1282,9 @@ impl QueuePopup {
     }
 
     fn cancel_job(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         let Some(job) = self.job_by_id(id, cx) else {
             return;
         };
@@ -1246,6 +1298,9 @@ impl QueuePopup {
     }
 
     fn clear_finished(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         self.model
             .read(cx)
             .call(cx, |app| app.clear_finished_exports())
@@ -1253,6 +1308,9 @@ impl QueuePopup {
     }
 
     fn run_now(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         self.model
             .read(cx)
             .call(cx, |app| app.run_exports_now())
@@ -1351,6 +1409,7 @@ impl Focusable for QueuePopup {
 
 impl Render for QueuePopup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         let c = theme(cx).colors;
         let open = self.open;
         let model_out = self.model.clone();

@@ -1197,21 +1197,28 @@ fn twenty_row_queue_draws_only_the_running_row_on_10_percent_steps(cx: &mut Test
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 
+    let before_popup = popup.read_with(cx, |p, _| p.popup_draws());
     let before: Vec<u32> = (1..=20)
         .map(|id| popup.read_with(cx, |p, cx| p.row_draws(id, cx).expect("row")))
         .collect();
 
-    // Deliver 10 percent steps on job 1 (20%, 30%, ..., 100%, then 99% -> 10 distinct steps).
+    // Deliver 10 percent steps on job 1 (20%, 30%, ..., 100%).
     for step in [20, 30, 40, 50, 60, 70, 80, 90, 95, 100] {
         send_jobs(cx, &model, make_twenty(step));
     }
 
+    let after_popup = popup.read_with(cx, |p, _| p.popup_draws());
     let after: Vec<u32> = (1..=20)
         .map(|id| popup.read_with(cx, |p, cx| p.row_draws(id, cx).expect("row")))
         .collect();
 
+    let popup_delta = after_popup - before_popup;
     let running_delta = after[0] - before[0];
     let unchanged_deltas: Vec<u32> = (1..20).map(|i| after[i] - before[i]).collect();
+    println!(
+        "20-row 10-step draws: running={running_delta}, unchanged_max={}, popup={popup_delta}",
+        unchanged_deltas.iter().copied().max().unwrap_or(0)
+    );
     assert_eq!(
         running_delta, 10,
         "running row should draw once per percent step (before={}, after={})",
@@ -1221,6 +1228,146 @@ fn twenty_row_queue_draws_only_the_running_row_on_10_percent_steps(cx: &mut Test
         unchanged_deltas.iter().all(|&d| d == 0),
         "unchanged rows must draw 0 times during 10 percent steps: {unchanged_deltas:?}"
     );
+}
+
+#[gpui::test]
+fn closed_queue_ignores_events_and_draws_zero_frames(cx: &mut TestAppContext) {
+    // Part A: full AppView — closing the queue keeps it dormant across jobs/status/config events.
+    let (mock, model, app_view, window) = common::app(cx, Route::Library, false);
+    let initial = vec![make_job(
+        1,
+        r"C:\Users\Sam\Videos\fn8\Valorant\One.mp4",
+        JobKind::Export,
+        ExportOutput::Save,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Running {
+            done_ms: 5_000,
+            total_ms: 30_000,
+            step: None,
+        },
+    )];
+    send_jobs(window, &model, initial);
+    keys(window, "q");
+    assert!(model.read_with(window, |m, cx| m.popups(cx).queue));
+    keys(window, "escape");
+    assert!(!model.read_with(window, |m, cx| m.popups(cx).queue));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+
+    let focus_before = window.update(|window, cx| window.focused(cx));
+    let route_before = app_view.read_with(window, |v, _| v.route().clone());
+    let copied_before = mock.audit_log().copied_paths.len();
+    let folders_before = mock.audit_log().opened_folders.len();
+
+    // Send a burst of jobs & status updates while closed: nothing in the popup may act.
+    send_status(window, &model, Some(buffering_status(Some("Valorant"))));
+    send_jobs(
+        window,
+        &model,
+        vec![
+            make_job(
+                2,
+                r"C:\Users\Sam\Videos\fn8\Valorant\Two.mp4",
+                JobKind::Export,
+                ExportOutput::Save,
+                ExportTarget::Fit50Mb,
+                false,
+                ExportState::Queued,
+            ),
+            make_job(
+                3,
+                r"C:\Users\Sam\Videos\fn8\Valorant\Three.mp4",
+                JobKind::Subtitles,
+                ExportOutput::Save,
+                ExportTarget::Fit20Mb,
+                false,
+                ExportState::Cancelled,
+            ),
+        ],
+    );
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+
+    assert_eq!(window.update(|window, cx| window.focused(cx)), focus_before);
+    assert_eq!(
+        app_view.read_with(window, |v, _| v.route().clone()),
+        route_before
+    );
+    assert!(!model.read_with(window, |m, cx| m.popups(cx).queue));
+    assert_eq!(mock.audit_log().copied_paths.len(), copied_before);
+    assert_eq!(mock.audit_log().opened_folders.len(), folders_before);
+
+    // Part B: isolated kept QueuePopup — after `shown(false)`, events draw 0 frames and 0 renders.
+    let m = model.clone();
+    let a = app_view.clone();
+    let (harness, popup_cx) = cx.add_window_view(move |window, cx| {
+        let popup = cx.new(|cx| QueuePopup::new(m, a, window, cx));
+        popup.update(cx, |p, cx| p.shown(true, window, cx));
+        PopupHarness { popup }
+    });
+    popup_cx.simulate_accessibility_activation();
+    popup_cx.run_until_parked();
+    let popup = harness.read_with(popup_cx, |h, _| h.popup.clone());
+
+    popup_cx.update(|window, cx| {
+        popup.update(cx, |p, cx| p.shown(false, window, cx));
+    });
+    popup_cx.run_until_parked();
+
+    let frames_before = frame_number(popup_cx);
+    let popup_draws_before = popup.read_with(popup_cx, |p, _| p.popup_draws());
+    let row_draws_before = popup.read_with(popup_cx, |p, cx| p.row_draws(2, cx).unwrap_or(0));
+    let focus_isolated = popup_cx.update(|window, cx| window.focused(cx));
+
+    // Deliver jobs, status and config events while closed: must draw 0 frames.
+    send_jobs(
+        popup_cx,
+        &model,
+        vec![make_job(
+            99,
+            r"C:\Users\Sam\Videos\fn8\Valorant\NewWhileClosed.mp4",
+            JobKind::Export,
+            ExportOutput::Save,
+            ExportTarget::Fit20Mb,
+            false,
+            ExportState::Running {
+                done_ms: 15_000,
+                total_ms: 30_000,
+                step: None,
+            },
+        )],
+    );
+    send_status(popup_cx, &model, Some(buffering_status(Some("CS2"))));
+    popup_cx.executor().advance_clock(Duration::from_secs(2));
+    popup_cx.run_until_parked();
+
+    assert_eq!(
+        frame_number(popup_cx),
+        frames_before,
+        "closed kept QueuePopup must draw 0 frames on jobs/status events"
+    );
+    assert_eq!(
+        popup.read_with(popup_cx, |p, _| p.popup_draws()),
+        popup_draws_before
+    );
+    assert_eq!(
+        popup.read_with(popup_cx, |p, cx| p.row_draws(2, cx).unwrap_or(0)),
+        row_draws_before
+    );
+    assert_eq!(
+        popup_cx.update(|window, cx| window.focused(cx)),
+        focus_isolated
+    );
+    assert_eq!(mock.audit_log().copied_paths.len(), copied_before);
+    assert_eq!(mock.audit_log().opened_folders.len(), folders_before);
+
+    // Reopening catches up cleanly to the latest jobs (id 99).
+    popup_cx.update(|window, cx| {
+        popup.update(cx, |p, cx| p.shown(true, window, cx));
+    });
+    popup_cx.run_until_parked();
+    assert!(popup.read_with(popup_cx, |p, cx| p.row_draws(99, cx).is_some()));
 }
 
 // ---------- 8. Acceptance 3: idle open queue draws 0 frames in 10 s (with motion on) ----------
