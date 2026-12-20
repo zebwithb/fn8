@@ -61,7 +61,15 @@ pub struct Mark {
     kind: MarkKind,
     label: Option<SharedString>,
     stretch: bool,
+    empty: bool,
+    decorative: bool,
+    dim: bool,
+    large: bool,
 }
+
+/// The side of a large mark (`.size-meter-figure .mark`) and the side of its symbol.
+const LARGE_MARK: f32 = 28.0;
+const LARGE_MARK_ICON: f32 = 16.0;
 
 impl Mark {
     /// The mark of `kind`.
@@ -71,6 +79,10 @@ impl Mark {
             kind,
             label: None,
             stretch: false,
+            empty: false,
+            decorative: false,
+            dim: false,
+            large: false,
         }
     }
 
@@ -78,6 +90,32 @@ impl Mark {
     /// list names a mark `Blocks`, `May affect` or `Info`).
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// `true`: the look of a level with no finding (`.pc-level[data-count="0"] .mark`): an
+    /// empty frame in `--stroke-control` with the symbol in `--text-tertiary`, no fill.
+    pub fn empty(mut self, empty: bool) -> Self {
+        self.empty = empty;
+        self
+    }
+
+    /// A mark that only draws (no role and no name): the words next to it say the state.
+    pub fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self
+    }
+
+    /// `true`: the symbol in `--text-tertiary` (`.job[data-state="cancelled"] .mark`).
+    pub fn dim(mut self, dim: bool) -> Self {
+        self.dim = dim;
+        self
+    }
+
+    /// A mark of 28 px with a symbol of 16 px (`.size-meter-figure .mark`: the check or the
+    /// cross beside the predicted size of the export panel).
+    pub fn large(mut self) -> Self {
+        self.large = true;
         self
     }
 
@@ -93,15 +131,24 @@ impl RenderOnce for Mark {
         let c = theme(cx).colors;
         let (icon, name) = self.kind.parts();
         let (border, bg, fg) = match self.kind {
+            _ if self.empty => (c.stroke_control, None, c.text_tertiary),
             MarkKind::Fail | MarkKind::Error => (c.inv, Some(c.inv), c.on_inv),
             MarkKind::Warning => (c.mid, Some(c.mid), c.on_mid),
             MarkKind::Wait => (c.stroke_control, None, c.text_tertiary),
             _ => (c.stroke_control, None, c.text),
         };
+        let fg = if self.dim { c.text_tertiary } else { fg };
+        let (side, icon_side) = if self.large {
+            (LARGE_MARK, LARGE_MARK_ICON)
+        } else {
+            (20.0, 12.0)
+        };
         div()
             .id(self.id)
-            .role(Role::Image)
-            .aria_label(self.label.unwrap_or_else(|| name.into()))
+            .when(!self.decorative, |el| {
+                el.role(Role::Image)
+                    .aria_label(self.label.unwrap_or_else(|| name.into()))
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -116,10 +163,10 @@ impl RenderOnce for Mark {
                         .mr(px(size::SPACE_1))
                         .border_r(px(size::LINE))
                 } else {
-                    el.size(px(20.0)).border(px(size::LINE))
+                    el.size(px(side)).border(px(size::LINE))
                 }
             })
-            .child(Icon::new(icon, fg).size(12.0))
+            .child(Icon::new(icon, fg).size(icon_side))
     }
 }
 
@@ -134,6 +181,7 @@ pub struct InfoBar {
     tip: Option<SharedString>,
     tip_lines: Vec<SharedString>,
     actions: Vec<AnyElement>,
+    inert: bool,
 }
 
 impl InfoBar {
@@ -148,7 +196,15 @@ impl InfoBar {
             tip: None,
             tip_lines: Vec::new(),
             actions: Vec::new(),
+            inert: false,
         }
+    }
+
+    /// `true`: the help glyph only draws ([`Help::inert`]): an info bar in a popup that
+    /// closes (`Waiting` of the queue) keeps its look and has no Tab stop.
+    pub fn inert(mut self, inert: bool) -> Self {
+        self.inert = inert;
+        self
     }
 
     /// Data after the title, for example a path or a game.
@@ -226,7 +282,8 @@ impl RenderOnce for InfoBar {
                     self.tip.unwrap_or_default(),
                 )
                 .lines(self.tip_lines)
-                .end();
+                .end()
+                .inert(self.inert);
                 el.child(help)
             })
             .when(!self.actions.is_empty(), |el| {
