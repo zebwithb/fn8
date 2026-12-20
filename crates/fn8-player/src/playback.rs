@@ -71,6 +71,9 @@ pub struct Playback {
     current: Option<Shown>,
     pending: Option<VideoFrame>,
     retired: Vec<Arc<RenderImage>>,
+    /// True after [`Playback::release`] until the next seek: the frames of the decoder are
+    /// stale.
+    released: bool,
     shown: u64,
     dropped: u64,
 }
@@ -104,6 +107,7 @@ impl Playback {
             current: None,
             pending: None,
             retired: Vec::new(),
+            released: false,
             shown: 0,
             dropped: 0,
         };
@@ -150,6 +154,9 @@ impl Playback {
         }
         if self.position() >= self.info.duration - self.info.frame_seconds() / 2.0 {
             self.seek(0.0);
+        } else if self.released {
+            // After `release`, the frames of the decoder are stale: a new seek starts here.
+            self.seek(self.position());
         }
         self.playing = true;
         let position = self.position();
@@ -193,6 +200,7 @@ impl Playback {
     pub fn seek(&mut self, seconds: f64) {
         let seconds = seconds.clamp(0.0, self.info.duration);
         self.generation += 1;
+        self.released = false;
         self.pending = None;
         // The frames in the queue belong to the old position.
         while self.decoder.frames.try_recv().is_ok() {}
@@ -372,6 +380,36 @@ impl Playback {
     /// window must drop them from the image atlas of the GPU (`App::drop_image`).
     pub fn take_retired(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.retired)
+    }
+
+    /// Pauses and gives back each picture that the player holds: the picture on the screen,
+    /// the next picture, the pictures in the queue of the decoder, and the pictures that left
+    /// the screen and wait for their drop. The window must drop each of them from the image
+    /// atlas of the GPU (`App::drop_image`); [`crate::Player::release_pictures`] does that.
+    ///
+    /// After the call the player holds no picture and takes none from the decoder: a frame
+    /// that the decoder still sends is stale. The next [`Playback::seek`] or
+    /// [`Playback::play`] brings a picture back.
+    pub fn release(&mut self) -> Vec<Arc<RenderImage>> {
+        self.pause();
+        // A new generation with no seek: each frame on its way from the decoder is stale.
+        self.generation += 1;
+        self.released = true;
+        let mut pictures = std::mem::take(&mut self.retired);
+        pictures.extend(self.current.take().map(|shown| shown.frame.image));
+        pictures.extend(self.pending.take().map(|frame| frame.image));
+        pictures.extend(self.decoder.frames.try_iter().map(|frame| frame.image));
+        pictures
+    }
+
+    /// The pictures that the player holds: on the screen, next, waiting for their drop, and
+    /// in the queue of the decoder.
+    #[cfg(test)]
+    pub(crate) fn held_pictures(&self) -> usize {
+        self.retired.len()
+            + usize::from(self.current.is_some())
+            + usize::from(self.pending.is_some())
+            + self.decoder.frames.len()
     }
 
     /// The counts since the player opened.

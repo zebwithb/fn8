@@ -8,18 +8,20 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, IntoElement, Render, RenderImage, TestAppContext, Window};
+use gpui::{
+    Context, Entity, IntoElement, Render, RenderImage, TestAppContext, VisualTestContext, Window,
+};
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 
 use crate::clock::manual::ManualTime;
 use crate::clock::{Monotonic, TimeSource};
-use crate::media::{Scaler, VideoDecoder};
+use crate::media::{Scaler, VideoDecoder, open_input};
 use crate::picture;
 use crate::sound::SoundFormat;
 use crate::sound::fake::{FakeOutput, Log, MarkSource};
 use crate::testclip::{self, ClipSpec, TestCodec};
-use crate::{Playback, Player, video};
+use crate::{Playback, Player, probe, video};
 
 /// The folder of the test clips (gitignored).
 fn clip_dir() -> PathBuf {
@@ -498,6 +500,261 @@ fn the_element_lets_each_old_picture_go() {
     assert!(
         draws_without_change <= 2,
         "{draws_without_change} frames of the window showed no new picture"
+    );
+}
+
+/// A new copy of the small H.264 test clip for a test that renames and deletes it:
+/// `<name>.mp4` in the folder `moved` of the test clips. Returns the copy and the name that
+/// it moves to.
+fn clip_copy(name: &str) -> (PathBuf, PathBuf) {
+    let source = small(TestCodec::H264, 10);
+    let dir = clip_dir().join("moved");
+    std::fs::create_dir_all(&dir).expect("make the folder of the copies");
+    let copy = dir.join(format!("{name}.mp4"));
+    let moved = dir.join(format!("{name}-kept.mp4"));
+    for old in [&copy, &moved] {
+        match std::fs::remove_file(old) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("remove the old copy {}: {e}", old.display()),
+        }
+    }
+    std::fs::copy(&source, &copy).expect("copy the test clip");
+    (copy, moved)
+}
+
+/// Plays `frames` frames on the manual clock: the clock moves 1 frame, the decoder settles,
+/// and the picture takes the frame that is due.
+fn play_frames(p: &mut Playback, time: &ManualTime, frames: usize) {
+    for _ in 0..frames {
+        time.advance(FRAME);
+        p.settle();
+        p.advance();
+        p.image();
+    }
+}
+
+/// The picture of `p` is the frame of its time in `frames` (the reference of the clip), to
+/// the pixel.
+fn assert_reference(p: &Playback, frames: &[(f64, u64)], what: &str) {
+    let time = p.image_time().expect("a picture");
+    let image = p.current_image().expect("a picture");
+    let (want_time, want_hash) = frame_at(frames, time);
+    assert!(
+        (want_time - time).abs() < 1e-6,
+        "{what}: {time:.4} s is no frame time"
+    );
+    assert_eq!(
+        image_hash(&image),
+        want_hash,
+        "{what}: the pixels of {time:.4} s"
+    );
+}
+
+/// WP-GP16 acceptance 1 and 2: a rename of the clip succeeds while a player reads it, the
+/// player decodes 30 more frames and seeks in the moved file, and a delete succeeds while
+/// the player is still open. With `playing`, the rename comes while the clip plays and the
+/// decoder thread works.
+fn check_rename_and_delete(name: &str, playing: bool) {
+    let (path, moved) = clip_copy(name);
+    let time = Arc::new(ManualTime::default());
+    let mut p = Playback::open_with(&path, (320, 180), time.clone()).unwrap();
+    let frames = reference(&small(TestCodec::H264, 10), p.picture_size());
+    settle_frame(&mut p);
+    if playing {
+        p.play();
+        play_frames(&mut p, &time, 10);
+        // The decoder decodes the next frame while the clip is renamed.
+        time.advance(FRAME);
+        p.advance();
+        p.image();
+    }
+    assert!(p.stats().decoded >= 1, "the player decoded a frame");
+
+    std::fs::rename(&path, &moved).expect("rename a clip that an open player reads");
+    assert!(
+        !path.exists() && moved.exists(),
+        "the clip has its new name"
+    );
+
+    let decoded = p.stats().decoded;
+    let shown = p.image_time().expect("a picture");
+    p.play();
+    // The queue of the decoder holds up to 3 frames that it decoded before the rename, so the
+    // picture moves 33 frames.
+    play_frames(&mut p, &time, 33);
+    assert!(
+        p.stats().decoded >= decoded + 30,
+        "{} frames decoded after the rename",
+        p.stats().decoded - decoded
+    );
+    let now = p.image_time().expect("a picture");
+    assert!(
+        now >= shown + 32.5 * FRAME,
+        "the picture moved from {shown:.4} s to {now:.4} s in 33 frames"
+    );
+    assert_reference(&p, &frames, "33 frames after the rename");
+
+    // The seek reads the index and the data of the moved file.
+    p.seek(2.5);
+    settle_frame(&mut p);
+    let at = p.image_time().expect("a picture");
+    assert!((at - 2.5).abs() < 1e-6, "the seek to 2.5 s shows {at:.4} s");
+    assert_reference(&p, &frames, "the seek after the rename");
+
+    std::fs::remove_file(&moved).expect("delete a clip that an open player reads");
+    // Windows keeps the data until the last handle closes: the player goes on.
+    p.seek(7.25);
+    settle_frame(&mut p);
+    assert_reference(&p, &frames, "the seek after the delete");
+    play_frames(&mut p, &time, 10);
+    assert_reference(&p, &frames, "10 frames after the delete");
+    p.pause();
+    drop(p);
+    assert!(!moved.exists(), "the clip is gone after the player closed");
+}
+
+/// WP-GP16 acceptance 1: a paused player that decoded a frame lets the clip go.
+#[test]
+fn a_paused_player_lets_its_clip_move_and_go() {
+    check_rename_and_delete("paused", false);
+}
+
+/// WP-GP16 acceptance 2: a playing player lets the clip go while its decoder thread works.
+#[test]
+fn a_playing_player_lets_its_clip_move_and_go() {
+    check_rename_and_delete("playing", true);
+}
+
+/// WP-GP16 acceptance 3: `probe` works beside an open player, and neither blocks a rename:
+/// also not an input of `probe` that is still open.
+#[test]
+fn probe_beside_an_open_player_lets_the_clip_move() {
+    let (path, moved) = clip_copy("probe");
+    let mut p = Playback::open(&path, (320, 180)).unwrap();
+    settle_frame(&mut p);
+    let info = probe(&path).expect("probe beside an open player");
+    assert_eq!(&info, p.info(), "probe and the player read the same facts");
+    // The input that `probe` opens, held open as a probe in progress.
+    let input = open_input(&path).expect("open the clip a third time");
+    std::fs::rename(&path, &moved).expect("rename beside a player and a probe");
+    drop(input);
+    assert_eq!(probe(&moved).expect("probe the moved clip"), info);
+    p.seek(5.0);
+    settle_frame(&mut p);
+    let at = p.image_time().expect("a picture");
+    assert!((at - 5.0).abs() < 1e-6, "the seek to 5.0 s shows {at:.4} s");
+    std::fs::remove_file(&moved).expect("delete beside an open player");
+    drop(p);
+    assert!(!moved.exists(), "the clip is gone after the player closed");
+}
+
+/// An open that fails frees its I/O context and closes the file: after a failed `probe` and
+/// a failed `Playback::open`, an open of the file that shares nothing succeeds. A file that is
+/// no clip fails in the open of FFmpeg, the first 4 KB of a clip fail later.
+#[cfg(windows)]
+#[test]
+fn a_failed_open_closes_the_file() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let dir = clip_dir().join("moved");
+    std::fs::create_dir_all(&dir).expect("make the folder of the copies");
+    let clip = std::fs::read(small(TestCodec::H264, 10)).expect("read the test clip");
+    for (name, bytes) in [
+        ("not-a-clip.mp4", b"not a clip".as_slice()),
+        ("part-of-a-clip.mp4", &clip[..4096]),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).expect("write the file");
+        assert!(probe(&path).is_err(), "{name}: probe");
+        assert!(Playback::open(&path, (320, 180)).is_err(), "{name}: open");
+        let alone = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path);
+        assert!(alone.is_ok(), "{name}: a handle is still open: {alone:?}");
+        drop(alone);
+        std::fs::remove_file(&path).expect("delete the file");
+    }
+}
+
+/// The picture of `player` on the screen, if any.
+fn picture_of(player: &Entity<Player>, cx: &mut VisualTestContext) -> Option<Arc<RenderImage>> {
+    player.read_with(cx, |p, _| p.playback().current_image())
+}
+
+/// True when the image atlas of the window holds `image`.
+fn in_atlas(image: &RenderImage, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.has_image_atlas_entry(image))
+}
+
+/// WP-GP16 acceptance 4, on the test platform of GPUI (its headless atlas, no GPU): after
+/// `release_pictures` the player holds 0 pictures, and after the next frame of the window
+/// the atlas holds no picture that the player gave GPUI: not the picture on the screen and
+/// not a picture that waits for its drop. The test holds each picture, so only a drop
+/// removes it from the atlas (GPUI also clears a picture whose last handle went).
+#[test]
+fn release_pictures_leaves_no_picture_in_the_atlas() {
+    let path = small(TestCodec::H264, 10);
+    let time = Arc::new(ManualTime::default());
+    let playback = Playback::open_with(&path, (320, 180), time.clone()).unwrap();
+    let mut cx = TestAppContext::single();
+    let (host, cx) = cx.add_window_view(|window, cx| Host {
+        player: Player::with_playback(playback, window, cx),
+    });
+    let player = host.read_with(cx, |h, _| h.player.clone());
+    player.read_with(cx, |p, _| p.playback().settle());
+    cx.run_until_parked();
+    let mut drawn: Vec<Arc<RenderImage>> = Vec::new();
+    drawn.extend(picture_of(&player, cx));
+    player.update(cx, |p, cx| p.play(cx));
+    cx.run_until_parked();
+    for _ in 0..10 {
+        time.advance(FRAME);
+        player.read_with(cx, |p, _| p.playback().settle());
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+        if let Some(image) = picture_of(&player, cx)
+            && !drawn.iter().any(|d| Arc::ptr_eq(d, &image))
+        {
+            drawn.push(image);
+        }
+    }
+    player.update(cx, |p, cx| p.pause(cx));
+    cx.run_until_parked();
+    assert!(drawn.len() >= 8, "{} pictures drawn", drawn.len());
+    let on_screen = picture_of(&player, cx).expect("a picture on the screen");
+    assert!(
+        in_atlas(&on_screen, cx),
+        "the picture on the screen is in the atlas"
+    );
+
+    // A seek with no draw: the picture of the screen waits for its drop, the new one is next.
+    // No draw runs until the executor of the test runs.
+    player.update(cx, |p, _| {
+        p.playback_mut().seek(5.0);
+        p.playback().settle();
+        p.playback_mut().advance();
+    });
+    let next = picture_of(&player, cx).expect("the picture of the seek");
+    assert!(!Arc::ptr_eq(&next, &on_screen));
+    assert!(
+        in_atlas(&on_screen, cx),
+        "the picture that waits for its drop is in the atlas"
+    );
+
+    cx.update(|window, cx| player.update(cx, |p, cx| p.release_pictures(window, cx)));
+    let held = player.read_with(cx, |p, _| p.playback().held_pictures());
+    assert_eq!(held, 0, "pictures held after release_pictures");
+    // GPUI removes the picture of the last frame when the window draws its next frame.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let left = drawn.iter().filter(|image| in_atlas(image, cx)).count();
+    assert_eq!(left, 0, "pictures of the player left in the atlas");
+    assert!(
+        picture_of(&player, cx).is_none(),
+        "the next frame drew no picture"
     );
 }
 

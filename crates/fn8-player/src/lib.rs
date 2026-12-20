@@ -19,11 +19,13 @@
 //! - [`Player`] (a GPUI entity): `Player::open(path, area, window, cx) -> Result<Entity<Player>>`,
 //!   `play`, `pause`, `toggle`, `seek(seconds)`, `set_rate(rate)`, `position`, `duration`,
 //!   `is_playing`, `rate`, `image_time`, `info`, `stats` (with `PlayStats::dropped`),
-//!   `set_sound(source, output)`, `clear_sound`.
+//!   `set_sound(source, output)`, `clear_sound`, and `release_pictures(window, cx)`, which a
+//!   screen calls just before it drops the player (WP-GP16).
 //! - [`video`]`(&player)`: the element ([`Video`], `Styled`). It fills its parent by default.
 //! - The editor skips a removed part and sets the speed of each part with `seek` and
 //!   `set_rate`, as `ui/src/lib/player.ts` does; the player itself knows no edits.
 //! - [`Playback`]: the same player with no window, for logic and tests; [`Player`] owns one.
+//!   `Playback::release` gives back the pictures that `release_pictures` drops.
 //! - [`SoundSource`] (the app implements it), [`SoundOutput`] and [`SoundStream`] (a device),
 //!   [`WasapiOutput`] (the default device of Windows), [`SoundFormat`].
 //! - [`probe`], [`ClipInfo`], [`VideoCodec`], [`fit`] (the size of the decoded picture).
@@ -33,6 +35,8 @@
 //! - Decode on the CPU, on a thread of the player, never on the thread of the window. No
 //!   Direct3D video code (`docs/workplan/COMMON.md` section 2.10).
 //! - A frame that the window no longer shows leaves the memory of the GPU at once.
+//! - No handle of the player blocks a rename or a delete of the clip file: the player reads
+//!   the clip with read, write and delete sharing (WP-GP16).
 //! - A paused or hidden player uses no CPU time and draws no frame.
 //! - No sound in a test: an output stream opens in a test only when `FN8_ALLOW_AUDIO_RENDER`
 //!   is `1`.

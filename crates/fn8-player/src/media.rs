@@ -5,12 +5,18 @@
 //! that the game uses.
 
 use std::ffi::{CString, c_int};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr;
+use std::sync::Arc;
 
 use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVCodecRef};
-use rsmpeg::avformat::AVFormatContextInput;
-use rsmpeg::avutil::AVFrame;
+use rsmpeg::avformat::{
+    AVFormatContextInput, AVIOContextContainer, AVIOContextCustom, ReadPacketCallback, SeekCallback,
+};
+use rsmpeg::avutil::{AVFrame, AVMem};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
@@ -68,12 +74,118 @@ pub fn probe(path: &Path) -> Result<ClipInfo, PlayerError> {
     Ok(clip_info(&input, index))
 }
 
-fn open_input(path: &Path) -> Result<AVFormatContextInput, PlayerError> {
-    let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| PlayerError::Ffmpeg {
+/// Opens the clip at `path` for FFmpeg, with a file handle that lets the clip go.
+///
+/// The `file` protocol of FFmpeg opens the clip on Windows with `_wsopen` and `_SH_DENYNO`:
+/// read and write sharing, no delete sharing, and it has no option to change that. While a
+/// player reads the clip, a rename or a delete of the clip (the `Keep` and `Del` of the
+/// editor, the storage cap of the recorder) then fails with OS error 32. So the player opens
+/// the file itself, with read, write and delete sharing, and gives FFmpeg its own read and
+/// seek functions. After a rename the handle reads the same file on; after a delete Windows
+/// keeps the data until the last handle closes.
+pub(crate) fn open_input(path: &Path) -> Result<AVFormatContextInput, PlayerError> {
+    let url = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| PlayerError::Ffmpeg {
         what: "open the clip",
         detail: "the path contains a NUL byte".into(),
     })?;
-    AVFormatContextInput::open(&c).map_err(PlayerError::ffmpeg("open the clip"))
+    let file = Arc::new(open_shared(path).map_err(|e| PlayerError::Ffmpeg {
+        what: "open the clip",
+        detail: e.to_string(),
+    })?);
+    let reader = Arc::clone(&file);
+    let read: ReadPacketCallback = Box::new(move |_, buf| read_file(&reader, buf));
+    let seek: SeekCallback = Box::new(move |_, offset, whence| seek_file(&file, offset, whence));
+    // The buffer and the context belong to `io`. FFmpeg never frees an I/O context that the
+    // caller gives it (`AVFMT_FLAG_CUSTOM_IO`): when the open fails, `io` drops in the open
+    // and frees both; after the open, the input owns `io` and frees it after the close.
+    let io = AVIOContextCustom::alloc_context(
+        AVMem::new(IO_BUFFER),
+        false,
+        Vec::new(),
+        Some(read),
+        None,
+        Some(seek),
+    );
+    AVFormatContextInput::builder()
+        .url(&url)
+        .io_context(AVIOContextContainer::Custom(io))
+        .open()
+        .map_err(PlayerError::ffmpeg("open the clip"))
+}
+
+/// The size of the read buffer of FFmpeg: `IO_BUFFER_SIZE` of FFmpeg, as its `file`
+/// protocol uses.
+const IO_BUFFER: usize = 32 * 1024;
+
+/// Opens `path` to read, and lets other handles read, write, rename and delete it.
+#[cfg(windows)]
+fn open_shared(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    // `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` of `CreateFileW`.
+    const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_ALL)
+        .open(path)
+}
+
+/// Opens `path` to read. Other systems do not lock an open file.
+#[cfg(not(windows))]
+fn open_shared(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
+/// The read function of the I/O context: fills `buf` from the file. Returns the bytes read,
+/// `AVERROR_EOF` at the end, or `AVERROR(EIO)`. FFmpeg calls it through C, so it never
+/// unwinds: a panic becomes an error.
+fn read_file(file: &File, buf: &mut [u8]) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        // `&File` reads at the position of the handle; only this input uses the handle.
+        let mut handle = file;
+        loop {
+            match handle.read(buf) {
+                Ok(0) => return ffi::AVERROR_EOF,
+                // `buf` comes from a `c_int` length, so the count fits.
+                Ok(n) => return c_int::try_from(n).unwrap_or(c_int::MAX),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return ffi::AVERROR(ffi::EIO),
+            }
+        }
+    }))
+    .unwrap_or(ffi::AVERROR(ffi::EIO))
+}
+
+/// The seek function of the I/O context: `whence` is `SEEK_SET`, `SEEK_CUR` or `SEEK_END`
+/// (with `AVSEEK_FORCE` or not), or `AVSEEK_SIZE`, the question for the size of the file.
+/// Returns the new position or the size, or a negative error. It never unwinds.
+fn seek_file(file: &File, offset: i64, whence: c_int) -> i64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let whence = whence & !(ffi::AVSEEK_FORCE as c_int);
+        let io_error = i64::from(ffi::AVERROR(ffi::EIO));
+        if whence == ffi::AVSEEK_SIZE as c_int {
+            return file
+                .metadata()
+                .ok()
+                .and_then(|m| i64::try_from(m.len()).ok())
+                .unwrap_or(io_error);
+        }
+        let to = match u32::try_from(whence) {
+            Ok(ffi::SEEK_SET) => match u64::try_from(offset) {
+                Ok(offset) => SeekFrom::Start(offset),
+                Err(_) => return i64::from(ffi::AVERROR(ffi::EINVAL)),
+            },
+            Ok(ffi::SEEK_CUR) => SeekFrom::Current(offset),
+            Ok(ffi::SEEK_END) => SeekFrom::End(offset),
+            _ => return i64::from(ffi::AVERROR(ffi::EINVAL)),
+        };
+        let mut handle = file;
+        handle
+            .seek(to)
+            .ok()
+            .and_then(|p| i64::try_from(p).ok())
+            .unwrap_or(io_error)
+    }))
+    .unwrap_or(i64::from(ffi::AVERROR(ffi::EIO)))
 }
 
 fn video_stream(input: &AVFormatContextInput) -> Result<usize, PlayerError> {
