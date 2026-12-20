@@ -11,26 +11,25 @@
 //! is 1 commit, so 1 undo step. This part runs the orders of the keys `SplitLine` (Shift+Enter),
 //! `JoinLine` (J), `HideSpeaker` (H, Shift+H) and `MoveLine` (1 to 7).
 
-use std::path::Path;
 use std::rc::Rc;
 
-use fn8_types::edit::{ClipEdits, SubtitleLine, Subtitles};
+use fn8_types::edit::{ClipEdits, SubtitleLine, SubtitleStyle, Subtitles};
 use fn8_ui::types::{SpeakerChange, SpeakerEdit};
 use fn8_view::format::{clock, seconds};
 use fn8_view::speakers::{LineFilter, filtered_lines, next_of_speaker};
 use fn8_view::subtitles::{can_split_at, join_lines, remove_line, split_word_at};
 use gpui::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::state::RenamePlace;
+use super::state::{RenamePlace, SAVE_DELAY};
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState, Selection, SpeakerRename};
 use crate::icons::IconName;
-use crate::kit::{Button, Help, Segment, Segmented, StyleExt as _, data};
+use crate::kit::{Button, Help, Look, Segment, Segmented, StyleExt as _, data};
 use crate::model::{AppModel, PartKind, Snack, SnackAction};
-use crate::shell::{AppView, Route};
+use crate::shell::AppView;
 use crate::theme::{font, size, theme};
 
 /// The help of the cells of the speakers.
@@ -45,13 +44,11 @@ pub(super) fn own_name(model: &Entity<AppModel>, cx: &App) -> String {
         .map_or_else(|| "You".to_owned(), |c| c.subtitles.own_name.clone())
 }
 
-/// The editor shows the clip at `path` now: the route of the window is the editor of that
-/// clip. The shell keeps the views of the editor after the user leaves it, so an observer, a
-/// task or a reply of a part acts only while this is true.
-// CCR 5: `AppModel::editor_clip(&self) -> Option<&Path>` (the field that `set_editor_clip`
-// writes) gives the same answer with no read of the app view.
-pub(super) fn shows(app: &Entity<AppView>, path: &Path, cx: &App) -> bool {
-    matches!(app.read(cx).route(), Route::Editor { path: shown } if shown == path)
+/// The editor shows the clip of the same open as at the call: `open` is
+/// [`EditorState::opens`] at the call. The shell keeps the parts of the editor after the user
+/// leaves it, so a reply of a call acts only while this is true.
+pub(super) fn still_open(state: &EditorState, open: u64) -> bool {
+    state.shown() && state.opens() == open
 }
 
 /// The subtitles of the edits.
@@ -126,7 +123,8 @@ pub(super) fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut A
 /// One change of the speakers (`changeSpeakers`, the command `edit_speakers`): the engine gives
 /// the new edits and the line to select, and the state commits them as 1 undo step (`key`:
 /// changes with the same key in a short time make 1 step). An answer for edits that changed in
-/// the meantime (another edit, another clip) is dropped (`None`).
+/// the meantime (another edit, another clip), or that comes after the user left the editor, is
+/// dropped (`None`).
 pub(super) fn change_speakers(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -144,6 +142,7 @@ pub(super) fn change_speakers(
     ) else {
         return Task::ready(None);
     };
+    let open = state.read(cx).opens();
     let sent = before.clone();
     let task = model
         .read(cx)
@@ -151,7 +150,7 @@ pub(super) fn change_speakers(
     let state = state.clone();
     cx.spawn(async move |cx| match task.await {
         Ok(edit) => state.update(cx, |state, cx| {
-            if state.edits() != Some(&before) {
+            if !still_open(state, open) || state.edits() != Some(&before) {
                 return None;
             }
             state.commit(Some(edit.edits.clone()), key.as_deref(), cx);
@@ -164,11 +163,21 @@ pub(super) fn change_speakers(
     })
 }
 
+/// The line after line `index` in `listed` (the lines of the filter): the first line of the
+/// list when `index` is not in it (`listed[listed.indexOf(index) + 1]` of `moveLineTo`).
+fn next_listed(listed: &[usize], index: usize) -> Option<usize> {
+    let at = listed
+        .iter()
+        .position(|&i| i == index)
+        .map_or(0, |at| at + 1);
+    listed.get(at).copied()
+}
+
 /// The key or the cell of a speaker, or the drop of a bar in a speaker lane (`moveLineTo`, spec
 /// section 22.7): line `index` (`None`: the selected line) goes to speaker `number`. The first
 /// free number makes a new speaker; the number of its own speaker makes the line sure; another
 /// number does nothing. The moved line is selected; with a filter of another speaker, the next
-/// line of the list is selected.
+/// line of the list is selected (the first line of the list for a line that it does not list).
 pub(super) fn move_line_to(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -196,11 +205,8 @@ pub(super) fn move_line_to(
         }
         let filter = state.line_filter();
         let listed = filtered_lines(Some(subtitles), filter);
-        let next = listed
-            .iter()
-            .position(|&i| i == index)
-            .and_then(|at| listed.get(at + 1))
-            .and_then(|&i| subtitles.lines.get(i))
+        let next = next_listed(&listed, index)
+            .and_then(|i| subtitles.lines.get(i))
             .map(|l| (l.start_ms, l.speaker, l.text()));
         (index, filter, next)
     };
@@ -499,28 +505,77 @@ pub fn start_rename(state: &Entity<EditorState>, place: RenamePlace, cx: &mut Ap
     });
 }
 
+/// A right click on the lane of speaker `number` (`SubtitlesPanel.svelte` line 471): the speaker
+/// is the current speaker, and its `More` menu opens, also when it is open already (for this
+/// or another speaker). The tab `Subtitles` opens the menu at its next frame
+/// ([`super::subtitles::SubtitlesPart`] follows [`EditorEvent::SpeakerMenu`]).
+pub fn open_speaker_menu(state: &Entity<EditorState>, number: u8, cx: &mut App) {
+    choose_speaker(state, number, cx);
+    state.update(cx, |state, cx| {
+        state.set_speaker_menu(false, cx);
+        state.set_speaker_menu(true, cx);
+    });
+}
+
 /// A change of the style (`changeStyle`): it applies to this clip at once as 1 undo step
-/// (`key`: changes with the same key in a short time make 1 step), and it is the style of the
-/// next new subtitles (`ui.subtitle_style`, spec section 18.8 rule 8). The model writes the
-/// config after the last change.
+/// (`key`: changes with the same key in a short time make 1 step). Returns the new style: it is
+/// the style of the next new subtitles, which the part writes with a [`StyleWrite`].
 pub fn change_style(
-    model: &Entity<AppModel>,
     state: &Entity<EditorState>,
-    patch: impl FnOnce(&mut fn8_types::edit::SubtitleStyle),
+    patch: impl FnOnce(&mut SubtitleStyle),
     key: Option<&str>,
     cx: &mut App,
-) {
-    let style = state.update(cx, |state, cx| {
+) -> Option<SubtitleStyle> {
+    state.update(cx, |state, cx| {
         let edits = state.edits()?;
         let mut style = edits.subtitles.as_ref()?.style.clone();
         patch(&mut style);
         let next = fn8_view::subtitles::set_style(edits, &style);
         state.commit(next, key, cx).then_some(style)
-    });
-    if let Some(style) = style {
-        model.update(cx, |model, cx| {
-            model.update_config(|c| c.ui.subtitle_style = Some(style), cx);
-        });
+    })
+}
+
+/// The write of the last style into the config (`ui.subtitle_style`, spec section 18.8 rule 8):
+/// 400 ms after the last change of the style (`rememberStyle` of `Editor.svelte`), so a drag of
+/// the position or a run of arrow keys writes the config once. The end of a drag and a leave of
+/// the editor write it at once ([`Self::write_now`]), so no style is lost.
+#[derive(Default)]
+pub struct StyleWrite {
+    pending: Option<SubtitleStyle>,
+    timer: Option<Task<()>>,
+}
+
+impl StyleWrite {
+    /// Remember `style`: the write waits [`SAVE_DELAY`] for a next change. `field` gives this
+    /// value of the view `V`.
+    pub fn remember<V: 'static>(
+        &mut self,
+        model: &Entity<AppModel>,
+        style: SubtitleStyle,
+        field: fn(&mut V) -> &mut StyleWrite,
+        cx: &mut Context<V>,
+    ) {
+        self.pending = Some(style);
+        let model = model.clone();
+        self.timer = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            view.update(cx, |view, cx| field(view).write(&model, cx))
+                .ok();
+        }));
+    }
+
+    /// Write the remembered style now (the end of a drag, a leave of the editor).
+    pub fn write_now(&mut self, model: &Entity<AppModel>, cx: &mut App) {
+        self.timer = None;
+        self.write(model, cx);
+    }
+
+    fn write(&mut self, model: &Entity<AppModel>, cx: &mut App) {
+        if let Some(style) = self.pending.take() {
+            model.update(cx, |model, cx| {
+                model.update_config(|c| c.ui.subtitle_style = Some(style), cx);
+            });
+        }
     }
 }
 
@@ -564,6 +619,12 @@ pub struct SpeakersPart {
     state: Entity<EditorState>,
     /// `Split` is on: the playhead moves it, so the row draws again only when it changes.
     can_split: bool,
+    /// The name of the owner that the cells show (`subtitles.own_name`): a write of another
+    /// value of the config draws nothing.
+    own: String,
+    /// The button of `Split` or `Join` that the left button presses now: it shows its pressed
+    /// look, because the press takes no focus (`render`).
+    pressed: Option<&'static str>,
     /// The count of the frames that the row drew (a test reads it).
     draws: u64,
     _subscriptions: Vec<Subscription>,
@@ -589,6 +650,7 @@ impl EditorPart for SpeakersPart {
                 | EditorEvent::Caret
                 | EditorEvent::Workspace
                 | EditorEvent::Clip => cx.notify(),
+                EditorEvent::Left => this.pressed = None,
                 _ => {}
             }),
             // A frame of the player moves the place of `Split`: the row draws again only when
@@ -604,13 +666,23 @@ impl EditorPart for SpeakersPart {
                     cx.notify();
                 }
             }),
-            AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
+            // The cells name the owner.
+            AppModel::observe(&model, PartKind::Config, cx, |this, cx| {
+                let own = own_name(&this.model, cx);
+                if own != this.own {
+                    this.own = own;
+                    cx.notify();
+                }
+            }),
         ];
+        let own = own_name(&model, cx);
         Self {
             model,
             _app: app,
             state,
             can_split: false,
+            own,
+            pressed: None,
             draws: 0,
             _subscriptions: subscriptions,
         }
@@ -621,6 +693,19 @@ impl SpeakersPart {
     /// The count of the frames that the row drew.
     pub fn draws(&self) -> u64 {
         self.draws
+    }
+
+    /// The button of `Split` or `Join` that the left button presses now (a test reads it).
+    pub fn pressed(&self) -> Option<&'static str> {
+        self.pressed
+    }
+
+    /// The left button pressed `Split` or `Join` (`Some`), or went up (`None`).
+    fn press(&mut self, button: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.pressed != button {
+            self.pressed = button;
+            cx.notify();
+        }
     }
 
     /// An order of a key of the editor (`onWindowKey` of `Editor.svelte`).
@@ -660,9 +745,43 @@ impl Render for SpeakersPart {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws += 1;
         let c = theme(cx).colors;
-        let own = own_name(&self.model, cx);
         let can_split = split_ready(self.state.read(cx), cx);
         self.can_split = can_split;
+        // `Split` and `Join` take no focus at a press (`onpointerdown={preventDefault}`,
+        // `Editor.svelte` lines 1905 and 1913): a typed line keeps its typing (spec section
+        // 18.9 rule 2), so `Split` splits at the caret. A press with no focus shows no active
+        // look in GPUI, so the part shows the pressed look itself until the button goes up.
+        let pressing = |id: &'static str, cx: &mut Context<Self>| {
+            div()
+                .capture_any_mouse_down(cx.listener(
+                    move |this, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        if event.button == MouseButton::Left {
+                            this.press(Some(id), cx);
+                        }
+                    },
+                ))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.press(None, cx)),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.press(None, cx)),
+                )
+        };
+        let (split_box, join_box) = (pressing("line-split", cx), pressing("line-join", cx));
+        // CCR 1: `Button::no_focus_press()` (the press takes no focus and keeps the active look)
+        // replaces `pressing`, `press` and this look of a press.
+        let look = |id: &str| {
+            if self.pressed == Some(id) {
+                Look::Press
+            } else {
+                Look::Rest
+            }
+        };
+        let (split_look, join_look) = (look("line-split"), look("line-join"));
+        let own = self.own.clone();
         let state = self.state.read(cx);
         // The root fills the box of its cache: the whole width, 1 row of controls.
         let row = div()
@@ -743,27 +862,29 @@ impl Render for SpeakersPart {
             None => "A clip has 7 speakers at most".into(),
         };
         row.child(
-            // `Split` and `Join` take no focus at a press (`onpointerdown={preventDefault}`,
-            // `Editor.svelte` lines 1905 and 1913): a typed line keeps its typing (spec
-            // section 18.9 rule 2), so `Split` splits at the caret.
             div()
                 .flex()
                 .items_center()
                 .gap(px(size::SPACE_2))
-                .capture_any_mouse_down(|_, window, _| window.prevent_default())
                 .child(
-                    Button::new("line-split", "Split")
-                        .hint("Shift+Enter")
-                        .title("Split this line at the caret (Shift+Enter)")
-                        .disabled(!can_split)
-                        .on_click(split),
+                    split_box.child(
+                        Button::new("line-split", "Split")
+                            .hint("Shift+Enter")
+                            .title("Split this line at the caret (Shift+Enter)")
+                            .look(split_look)
+                            .disabled(!can_split)
+                            .on_click(split),
+                    ),
                 )
                 .child(
-                    Button::new("line-join", "Join")
-                        .hint("J")
-                        .title("Join with the next line of this speaker (J)")
-                        .disabled(!can_join)
-                        .on_click(join),
+                    join_box.child(
+                        Button::new("line-join", "Join")
+                            .hint("J")
+                            .title("Join with the next line of this speaker (J)")
+                            .look(join_look)
+                            .disabled(!can_join)
+                            .on_click(join),
+                    ),
                 ),
         )
         .child(
@@ -815,5 +936,20 @@ impl Render for SpeakersPart {
                         .on_click(undo),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_after_a_moved_line_is_the_next_of_the_list_or_its_first() {
+        assert_eq!(next_listed(&[1, 3, 4], 3), Some(4));
+        assert_eq!(next_listed(&[1, 3, 4], 4), None);
+        // A line that the filter does not list: the first line of the list
+        // (`listed[listed.indexOf(index) + 1]` of `moveLineTo`).
+        assert_eq!(next_listed(&[1, 3, 4], 2), Some(1));
+        assert_eq!(next_listed(&[], 2), None);
     }
 }

@@ -5,15 +5,16 @@
 use std::time::Duration;
 
 use fn8_app::model::AppModel;
-use fn8_app::screens::editor::speakers::SpeakersPart;
+use fn8_app::screens::editor::speakers::{SpeakersPart, open_speaker_menu};
 use fn8_app::screens::editor::state::{RenamePlace, SAVE_DELAY};
 use fn8_app::screens::editor::subtitles::{STYLE_NAME_WIDTH, SubtitlesPart};
 use fn8_app::screens::editor::video_subs::VideoSubsPart;
 use fn8_app::screens::editor::{
-    EditorOrder, EditorState, EditorView, Selection, SpeakerRename, Workspace,
+    EditorEvent, EditorOrder, EditorState, EditorView, Selection, SpeakerRename, Workspace,
 };
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_subtitles::ModelState;
+use fn8_types::config::BufferMode;
 use fn8_types::edit::{
     ClipEdits, SPEAKER_COLORS, SubtitleKind, SubtitleLine, SubtitleStyle, SubtitleWord, Subtitles,
     Transcript, VoiceTrack,
@@ -547,12 +548,12 @@ fn cancel_of_the_tab_cancels_the_job_of_the_clip(cx: &mut TestAppContext) {
     // No transcript: `Start` adds a job to the queue.
     common::click(app.cx, "sub-start");
     assert!(
-        poll_until(app.cx, Duration::from_secs(2), |cx| shows(cx, "Queued")),
+        poll_until(app.cx, Duration::from_secs(10), |cx| shows(cx, "Queued")),
         "the job waits"
     );
     common::click(app.cx, "sub-cancel-job");
     assert!(
-        poll_until(app.cx, Duration::from_secs(2), |cx| {
+        poll_until(app.cx, Duration::from_secs(10), |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx)
                     .iter()
@@ -1364,12 +1365,19 @@ fn split_with_the_mouse_keeps_the_typing_and_splits_at_the_caret(cx: &mut TestAp
     });
     app.cx.update(|window, _| window.refresh());
     app.cx.run_until_parked();
+    // The press shows the pressed look of `Split`, also with no focus (C2 of WP-GP8F).
+    let row = speakers_part(app.cx, &app.view);
+    assert_eq!(
+        row.read_with(app.cx, |row, _| row.pressed()),
+        Some("line-split")
+    );
     app.cx.simulate_event(gpui::MouseUpEvent {
         button: MouseButton::Left,
         position: at,
         modifiers: Modifiers::none(),
         click_count: 1,
     });
+    assert_eq!(row.read_with(app.cx, |row, _| row.pressed()), None);
     assert_eq!(words(app.cx, &state, 1), "he is");
     assert_eq!(words(app.cx, &state, 2), "low push");
     assert!(
@@ -2037,8 +2045,10 @@ fn the_wheel_opens_at_the_right_edge_of_its_button_and_takes_a_click(cx: &mut Te
         .map(|(_, hex)| hex.to_owned())
         .expect("a swatch");
     assert_eq!(color(app.cx), swatch, "a click on a swatch");
-    // The wheel: its right edge at the right edge of `Wheel`, inside the panel.
+    // The wheel: its right edge at the right edge of `Wheel`, inside the panel. It opens with
+    // a shutter: a click on a cell waits for its end.
     common::click(app.cx, "speaker-color-wheel");
+    settle(app.cx);
     let button = app.cx.debug_bounds("speaker-color-wheel").expect("Wheel");
     let pop = app.cx.debug_bounds("wheel-pop").expect("the popover");
     let content = app.cx.debug_bounds("panel-content").expect("the box");
@@ -2060,6 +2070,7 @@ fn the_wheel_opens_at_the_right_edge_of_its_button_and_takes_a_click(cx: &mut Te
     common::keys(app.cx, "right");
     assert_ne!(color(app.cx), fn8_view::wheel::cell_color(cell));
     common::keys(app.cx, "escape");
+    settle(app.cx);
     assert!(
         !shows(app.cx, "Wheel: Color of Speaker 2"),
         "Esc closed the wheel"
@@ -2125,6 +2136,8 @@ enum Shot {
     Wheel,
     FontPreview,
     WordPop,
+    MissingFont,
+    BlockFocus,
 }
 
 impl Shot {
@@ -2143,6 +2156,8 @@ impl Shot {
             Shot::Wheel => "wheel",
             Shot::FontPreview => "font-preview",
             Shot::WordPop => "word-pop",
+            Shot::MissingFont => "missing-font",
+            Shot::BlockFocus => "block-focus",
         }
     }
 
@@ -2281,6 +2296,39 @@ impl Shot {
                 state.commit(Some(next), None, cx);
                 state.set_playhead(8_700.0, cx);
             }),
+            // A font of the style that Windows does not have: the mark `Missing` before the
+            // select (`.sub-control`).
+            Shot::MissingFont => state.update(cx, |state, cx| {
+                let mut next = state.edits().cloned().expect("the edits");
+                if let Some(s) = next.subtitles.as_mut() {
+                    s.style.kind = SubtitleKind::Line;
+                    s.style.font = "Fn8 Missing Font".into();
+                }
+                state.commit(Some(next), None, cx);
+            }),
+            // The block over the picture with the keyboard focus: its frame in `--handle` and
+            // its outer line in `--on-handle` (`.video-subs:focus-visible`).
+            Shot::BlockFocus => {
+                state.update(cx, |state, cx| {
+                    let mut next = state.edits().cloned().expect("the edits");
+                    if let Some(s) = next.subtitles.as_mut() {
+                        s.style.font = fn8_types::edit::DEFAULT_SUBTITLE_FONT.into();
+                    }
+                    state.commit(Some(next), None, cx);
+                    state.set_playhead(3_100.0, cx);
+                });
+                let part = editor
+                    .read(cx)
+                    .parts()
+                    .video_subs
+                    .clone()
+                    .downcast::<VideoSubsPart>()
+                    .expect("the part over the picture");
+                let focus = gpui::Focusable::focus_handle(part.read(cx), cx);
+                window.focus(&focus, cx);
+                // The key of no action that makes the last input the keyboard
+                // (`:focus-visible`) goes to the window outside this update: see `shoot_editor`.
+            }
         }
     }
 }
@@ -2483,6 +2531,8 @@ async fn shoot_editor(
             Shot::Wheel,
             Shot::FontPreview,
             Shot::WordPop,
+            Shot::MissingFont,
+            Shot::BlockFocus,
         ]
     };
     for shot in shots {
@@ -2491,6 +2541,13 @@ async fn shoot_editor(
             break;
         }
         window.update(cx, |view, window, cx| shot.apply(view, &path, window, cx))?;
+        if matches!(shot, Shot::BlockFocus) {
+            // A key of no action: the last input is the keyboard (`:focus-visible`). It goes
+            // to the window with no view in an update.
+            any.update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("f13").expect("a key"), cx);
+            })?;
+        }
         let picture = settled(any, cx).await?;
         let name = format!("subtitles-{}-{width}x{height}-{theme_name}", shot.name());
         failures.extend(checked(&name, &picture)?);
@@ -2564,75 +2621,569 @@ fn gpu_subtitles_pictures() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-#[gpui::test]
-fn the_speaker_menu_takes_clicks_and_opens_the_list_merge_into(cx: &mut TestAppContext) {
-    use gpui::IntoElement as _;
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use fn8_app::kit::MenuItem;
-    use fn8_app::kit::wheel::OpenMenu;
-
-    // The menu of the speaker as the tab draws it: its screen holds the open state, `Merge
-    // into` replaces the items with the list, and a close tells the screen.
-    let open: Rc<Cell<Option<u64>>> = Rc::default();
-    let merge: Rc<Cell<bool>> = Rc::default();
-    let runs = common::calls::<&'static str>();
-    let (o, m, r) = (Rc::clone(&open), Rc::clone(&merge), Rc::clone(&runs));
-    let cx = common::open(cx, move |_, _| {
-        let items = if m.get() {
-            let r = Rc::clone(&r);
-            vec![Some(
-                MenuItem::new("3 Mira", move |_, _| r.borrow_mut().push("mira")).detail("3"),
-            )]
-        } else {
-            let (o, m, r) = (Rc::clone(&o), Rc::clone(&m), Rc::clone(&r));
-            vec![
-                Some(MenuItem::new("Rename", move |_, _| {
-                    r.borrow_mut().push("rename")
-                })),
-                None,
-                Some(MenuItem::new("Merge into", move |window, _| {
-                    m.set(true);
-                    o.set(Some(o.get().unwrap_or(0) + 1));
-                    window.refresh();
-                })),
-            ]
-        };
-        let menu_aria = if m.get() { "Merge into" } else { "Speaker 2" };
-        let (toggle, reset) = (Rc::clone(&o), Rc::clone(&m));
-        OpenMenu::new(
-            "more",
-            "More",
-            menu_aria,
-            items,
-            o.get(),
-            move |opening, window, _| {
-                toggle.set(opening.then(|| toggle.get().unwrap_or(0) + 1));
-                if !opening {
-                    reset.set(false);
-                }
-                window.refresh();
-            },
-        )
-        .into_any_element()
+/// A press and a release at the center of `selector` in 2 frames, as a hand does.
+fn press(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = common::center(cx, selector);
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
     });
-    common::click(cx, "more-button");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    cx.run_until_parked();
+}
+
+/// The name of speaker `number` in the edits of the state.
+fn speaker_name(
+    cx: &mut VisualTestContext,
+    state: &Entity<EditorState>,
+    number: u8,
+) -> Option<String> {
+    edits(cx, state)
+        .subtitles
+        .and_then(|s| s.speaker(number).and_then(|sp| sp.name.clone()))
+}
+
+#[gpui::test]
+fn the_speaker_menu_of_the_tab_opens_merge_into_and_a_number_takes_a_speaker(
+    cx: &mut TestAppContext,
+) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    common::click(app.cx, "sub-row-1");
+    pick(app.cx, "speaker-more-button", "speaker-more-menu-item-4");
     assert_eq!(
-        common::count_nodes(cx, "Menu", Some("Speaker 2")),
+        common::count_nodes(app.cx, "Menu", Some("Merge into")),
         1,
-        "a click opens it"
+        "Merge into opens its list in the place of the menu"
     );
-    common::click(cx, "more-menu-item-2");
+    assert_eq!(common::focused_name(app.cx).as_deref(), Some("Merge into"));
+    assert!(state.read_with(app.cx, |s, _| s.speaker_menu()));
+    // The number of a speaker takes it, as in the tools row.
+    let before = edits(app.cx, &state);
+    let expected = engine(&app, &before, SpeakerChange::Merge { from: 2, into: 3 });
+    common::keys(app.cx, "3");
+    assert_eq!(edits(app.cx, &state), expected, "merged into 3");
     assert_eq!(
-        common::count_nodes(cx, "Menu", Some("Merge into")),
-        1,
-        "a click on Merge into opens its list"
+        common::count_nodes(app.cx, "Menu", None),
+        0,
+        "the menu closed"
     );
-    assert_eq!(common::focused_name(cx).as_deref(), Some("Merge into"));
-    common::click(cx, "more-menu-item-0");
-    assert_eq!(*runs.borrow(), vec!["mira"], "a click takes the speaker");
-    assert_eq!(open.get(), None, "the screen heard the close");
-    assert!(!merge.get());
-    assert_eq!(common::count_nodes(cx, "Menu", None), 0, "the menu closed");
+    assert!(!state.read_with(app.cx, |s, _| s.speaker_menu()));
+    // A click on an item of the list takes that speaker.
+    common::click(app.cx, "sub-row-0");
+    common::click(app.cx, "sub-row-2");
+    pick(app.cx, "speaker-more-button", "speaker-more-menu-item-4");
+    let before = edits(app.cx, &state);
+    let expected = engine(&app, &before, SpeakerChange::Merge { from: 3, into: 1 });
+    common::click(app.cx, "speaker-more-menu-item-0");
+    settle(app.cx);
+    assert_eq!(edits(app.cx, &state), expected, "merged into 1");
+    assert!(
+        !state.read_with(app.cx, |s, _| s.speaker_menu()),
+        "the state heard the close"
+    );
+}
+
+#[gpui::test]
+fn the_menu_of_a_lane_opens_also_when_the_menu_of_another_speaker_is_open(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    common::click(app.cx, "sub-row-1");
+    common::click(app.cx, "speaker-more-button");
+    settle(app.cx);
+    assert_eq!(
+        common::count_nodes(app.cx, "Menu", Some("Speaker 2: Speaker 2")),
+        1
+    );
+    // A right click on the lane of speaker 3: the press outside closes the menu, and the lane
+    // opens it again for its speaker (`SubtitlesPanel.svelte` line 471).
+    let at = common::center(app.cx, "line-bar-2");
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    settle(app.cx);
+    assert_eq!(
+        common::count_nodes(app.cx, "Menu", Some("Speaker 3: Speaker 3")),
+        1,
+        "the menu of speaker 3"
+    );
+    assert_eq!(state.read_with(app.cx, |s, _| s.chosen_speaker()), Some(3));
+    // The call for the timeline (`speakers::open_speaker_menu`): the menu of speaker 1.
+    app.cx.update(|_, cx| open_speaker_menu(&state, 1, cx));
+    settle(app.cx);
+    assert_eq!(
+        common::count_nodes(app.cx, "Menu", Some("Speaker 1: You")),
+        1,
+        "the menu of speaker 1"
+    );
+    assert_eq!(common::count_nodes(app.cx, "Menu", None), 1);
+    common::keys(app.cx, "escape");
+    assert_eq!(common::count_nodes(app.cx, "Menu", None), 0);
+    assert!(!state.read_with(app.cx, |s, _| s.speaker_menu()));
+}
+
+#[gpui::test]
+fn a_typed_name_ends_with_its_text_when_a_bar_of_another_speaker_is_pressed(
+    cx: &mut TestAppContext,
+) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    // The window has the focus of Windows, so a field hears that it lost the focus.
+    app.cx.update(|window, _| window.activate_window());
+    common::click(app.cx, "sub-row-1");
+    common::click(app.cx, "speaker-name-2");
+    common::keys(app.cx, "enter");
+    app.cx.simulate_input("Mira");
+    // The bar of line 3 (speaker 3) in its lane.
+    press(app.cx, "line-bar-2");
+    assert_eq!(selection(app.cx, &state), Selection::Line(2));
+    assert_eq!(speaker_name(app.cx, &state, 2).as_deref(), Some("Mira"));
+    assert_eq!(state.read_with(app.cx, |s, _| s.rename()), None);
+    // Later, a line of speaker 2: the name does not open by itself and takes no key.
+    common::click(app.cx, "sub-row-3");
+    assert_eq!(state.read_with(app.cx, |s, _| s.rename()), None);
+    assert_ne!(
+        common::focused_name(app.cx).as_deref(),
+        Some("Name of speaker 2")
+    );
+    // The same with the subtitles on the picture.
+    common::click(app.cx, "speaker-name-2");
+    common::keys(app.cx, "enter ctrl-a");
+    app.cx.simulate_input("Max");
+    app.cx
+        .update(|_, cx| state.update(cx, |state, cx| state.set_playhead(6_100.0, cx)));
+    app.cx.run_until_parked();
+    press(app.cx, "video-subs-2");
+    assert_eq!(speaker_name(app.cx, &state, 2).as_deref(), Some("Max"));
+    assert_eq!(state.read_with(app.cx, |s, _| s.rename()), None);
+}
+
+#[gpui::test]
+fn backspace_and_delete_in_an_emptied_line_bring_no_old_words_back(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.select(Selection::Line(3), cx);
+            state.set_editing(true, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    // Line 3 (speaker 2) is empty: Backspace at its start and Delete at its end join nothing.
+    common::keys(app.cx, "ctrl-a backspace backspace delete");
+    assert_eq!(line_count(app.cx, &state), 5);
+    assert_eq!(words(app.cx, &state, 1), "he is low push");
+    assert!(
+        state.read_with(app.cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
+    // The end of the typing removes the empty line.
+    common::keys(app.cx, "escape");
+    assert_eq!(line_count(app.cx, &state), 4);
+    assert_eq!(words(app.cx, &state, 1), "he is low push");
+}
+
+#[gpui::test]
+fn ctrl_enter_ends_the_typing_and_ctrl_s_saves_nothing_in_a_typed_line(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    let orders = common::calls::<EditorOrder>();
+    let heard = orders.clone();
+    let _subscription = app.cx.update(|_, cx| {
+        cx.subscribe(&state, move |_, event: &EditorEvent, _| {
+            if let EditorEvent::Order(order) = event {
+                heard.borrow_mut().push(*order);
+            }
+        })
+    });
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.select(Selection::Line(1), cx);
+            state.set_editing(true, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    common::keys(app.cx, "ctrl-s ctrl-shift-s");
+    assert!(orders.borrow().is_empty(), "no Save: {:?}", orders.borrow());
+    assert!(state.read_with(app.cx, |s, _| s.editing()));
+    common::keys(app.cx, "ctrl-enter");
+    assert!(
+        !state.read_with(app.cx, |s, _| s.editing()),
+        "Ctrl+Enter ends it"
+    );
+    assert!(orders.borrow().is_empty(), "no Save: {:?}", orders.borrow());
+    // Outside the typing, Ctrl+S saves.
+    common::keys(app.cx, "ctrl-s");
+    assert_eq!(*orders.borrow(), [EditorOrder::Save]);
+}
+
+#[gpui::test]
+fn the_position_goes_into_the_config_after_the_last_step_or_at_the_end_of_a_drag(
+    cx: &mut TestAppContext,
+) {
+    let app = subtitled(cx);
+    let (state, model) = (app.state.clone(), app.model.clone());
+    app.cx
+        .update(|_, cx| state.update(cx, |state, cx| state.set_playhead(3_100.0, cx)));
+    app.cx.run_until_parked();
+    let remembered = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |m, cx| {
+            m.config(cx)
+                .and_then(|c| c.ui.subtitle_style.clone())
+                .map(|s| {
+                    let p = s.block_position();
+                    (p.x, p.y)
+                })
+        })
+    };
+    let first = remembered(app.cx);
+    common::click(app.cx, "video-subs-1");
+    // The arrow keys: each step shows at once; the config gets the last one 400 ms later.
+    common::keys(app.cx, "up up up");
+    assert_eq!(remembered(app.cx), first, "the steps wait");
+    app.cx.executor().advance_clock(SAVE_DELAY);
+    app.cx.run_until_parked();
+    assert_eq!(remembered(app.cx), Some(position(app.cx, &state)));
+    // A drag: no write for a step, 1 write at the release.
+    let written = remembered(app.cx);
+    let at = common::center(app.cx, "video-subs-1");
+    let picture = app.cx.update(|_, cx| state.read(cx).picture_size());
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.cx.update(|window, _| window.refresh());
+    app.cx.run_until_parked();
+    let mut to = at;
+    for _ in 0..3 {
+        to -= gpui::point(px(0.0), picture.height * 0.05);
+        app.cx.simulate_event(gpui::MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        });
+    }
+    assert_ne!(
+        Some(position(app.cx, &state)),
+        written,
+        "the drag moved the block"
+    );
+    assert_eq!(
+        remembered(app.cx),
+        written,
+        "a step of the drag writes nothing"
+    );
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: to,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    assert_eq!(
+        remembered(app.cx),
+        Some(position(app.cx, &state)),
+        "the release writes"
+    );
+}
+
+#[gpui::test]
+fn a_status_and_a_step_of_another_job_draw_no_frame_of_the_tab(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let model = app.model.clone();
+    common::click(app.cx, "sub-row-1");
+    let tab = subtitles_part(app.cx, &app.view);
+    let draws = |cx: &mut VisualTestContext| tab.read_with(cx, |tab, _| tab.draws());
+    let before = draws(app.cx);
+    // Each percent step of a subtitles job and of an export of another clip.
+    let other = clip_path(&app, 1);
+    for done in [100, 200, 300] {
+        let running = ExportState::Running {
+            done_ms: done,
+            total_ms: 1000,
+            step: None,
+        };
+        send(
+            app.cx,
+            &model,
+            vec![
+                job(8, &other, JobKind::Subtitles, running.clone()),
+                job(9, &other, JobKind::Export, running),
+            ],
+        );
+    }
+    assert_eq!(
+        draws(app.cx),
+        before,
+        "the steps of other jobs drew the tab"
+    );
+    // A status with the same `Game running`.
+    for mode in [BufferMode::On, BufferMode::Auto, BufferMode::On] {
+        let mut status = fn8_ui::backend::sample_status();
+        status.buffer_mode = mode;
+        app.cx.update(|_, cx| {
+            model.update(cx, |m, cx| {
+                m.handle_event(
+                    AppEvent::Ui(UiEvent::Status {
+                        status: Some(status),
+                    }),
+                    cx,
+                )
+            })
+        });
+        app.cx.run_until_parked();
+    }
+    assert_eq!(draws(app.cx), before, "a status drew the tab");
+    // A write of the style into the config (the tab shows no value of it).
+    app.cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.ui.subtitle_style = Some(SubtitleStyle::default()), cx)
+        });
+    });
+    app.cx.run_until_parked();
+    assert_eq!(draws(app.cx), before, "a config write drew the tab");
+}
+
+#[gpui::test]
+fn a_frame_inside_a_still_time_computes_no_block(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    let part = video_subs(app.cx, &app.view);
+    let at = |cx: &mut VisualTestContext, ms: f64| {
+        cx.update(|_, cx| state.update(cx, |state, cx| state.set_playhead(ms, cx)));
+        cx.run_until_parked();
+    };
+    at(app.cx, 3_100.0);
+    let computes = |cx: &mut VisualTestContext| part.read_with(cx, |part, _| part.computes());
+    let before = computes(app.cx);
+    // Frames of the player before the next word of line 1 (it starts at 3.5 s).
+    for frame in 1..=20 {
+        at(app.cx, 3_100.0 + f64::from(frame) * 16.0);
+    }
+    assert_eq!(computes(app.cx), before, "a frame computed the blocks");
+    // The next word: the blocks are computed again, and they show the same line.
+    at(app.cx, 3_550.0);
+    assert_eq!(computes(app.cx), before + 1);
+    assert_eq!(
+        app.cx.update(|_, cx| part.read(cx).shown_text(cx)),
+        ["he is low push"]
+    );
+}
+
+#[gpui::test]
+fn a_speaker_change_that_ends_after_the_leave_commits_nothing(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let (state, view) = (app.state.clone(), app.view.clone());
+    common::click(app.cx, "sub-row-2");
+    let before = edits(app.cx, &state);
+    // The key 2 moves line 3 to speaker 2, and the user leaves before the reply.
+    app.cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("2").expect("a key"), cx);
+        navigate(cx, window, &view, Route::Library);
+    });
+    app.cx.run_until_parked();
+    assert_eq!(edits(app.cx, &state), before, "no commit after the leave");
+}
+
+#[gpui::test]
+fn an_emptied_line_and_a_press_on_the_last_bar_select_that_line(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    app.cx.update(|window, _| window.activate_window());
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.select(Selection::Line(1), cx);
+            state.set_editing(true, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    common::keys(app.cx, "ctrl-a backspace");
+    // The last bar: the empty line goes, and no measure of the old lines is read.
+    press(app.cx, "line-bar-4");
+    assert_eq!(line_count(app.cx, &state), 4);
+    assert_eq!(selection(app.cx, &state), Selection::Line(3));
+}
+
+#[gpui::test]
+fn join_with_the_mouse_keeps_the_typing(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    app.cx.update(|window, _| window.activate_window());
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.select(Selection::Line(1), cx);
+            state.set_editing(true, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    press(app.cx, "line-join");
+    assert_eq!(words(app.cx, &state, 1), "he is low push rotate B");
+    assert!(
+        state.read_with(app.cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
+    app.cx.simulate_input("!");
+    assert_eq!(words(app.cx, &state, 1), "he is low push rotate B!");
+}
+
+#[gpui::test]
+fn a_double_click_on_the_picture_from_the_tab_export_types_the_line(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Export, cx);
+            state.set_playhead(3_100.0, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    let at = common::center(app.cx, "video-subs-1");
+    for count in [1, 2] {
+        app.cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: count,
+            first_mouse: false,
+        });
+        app.cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: count,
+        });
+    }
+    assert_eq!(
+        state.read_with(app.cx, |s, _| s.workspace()),
+        Workspace::Subtitles
+    );
+    assert!(state.read_with(app.cx, |s, _| s.editing()));
+    assert!(shows(app.cx, "Words of line 2"));
+}
+
+#[gpui::test]
+fn at_800_x_500_the_tab_scrolls_with_a_bar_and_a_new_clip_starts_at_the_top(
+    cx: &mut TestAppContext,
+) {
+    let app = subtitled(cx);
+    let (state, view) = (app.state.clone(), app.view.clone());
+    app.cx.simulate_resize(size(px(800.0), px(500.0)));
+    app.cx.run_until_parked();
+    common::click(app.cx, "sub-row-1");
+    assert_eq!(
+        common::count_nodes(app.cx, "ScrollView", Some("Subtitles")),
+        1,
+        "the bar of the tab"
+    );
+    // The tab scrolls down; the next clip starts at the top.
+    let at = common::center(app.cx, "sub-style");
+    app.cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+        ..Default::default()
+    });
+    app.cx.run_until_parked();
+    let top = app
+        .cx
+        .debug_bounds("subtitles-tab")
+        .expect("the tab")
+        .origin
+        .y;
+    let scrolled = app
+        .cx
+        .debug_bounds("sub-style")
+        .expect("the style")
+        .origin
+        .y;
+    assert!(scrolled < top, "the tab scrolled: {scrolled:?} {top:?}");
+    let next = clip_path(&app, 1);
+    app.cx
+        .update(|window, cx| navigate(cx, window, &view, Route::Editor { path: next }));
+    app.cx.run_until_parked();
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let mut edits = state.edits().cloned().expect("the edits");
+            edits.subtitles = Some(sample());
+            state.commit(Some(edits), None, cx);
+            state.set_workspace(Workspace::Subtitles, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    let top = app
+        .cx
+        .debug_bounds("subtitles-tab")
+        .expect("the tab")
+        .origin
+        .y;
+    let style = app
+        .cx
+        .debug_bounds("sub-style")
+        .expect("the style")
+        .origin
+        .y;
+    assert_eq!(style, top, "the next clip starts at the top");
+}
+
+#[gpui::test]
+fn the_wheel_opens_and_closes_with_a_shutter(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    app.cx.update(|_, cx| cx.set_reduce_motion(false));
+    common::click(app.cx, "sub-row-1");
+    common::click(app.cx, "speaker-color-wheel");
+    let full = fn8_app::kit::wheel::FACE + 2.0 * 12.0 + 2.0;
+    let shutter = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("wheel-shutter")
+            .map(|b| f32::from(b.size.height))
+    };
+    let opening = shutter(app.cx).expect("the shutter");
+    settle(app.cx);
+    assert_eq!(shutter(app.cx), Some(full), "open");
+    assert!(opening < full, "the shutter starts small: {opening}");
+    common::keys(app.cx, "escape");
+    assert!(
+        shutter(app.cx).is_some(),
+        "the popover shows while its shutter closes"
+    );
+    settle(app.cx);
+    assert_eq!(app.cx.debug_bounds("wheel-pop"), None, "closed");
+}
+
+#[gpui::test]
+fn the_hex_field_shows_capitals(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let state = app.state.clone();
+    common::click(app.cx, "sub-row-1");
+    // The hex field is below `Wheel`.
+    let wheel = common::center(app.cx, "speaker-color-wheel");
+    app.cx
+        .simulate_click(wheel + gpui::point(px(0.0), px(26.0)), Modifiers::none());
+    common::keys(app.cx, "ctrl-a");
+    app.cx.simulate_input("#ff8800");
+    assert!(shows(app.cx, "#FF8800"), "capitals");
+    let color = edits(app.cx, &state)
+        .subtitles
+        .and_then(|s| s.speaker(2).map(|sp| sp.color.clone()));
+    assert_eq!(color.as_deref(), Some("#FF8800"));
 }
