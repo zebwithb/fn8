@@ -1532,9 +1532,11 @@ impl AppModel {
     }
 
     /// A test of a quiet model sets what [`Self::game_programs`] gives: other programs, none,
-    /// or an error (`Err(text)`). The real app reads the PC and never uses it.
+    /// or an error (`Err(text)`). A real model changes nothing: it reads the PC.
     pub fn set_sample_game_programs(&mut self, programs: AppResult<Vec<fn8_ui::GameProgram>>) {
-        self.sample_game_programs = Some(programs);
+        if self.is_quiet() {
+            self.sample_game_programs = Some(programs);
+        }
     }
 
     /// The programs that run, for `F8 clash` ([`RealCall::RunningPrograms`]); sample programs
@@ -1554,12 +1556,14 @@ impl AppModel {
     }
 
     /// A test of a quiet model sets what [`Self::running_programs`] gives (for example
-    /// `medal.exe` for `F8 clash`, or an error). The real app reads the PC and never uses it.
+    /// `medal.exe` for `F8 clash`, or an error). A real model changes nothing: it reads the PC.
     pub fn set_sample_running_programs(
         &mut self,
         programs: AppResult<Vec<fn8_ui::RunningProgram>>,
     ) {
-        self.sample_running = Some(programs);
+        if self.is_quiet() {
+            self.sample_running = Some(programs);
+        }
     }
 
     /// The log folder of the row `Logs` ([`RealCall::LogFolder`]); the folder of the sample
@@ -1768,11 +1772,13 @@ impl AppModel {
     }
 
     /// The result of the write of the newest config that the window shows: `true` when it is
-    /// on the disk, `false` when its write failed. For a change of
+    /// on the disk, `false` when its write failed or no config was read. For a change of
     /// [`Self::update_config_restarting`]: call it right after the change.
     pub fn newest_write(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         if self.writes.in_flight.is_none() {
-            return Task::ready(true);
+            // No write runs: the disk has the config of the window unless its last write
+            // failed (the window then keeps its own values).
+            return Task::ready(self.config(cx).is_some() && !self.config_not_saved(cx));
         }
         let (sender, receiver) = oneshot();
         self.write_waiters.push((self.writes.local, sender));

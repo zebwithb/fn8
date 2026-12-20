@@ -599,6 +599,7 @@ impl MockBackend {
                     favorite: false,
                     title: None,
                     tracks: Vec::new(),
+                    bookmarks: Vec::new(),
                 });
                 state.highlights.insert(
                     path.clone(),

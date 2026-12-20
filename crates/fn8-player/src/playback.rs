@@ -306,7 +306,9 @@ impl Playback {
         }
         let position = self.timing.position();
         if self.playing && position >= self.info.duration {
-            if self.looping {
+            // A clip shorter than 1 frame time (a damaged file) does not loop: each window
+            // frame would seek again.
+            if self.looping && self.info.duration > self.info.frame_seconds() {
                 // The loop: the play goes on from the start, with no pause.
                 self.seek(0.0);
             } else {

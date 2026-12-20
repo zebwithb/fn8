@@ -45,6 +45,23 @@ pub enum IconName {
     SubsOff,
 }
 
+/// The symbol of a state of the recorder or of a mark, as the screen rules of `fn8-view`
+/// name it.
+impl From<fn8_view::icon::Icon> for IconName {
+    fn from(icon: fn8_view::icon::Icon) -> Self {
+        use fn8_view::icon::Icon;
+        match icon {
+            Icon::StateOff => Self::StateOff,
+            Icon::StateAuto => Self::StateAuto,
+            Icon::StateBuffering => Self::StateBuffering,
+            Icon::StateSaving => Self::StateSaving,
+            Icon::StateError => Self::StateError,
+            Icon::Bang => Self::Bang,
+            Icon::Info => Self::Info,
+        }
+    }
+}
+
 impl IconName {
     /// Each symbol, in the order of `icons.ts`.
     pub const ALL: [IconName; 30] = [
