@@ -2,13 +2,16 @@
 //! (WP-GP6). Each test runs on the test platform of GPUI (no GPU, no window on the screen) with
 //! the mock backend: a clip of the mock has no video file, so no player opens and no sound.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fn8_app::screens::editor::timeline::{
-    LaneSound, MixControl, MixSound, TimelinePart, length_title, speed_text,
+    Lane, LaneSound, MixControl, MixSound, TimelinePart, filmstrip, lanes_of, length_title,
+    speed_text, usable_tracks,
 };
 use fn8_app::screens::editor::{
-    EditorEvent, EditorOrder, EditorState, EditorView, Selection, Workspace, meta_text,
+    EditorEvent, EditorOrder, EditorState, EditorView, Lanes, Selection, Workspace, meta_text,
 };
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_player::SoundSource as _;
@@ -17,7 +20,8 @@ use fn8_view::edits::{
     output_segments, set_crop, set_speed, split_at, split_or_join, step_speed, toggle_remove,
 };
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 
 use crate::common::{self, EditorApp, count_nodes, keys, tree};
@@ -136,10 +140,12 @@ fn the_facts_of_the_clip_are_the_game_the_day_the_time_the_length_and_the_format
     _cx: &mut TestAppContext,
 ) {
     let clip = fn8_types::clip::ClipMeta {
-        path: "C:/Users/Sam/Videos/fn8/Valorant/Valorant 2026-12-04 21-30-33.mp4".into(),
+        // A name with no recorder stamp: the local time comes from the offset of the PC, not
+        // from the name of the file.
+        path: "C:/Users/Sam/Videos/fn8/Valorant/Valorant (2).mp4".into(),
         game: "Valorant".into(),
-        // 2026-12-04 20:30:33 UTC: the name of the file is the local time of UTC+1.
-        created_unix_ms: 1_796_416_233_000 - 3_600_000,
+        // 2026-12-04 20:30:33 UTC.
+        created_unix_ms: 1_796_416_233_000,
         duration_ms: 30_000,
         bytes: 18_352_000,
         limit_bytes: Some(20_000_000),
@@ -151,11 +157,12 @@ fn the_facts_of_the_clip_are_the_game_the_day_the_time_the_length_and_the_format
         tracks: Vec::new(),
     };
     let now = 1_796_416_233_000;
-    let text = meta_text(&clip, now);
+    // A PC at UTC+1.
+    let text = meta_text(&clip, now, 60);
     assert!(text.starts_with("Valorant · "), "{text}");
     assert!(
         text.contains(", 21:30 · 0:30 · "),
-        "the local time of the name: {text}"
+        "the local time of the PC: {text}"
     );
 }
 
@@ -252,7 +259,9 @@ fn the_handles_move_with_i_o_and_their_keys(cx: &mut TestAppContext) {
     keys(cx, "o");
     // The end stays 1 s after the start.
     assert_eq!(edits(cx, &state).end_ms, 5_200);
-    keys(cx, "ctrl-z ctrl-z");
+    // I and O within 800 ms are 1 step (the key `handles`), as a drag is.
+    keys(cx, "ctrl-z");
+    assert_eq!(edits(cx, &state).start_ms, 0);
     assert_eq!(edits(cx, &state).end_ms as f64, duration);
     // The keys of the focused start handle (a press focuses it): Right goes to the next whole
     // second, Shift+Right 1 frame on, Home to 0.
@@ -321,6 +330,66 @@ fn the_keys_of_a_line_are_orders_in_the_workspace_only(cx: &mut TestAppContext) 
     assert!(sent.is_empty(), "no subtitles: {sent:?}");
     keys(cx, "u");
     assert_eq!(state.read_with(cx, |s, _| s.workspace()), Workspace::Export);
+
+    // With subtitles and a selected line: in the workspace each key is an order of WP-GP8.
+    with_speakers(cx, &state);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx);
+            state.select(Selection::Line(0), cx);
+        });
+    });
+    cx.run_until_parked();
+    let sent = orders(cx, &state, |cx| keys(cx, "shift-enter j h shift-h 2"));
+    assert_eq!(
+        sent,
+        vec![
+            EditorOrder::SplitLine,
+            EditorOrder::JoinLine,
+            EditorOrder::HideSpeaker { only: false },
+            EditorOrder::HideSpeaker { only: true },
+            EditorOrder::MoveLine(2),
+        ]
+    );
+    // In the tab Export: 2 is a target, H is nothing.
+    keys(cx, "u");
+    let sent = orders(cx, &state, |cx| keys(cx, "2 h"));
+    assert_eq!(sent, vec![EditorOrder::Target(1)]);
+}
+
+/// The lines of 2 speakers (1: `push` and `rotate` on the mic, 2: `nice` and `one left` on
+/// Discord), committed as 1 step.
+fn with_speakers(cx: &mut VisualTestContext, state: &Entity<EditorState>) {
+    use fn8_types::edit::{SubtitleLine, SubtitleStyle, SubtitleWord, Subtitles, VoiceTrack};
+    let line = |start: u32, end: u32, words: &str, track, speaker| SubtitleLine {
+        start_ms: start,
+        end_ms: end,
+        words: vec![SubtitleWord {
+            text: words.into(),
+            start_ms: start,
+            end_ms: end,
+        }],
+        track,
+        speaker,
+        unsure: None,
+        share: None,
+    };
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let mut edits = state.edits().cloned().expect("the edits");
+            edits.subtitles = Some(Subtitles::from_lines(
+                SubtitleStyle::default(),
+                vec![
+                    line(1_000, 3_000, "push", VoiceTrack::Mic, 1),
+                    line(4_000, 6_500, "nice", VoiceTrack::Discord, 2),
+                    line(9_000, 11_000, "rotate", VoiceTrack::Mic, 1),
+                    line(15_000, 18_000, "one left", VoiceTrack::Discord, 2),
+                ],
+            ));
+            state.commit(Some(edits), None, cx);
+        });
+    });
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -420,14 +489,11 @@ fn m_mutes_the_player_and_shift_1_mutes_the_first_lane(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn the_mute_of_a_lane_and_its_volume_keys_are_1_step_each(cx: &mut TestAppContext) {
+fn the_mute_and_the_volume_of_a_lane_change_its_mix(cx: &mut TestAppContext) {
     let EditorApp { state, cx, .. } = common::editor_app(cx);
-    let lanes = count_nodes(cx, "Group", None);
-    assert!(lanes > 0);
-    let tracks = state.read_with(cx, |state, _| state.tracks());
-    let Some(first) = tracks.first().copied() else {
-        return;
-    };
+    let first = state
+        .read_with(cx, |state, _| state.tracks().first().copied())
+        .expect("the first clip of the mock has tracks");
     let name = state.read_with(cx, |state, _| {
         state
             .clip()
@@ -439,9 +505,51 @@ fn the_mute_of_a_lane_and_its_volume_keys_are_1_step_each(cx: &mut TestAppContex
         count_nodes(cx, "Slider", Some(&format!("{name} volume"))),
         1
     );
+    let mix = |cx: &mut VisualTestContext| fn8_view::edits::track_mix(&edits(cx, &state), first);
+    // The mute: a click mutes the lane, Ctrl+Z turns it on again.
+    common::click(cx, "lane-mute-1");
+    assert!(mix(cx).muted, "the click on the mute");
+    keys(cx, "ctrl-z");
+    assert!(!mix(cx).muted, "the undo of the mute");
+    // The volume: a click in the middle of -24 to +12 dB is -6 dB, then each key of the slider.
     common::click(cx, "lane-gain-1");
-    let gain = fn8_view::edits::track_mix(&edits(cx, &state), first).gain_db;
-    assert!((-24..=12).contains(&gain));
+    assert_eq!(mix(cx).gain_db, -6, "the click");
+    for (key, gain) in [
+        ("right", -5),
+        ("pageup", 1),
+        ("left", 0),
+        ("pagedown", -6),
+        ("home", -24),
+        ("end", 12),
+    ] {
+        keys(cx, key);
+        assert_eq!(mix(cx).gain_db, gain, "the key {key}");
+    }
+    // A double click sets 0 dB.
+    let at = common::center(cx, "lane-gain-1");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    assert_eq!(mix(cx).gain_db, 0, "the double click");
+    // The changes of the volume within 800 ms are 1 step.
+    keys(cx, "ctrl-z");
+    assert_eq!(mix(cx).gain_db, 0);
+    assert!(!mix(cx).muted);
+    assert!(
+        !state.read_with(cx, |s, _| s.can_undo()),
+        "1 step for the volume"
+    );
 }
 
 #[gpui::test]
@@ -456,45 +564,94 @@ fn the_tab_keys_and_the_tabs_set_the_workspace(cx: &mut TestAppContext) {
     assert_eq!(state.read_with(cx, |s, _| s.workspace()), Workspace::Export);
 }
 
+/// Open the player of the editor on the sample video and wait for its first picture. The
+/// decoder thread of the player wakes a task of the window: real threads in this test.
+fn open_sample(
+    cx: &mut VisualTestContext,
+    part: &Entity<TimelinePart>,
+) -> Entity<fn8_player::Player> {
+    let file = sample_video();
+    cx.executor().allow_parking();
+    cx.update(|window, cx| part.update(cx, |part, cx| part.open_player(&file, window, cx)));
+    let player = part
+        .read_with(cx, |part, cx| part.media().read(cx).player().cloned())
+        .expect("the player of the sample video");
+    assert!(
+        settle(cx, |cx| player
+            .read_with(cx, |p, _| p.image_time().is_some())),
+        "the first picture of the sample video"
+    );
+    player
+}
+
+/// Let the real threads and the window run until `done`, at most 3 s.
+fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
+    for _ in 0..150 {
+        cx.run_until_parked();
+        if done(cx) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// The length of the sample video in seconds.
+fn sample_seconds() -> f64 {
+    fn8_player::Playback::open(&sample_video(), (160, 90))
+        .expect("the sample video")
+        .duration()
+}
+
 #[gpui::test]
-fn a_drag_of_the_playhead_of_50_moves_ends_on_the_last_move(cx: &mut TestAppContext) {
+fn a_drag_of_the_playhead_of_50_moves_ends_on_the_decoded_frame_of_the_last_move(
+    cx: &mut TestAppContext,
+) {
     let EditorApp {
         state,
+        view,
         duration,
         cx,
         ..
     } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let player = open_sample(cx, &part);
+    let (seconds, frame) = player.read_with(cx, |p, _| (p.duration(), p.info().frame_seconds()));
+    let last = (seconds * 800.0).floor();
     let body = cx.debug_bounds("filmstrip").expect("the filmstrip");
     let y = body.center().y;
     let x_of = |ms: f64| body.origin.x + body.size.width * (ms / duration) as f32;
-    cx.simulate_mouse_down(
-        point(x_of(1_000.0), y),
-        MouseButton::Left,
-        Modifiers::none(),
-    );
+    cx.simulate_mouse_down(point(x_of(0.0), y), MouseButton::Left, Modifiers::none());
     let seeks = state.read_with(cx, |s, _| s.seeks());
     for step in 1..=50 {
-        let ms = 1_000.0 + f64::from(step) * 300.0;
         cx.simulate_mouse_move(
-            point(x_of(ms), y),
+            point(x_of(last * f64::from(step) / 50.0), y),
             Some(MouseButton::Left),
             Modifiers::none(),
         );
     }
-    cx.simulate_mouse_up(
-        point(x_of(16_000.0), y),
-        MouseButton::Left,
-        Modifiers::none(),
-    );
+    cx.simulate_mouse_up(point(x_of(last), y), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    let at = playhead(cx, &state);
-    assert!(
-        (at - 16_000.0).abs() <= 1000.0 / 60.0,
-        "the playhead at {at}"
-    );
     assert!(
         state.read_with(cx, |s, _| s.seeks()) - seeks >= 50,
         "a seek for each move"
+    );
+    let at = playhead(cx, &state) / 1000.0;
+    assert!(
+        (at - last / 1000.0).abs() <= 1.0 / 60.0,
+        "the playhead at {at}"
+    );
+    // The newest seek wins: the picture ends on the frame of the last move.
+    let on_last = |cx: &mut VisualTestContext| {
+        player.read_with(cx, |p, _| {
+            p.image_time()
+                .is_some_and(|shown| shown <= at + 1e-3 && at - shown < frame + 1e-3)
+        })
+    };
+    assert!(
+        settle(cx, on_last),
+        "the picture at {:?}, the last move at {at}",
+        player.read_with(cx, |p, _| p.image_time())
     );
 }
 
@@ -548,15 +705,50 @@ fn a_split_takes_a_click_on_the_whole_pin_and_delete_removes_it(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn a_frame_of_the_player_draws_1_window_frame_and_sends_no_state_event(cx: &mut TestAppContext) {
+fn the_cross_of_a_split_stays_under_the_pointer_and_removes_the_split(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    seek(cx, &state, 10_000.0);
+    keys(cx, "s");
+    seek(cx, &state, 20_000.0);
+    let pin = cx.debug_bounds("split-0").expect("the pin");
+    cx.simulate_mouse_move(pin.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    let cross = cx
+        .debug_bounds("split-remove-0")
+        .expect("the cross shows on the pin");
+    // The top of the cross is above the pin: the pointer leaves the pin for it.
+    let at = point(cross.center().x, cross.origin.y + px(3.0));
+    assert!(
+        at.y < pin.origin.y,
+        "the cross {cross:?} is not above the pin {pin:?}"
+    );
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("split-remove-0").is_some(),
+        "the cross went away under the pointer"
+    );
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        edits(cx, &state).parts.len(),
+        1,
+        "the cross removes the split"
+    );
+}
+
+#[gpui::test]
+fn a_frame_of_the_player_draws_no_row_no_tools_row_and_no_header(cx: &mut TestAppContext) {
     let EditorApp {
         state, view, cx, ..
     } = common::editor_app(cx);
     let part = timeline(cx, &view);
+    let header = editor(cx, &view).read_with(cx, |editor, _| editor.header().clone());
     cx.simulate_accessibility_activation();
     cx.run_until_parked();
     let events = state_events(cx, &state);
     let before = part.read_with(cx, |part, cx| part.draws(cx));
+    let header_before = header.read_with(cx, |header, _| header.draws());
     let frames = frame_number(cx);
     // 60 frames of the player, each in its own window frame.
     for frame in 1..=60 {
@@ -578,17 +770,42 @@ fn a_frame_of_the_player_draws_1_window_frame_and_sends_no_state_event(cx: &mut 
         0,
         "a frame sends no event of the state"
     );
-    // GPUI 0.3 draws each view again whose descendant changed, and each cached view inside it:
-    // a frame of the player draws the editor once, never more.
-    assert!(
-        after.0 - before.0 <= 60,
-        "the rows drew {} times",
-        after.0 - before.0
+    // Acceptance 2 of WP-GP6: a part that does not show the playhead draws 0 times.
+    assert_eq!(
+        after.0 - before.0,
+        0,
+        "the rows drew for frames of the player"
     );
-    assert!(
-        after.1 - before.1 <= 60,
-        "the tools drew {} times",
-        after.1 - before.1
+    assert_eq!(after.1 - before.1, 0, "the tools row drew");
+    assert_eq!(
+        header.read_with(cx, |header, _| header.draws()) - header_before,
+        0,
+        "the header drew"
+    );
+}
+
+#[gpui::test]
+fn a_volume_change_draws_no_row_and_no_picture(cx: &mut TestAppContext) {
+    let EditorApp { view, cx, .. } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    let before = part.read_with(cx, |part, cx| part.draws(cx));
+    cx.update(|_, cx| {
+        part.update(cx, |part, cx| {
+            part.set_volume(30, cx);
+            part.toggle_mute(cx);
+        });
+    });
+    cx.run_until_parked();
+    let after = part.read_with(cx, |part, cx| part.draws(cx));
+    assert_eq!(after.0, before.0, "the rows drew for the volume");
+    assert_eq!(after.2, before.2, "the picture drew for the volume");
+    // (The tree of the window draws each view again: read it last.)
+    assert_eq!(
+        count_nodes(cx, "Button", Some("Unmute")),
+        1,
+        "the transport shows it"
     );
 }
 
@@ -651,18 +868,57 @@ fn each_sound_lane_gets_its_waveform_at_the_width_of_the_lanes(cx: &mut TestAppC
         });
         assert_eq!(levels, Some(columns), "the waveform of {lane:?}");
     }
+    // Each waveform is a picture with a name (the rule `lanes` of `design-check.ts`).
+    let names: Vec<String> = state.read_with(cx, |state, _| {
+        let clip = state.clip().expect("the clip");
+        clip.tracks
+            .iter()
+            .map(|track| track.title.clone())
+            .collect()
+    });
+    for name in names {
+        assert_eq!(
+            count_nodes(cx, "Image", Some(&format!("{name} waveform"))),
+            1,
+            "the waveform of {name}"
+        );
+    }
 }
 
 #[gpui::test]
-fn space_does_nothing_for_a_clip_with_no_video_file(cx: &mut TestAppContext) {
+fn space_plays_the_test_clip_and_does_nothing_for_a_clip_with_no_file(cx: &mut TestAppContext) {
     let EditorApp {
         state, view, cx, ..
     } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    // A clip of the mock has no video file: no player, Space does nothing.
     keys(cx, "space");
     assert!(!state.read_with(cx, |s, _| s.playing()));
-    let part = timeline(cx, &view);
     assert!(part.read_with(cx, |part, cx| part.media().read(cx).player().is_none()));
-    let _ = focused(cx);
+    // With a video file, Space plays and Space pauses.
+    let player = open_sample(cx, &part);
+    keys(cx, "space");
+    assert!(
+        state.read_with(cx, |s, _| s.playing()),
+        "Space played nothing"
+    );
+    assert!(
+        settle(cx, |cx| player.read_with(cx, |p, _| p.is_playing())),
+        "the player does not play"
+    );
+    // A quiet model never opens the sound output: no sound after a play.
+    std::thread::sleep(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(
+        !part.read_with(cx, |part, _| part.has_sound()),
+        "a sound in a quiet model"
+    );
+    keys(cx, "space");
+    assert!(!state.read_with(cx, |s, _| s.playing()));
+    assert!(
+        !player.read_with(cx, |p, _| p.is_playing()),
+        "Space did not pause"
+    );
 }
 
 #[gpui::test]
@@ -772,26 +1028,17 @@ fn sample_video() -> std::path::PathBuf {
 }
 
 #[gpui::test]
-fn leaving_while_a_clip_plays_stops_the_player_and_no_event_wakes_it(cx: &mut TestAppContext) {
-    use fn8_ui::{AppEvent, UiEvent};
+fn leaving_while_a_clip_plays_stops_the_player_and_the_filmstrip(cx: &mut TestAppContext) {
     let EditorApp {
-        model,
-        state,
-        view,
-        cx,
-        ..
+        state, view, cx, ..
     } = common::editor_app(cx);
     let part = timeline(cx, &view);
-    let file = sample_video();
-    // The decoder thread of the player wakes a task of the window: real threads in this test.
-    cx.executor().allow_parking();
-    cx.update(|window, cx| part.update(cx, |part, cx| part.open_player(&file, window, cx)));
-    cx.run_until_parked();
-    let player = part
-        .read_with(cx, |part, cx| part.media().read(cx).player().cloned())
-        .expect("the player of the sample video");
+    let player = open_sample(cx, &part);
+    let stop = part
+        .read_with(cx, |part, _| part.filmstrip_stop())
+        .expect("the filmstrip decode of the sample video");
     cx.update(|_, cx| part.update(cx, |part, cx| part.toggle_play(cx)));
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200));
     cx.run_until_parked();
     assert!(
         player.read_with(cx, |player, _| player.is_playing()),
@@ -801,19 +1048,11 @@ fn leaving_while_a_clip_plays_stops_the_player_and_no_event_wakes_it(cx: &mut Te
     // The user leaves for the Library: the shell keeps the editor view.
     cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(Route::Library, window, cx)));
     cx.run_until_parked();
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(100));
     cx.run_until_parked();
     let decoded = player.read_with(cx, |player, _| player.stats().decoded);
     let seeks = state.read_with(cx, |state, _| state.seeks());
-
-    // A status event and a jobs event of the app reach the kept view.
-    cx.update(|_, cx| {
-        model.update(cx, |model, cx| {
-            model.handle_event(AppEvent::Ui(UiEvent::Status { status: None }), cx);
-            model.handle_event(AppEvent::Ui(UiEvent::Exports { jobs: Vec::new() }), cx);
-        });
-    });
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     cx.run_until_parked();
 
     assert!(
@@ -836,8 +1075,8 @@ fn leaving_while_a_clip_plays_stops_the_player_and_no_event_wakes_it(cx: &mut Te
         "the editor keeps the player after the leave"
     );
     assert!(
-        !part.read_with(cx, |part, _| part.has_sound()),
-        "a sound after the leave"
+        stop.load(Ordering::Relaxed),
+        "the filmstrip decode goes on after the leave"
     );
     let editor_focus = view
         .read_with(cx, |view, _| view.screen_focus(ScreenId::Editor).cloned())
@@ -846,6 +1085,679 @@ fn leaving_while_a_clip_plays_stops_the_player_and_no_event_wakes_it(cx: &mut Te
         !cx.update(|window, cx| editor_focus.contains_focused(window, cx)),
         "the focus is in the hidden editor"
     );
+}
+
+#[test]
+fn the_filmstrip_decode_ends_once_its_stop_flag_is_set() {
+    let file = sample_video();
+    let frames = filmstrip(&file, 2_000.0, &AtomicBool::new(false));
+    assert!(!frames.is_empty(), "the filmstrip of the sample video");
+    let stopped = filmstrip(&file, 2_000.0, &AtomicBool::new(true));
+    assert!(
+        stopped.is_empty(),
+        "a stopped decode gave {} frames",
+        stopped.len()
+    );
+}
+
+#[test]
+fn a_track_that_does_not_decode_leaves_the_other_tracks_to_the_sound() {
+    use fn8_types::tracks::TrackId;
+    let audio = |gain_db: f64| fn8_ui::types::TrackAudio {
+        sample_rate: 8_000,
+        channels: 1,
+        start_ms: 0.0,
+        gain_db,
+        samples: vec![0.1; 800],
+    };
+    let kept = usable_tracks(vec![
+        (TrackId::Game, Ok(audio(0.0))),
+        (TrackId::Mic, Err("no track".to_owned())),
+        (TrackId::Discord, Ok(audio(-3.0))),
+    ]);
+    let ids: Vec<TrackId> = kept.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, vec![TrackId::Game, TrackId::Discord]);
+}
+
+#[gpui::test]
+fn esc_before_the_reads_of_an_open_end_starts_no_player_and_no_waveform_read(
+    cx: &mut TestAppContext,
+) {
+    use fn8_ui::Backend as _;
+    let EditorApp {
+        mock,
+        state,
+        view,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let other = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")[1]
+        .meta
+        .clone();
+    // Open clip B, and Esc to the Library before its reads end.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(
+                Route::Editor {
+                    path: other.path.clone(),
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(Route::Library, window, cx)));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    assert!(
+        state.read_with(cx, |state, _| state.clip().is_none()),
+        "the late reply showed clip B in the hidden editor"
+    );
+    assert!(
+        part.read_with(cx, |part, cx| part.media().read(cx).file().is_none()),
+        "a player opened for the hidden editor"
+    );
+    for track in &other.tracks {
+        assert!(
+            part.read_with(cx, |part, cx| {
+                part.media()
+                    .read(cx)
+                    .levels(Lane::Track(track.id))
+                    .is_none()
+            }),
+            "a waveform read for the hidden editor"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_second_open_after_a_drag_and_esc_trims_nothing(cx: &mut TestAppContext) {
+    let EditorApp {
+        state,
+        view,
+        path,
+        duration,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let body = cx.debug_bounds("filmstrip").expect("the filmstrip");
+    let x_of = |ms: f64| body.origin.x + body.size.width * (ms / duration) as f32;
+    let y = body.center().y;
+    // A drag of the start handle, and Esc in the middle of it.
+    let handle = common::center(cx, "handle-start");
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(x_of(2_000.0), handle.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        edits(cx, &state).start_ms,
+        2_000,
+        "the drag moves the start"
+    );
+    keys(cx, "escape");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    // The clip opens again; a press elsewhere and a move with the button down.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path: path.clone() }, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let start = edits(cx, &state).start_ms;
+    let elsewhere = common::center(cx, "panel-content");
+    cx.simulate_mouse_down(elsewhere, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(x_of(6_000.0), y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(x_of(6_000.0), y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        edits(cx, &state).start_ms,
+        start,
+        "the drag of the last open trimmed the clip"
+    );
+}
+
+#[gpui::test]
+fn a_volume_drag_during_the_play_seeks_0_times(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let player = open_sample(cx, &part);
+    let opened = player.read_with(cx, |p, _| p.stats().seeks);
+    cx.update(|_, cx| part.update(cx, |part, cx| part.toggle_play(cx)));
+    assert!(settle(cx, |cx| player.read_with(cx, |p, _| p.is_playing())));
+    // The play starts with a seek of the decoder: the count starts after it.
+    assert!(settle(cx, |cx| player
+        .read_with(cx, |p, _| p.stats().seeks)
+        > opened));
+    let seeks = player.read_with(cx, |p, _| p.stats().seeks);
+    let gain = |cx: &mut VisualTestContext| {
+        let first = state.read_with(cx, |s, _| s.tracks()[0]);
+        fn8_view::edits::track_mix(&edits(cx, &state), first).gain_db
+    };
+    // 10 steps of the volume of lane 1: a click, then 9 keys.
+    common::click(cx, "lane-gain-1");
+    for _ in 0..9 {
+        std::thread::sleep(Duration::from_millis(15));
+        keys(cx, "right");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(gain(cx), 3, "the 10 steps of the volume");
+    assert!(state.read_with(cx, |s, _| s.playing()));
+    assert_eq!(
+        player.read_with(cx, |p, _| p.stats().seeks) - seeks,
+        0,
+        "a change of the volume restarted the play"
+    );
+    // A change of the time line restarts it at the playhead (`setEdits` of `player.ts`).
+    assert!(
+        state.read_with(cx, |s, _| s.playing()),
+        "the clip still plays"
+    );
+    keys(cx, "]");
+    assert_ne!(
+        edits(cx, &state).parts[0].speed,
+        Speed::Normal,
+        "] speeds up"
+    );
+    assert!(
+        settle(cx, |cx| player.read_with(cx, |p, _| p.stats().seeks)
+            > seeks),
+        "a split did not restart the play"
+    );
+}
+
+#[gpui::test]
+fn the_panel_gives_its_tab_636_px_at_1280_x_800(cx: &mut TestAppContext) {
+    let EditorApp { cx, .. } = common::editor_app(cx);
+    cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    cx.run_until_parked();
+    let content = cx
+        .debug_bounds("panel-content")
+        .expect("the tab of the panel");
+    // 800 - 40 (top bar) - 28 (status bar) - 44 (header) - 28 (tabs) - 2 x 12 (padding).
+    assert_eq!(content.size.height, px(636.0), "the room of the tab");
+    let tabs = cx.debug_bounds("panel-tabs-tab-0").expect("the tab Export");
+    assert_eq!(
+        content.origin.y - (tabs.origin.y + tabs.size.height),
+        px(13.0)
+    );
+    assert_eq!(count_nodes(cx, "TabList", Some("Panel")), 1);
+    assert_eq!(count_nodes(cx, "Tab", Some("Export")), 1);
+}
+
+#[gpui::test]
+fn u_on_the_tab_export_starts_the_subtitles_of_a_clip_with_none(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    let sent = orders(cx, &state, |cx| keys(cx, "u"));
+    assert_eq!(sent, vec![EditorOrder::StartSubtitles]);
+    assert_eq!(
+        state.read_with(cx, |s, _| s.workspace()),
+        Workspace::Subtitles
+    );
+    // Back to Export, and a clip with subtitles: U only changes the tab.
+    keys(cx, "u");
+    with_speakers(cx, &state);
+    let sent = orders(cx, &state, |cx| keys(cx, "u"));
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+#[gpui::test]
+fn shift_1_to_3_as_windows_sends_them_mute_the_lanes(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    let lanes = state.read_with(cx, |state, _| lanes_of(state));
+    assert!(lanes.len() >= 3, "3 lanes");
+    // Windows sends the shifted character with no Shift: `!`, `@`, `#` on a US layout.
+    keys(cx, "! @ #");
+    let edits = edits(cx, &state);
+    for lane in &lanes[..3] {
+        let muted = match lane {
+            Lane::Mix => edits.mix_muted,
+            Lane::Track(id) => fn8_view::edits::track_mix(&edits, *id).muted,
+        };
+        assert!(muted, "{lane:?}");
+    }
+}
+
+#[gpui::test]
+fn a_letter_key_with_shift_acts_as_the_plain_key(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    seek(cx, &state, 10_000.0);
+    keys(cx, "shift-s");
+    assert_eq!(edits(cx, &state).parts.len(), 2, "Shift+S splits");
+    keys(cx, "shift-x");
+    assert!(edits(cx, &state).parts[1].removed, "Shift+X removes");
+    keys(cx, "shift-m");
+    let part = timeline(cx, &view);
+    assert!(
+        part.read_with(cx, |part, cx| part.media().read(cx).muted()),
+        "Shift+M"
+    );
+    keys(cx, "shift-u");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.workspace()),
+        Workspace::Subtitles,
+        "Shift+U"
+    );
+}
+
+#[gpui::test]
+fn each_clip_starts_at_the_volume_70_and_not_muted(cx: &mut TestAppContext) {
+    use fn8_ui::Backend as _;
+    let EditorApp { mock, view, cx, .. } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    cx.update(|_, cx| {
+        part.update(cx, |part, cx| {
+            part.set_volume(20, cx);
+            part.toggle_mute(cx);
+        });
+    });
+    let other = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")[1]
+        .meta
+        .path
+        .clone();
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path: other }, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    let (volume, muted) = part.read_with(cx, |part, cx| {
+        let media = part.media().read(cx);
+        (media.volume(), media.muted())
+    });
+    assert_eq!((volume, muted), (70, false));
+}
+
+#[gpui::test]
+fn another_clip_while_renaming_stores_the_title_on_the_clip_that_showed(cx: &mut TestAppContext) {
+    use fn8_ui::Backend as _;
+    let EditorApp {
+        mock,
+        view,
+        path,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let title_of = |path: &std::path::Path| {
+        mock.list_clips(&fn8_ui::ClipFilter::default())
+            .expect("the mock clips")
+            .into_iter()
+            .find(|clip| clip.meta.path == path)
+            .expect("the clip")
+            .meta
+            .title
+    };
+    let other = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")[1]
+        .meta
+        .path
+        .clone();
+    let other_title = title_of(&other);
+    // F2 selects the title; a letter replaces it.
+    keys(cx, "f2 z");
+    // Another clip opens (the queue, the Library) while the title is typed.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(
+                Route::Editor {
+                    path: other.clone(),
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    let header = editor(cx, &view).read_with(cx, |editor, _| editor.header().clone());
+    assert!(!header.read_with(cx, |header, _| header.renaming()));
+    assert_eq!(title_of(&path).as_deref(), Some("z"), "the title of clip A");
+    assert_eq!(title_of(&other), other_title, "the title of clip B");
+}
+
+#[gpui::test]
+fn a_press_on_a_text_item_never_plays_and_gives_it_the_focus(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let _player = open_sample(cx, &part);
+    seek(cx, &state, 300.0);
+    keys(cx, "t o k");
+    // A press in the field of the item that the user types.
+    common::click(cx, "video-text-0");
+    assert!(
+        !state.read_with(cx, |s, _| s.playing()),
+        "a press in the field played the clip"
+    );
+    assert!(
+        state.read_with(cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
+    keys(cx, "enter");
+    // A click on the item: it takes the focus, and the arrows move it.
+    common::click(cx, "video-text-0");
+    assert!(
+        !state.read_with(cx, |s, _| s.playing()),
+        "a press played the clip"
+    );
+    assert_eq!(focused(cx).as_deref(), Some("Text ok"));
+    let x = edits(cx, &state).texts[0].x;
+    keys(cx, "right");
+    assert!(
+        (edits(cx, &state).texts[0].x - (x + 0.01)).abs() < 1e-9,
+        "Right moves it"
+    );
+}
+
+#[gpui::test]
+fn drags_of_2_text_bars_are_2_undo_steps(cx: &mut TestAppContext) {
+    let EditorApp {
+        state,
+        duration,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let mut edits = state.edits().cloned().expect("the edits");
+            for (at, words) in [(2_000.0, "a"), (12_000.0, "b")] {
+                let (next, index) =
+                    fn8_view::edits::add_text(&edits, at, 1600, 900, 30_000).expect("a text");
+                edits = fn8_view::edits::set_text(
+                    &next,
+                    index,
+                    &fn8_view::edits::TextPatch {
+                        text: Some(words.into()),
+                        ..Default::default()
+                    },
+                )
+                .expect("its words");
+            }
+            state.commit(Some(edits), None, cx);
+        });
+    });
+    cx.run_until_parked();
+    let starts = |cx: &mut VisualTestContext| -> Vec<u32> {
+        edits(cx, &state).texts.iter().map(|t| t.start_ms).collect()
+    };
+    let before = starts(cx);
+    let body = cx.debug_bounds("filmstrip").expect("the filmstrip");
+    let dx = body.size.width * (3_000.0 / duration) as f32;
+    for bar in ["text-bar-0", "text-bar-1"] {
+        let at = common::center(cx, bar);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            point(at.x + dx, at.y),
+            Some(MouseButton::Left),
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_up(point(at.x + dx, at.y), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+    let moved = starts(cx);
+    assert!(
+        moved[0] > before[0] && moved[1] > before[1],
+        "{before:?} {moved:?}"
+    );
+    keys(cx, "ctrl-z");
+    let undone = starts(cx);
+    assert_eq!(
+        undone,
+        vec![moved[0], before[1]],
+        "1 undo takes back the drag of 1 bar"
+    );
+}
+
+#[gpui::test]
+fn left_and_right_on_a_bar_of_a_speaker_lane_go_to_the_bar_of_that_speaker(
+    cx: &mut TestAppContext,
+) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    with_speakers(cx, &state);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx)
+        })
+    });
+    cx.run_until_parked();
+    common::click(cx, "line-bar-0");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.selection()),
+        Selection::Line(0)
+    );
+    keys(cx, "right");
+    // Line 3 is the next line of speaker 1 (line 2 is speaker 2).
+    assert_eq!(
+        state.read_with(cx, |s, _| s.selection()),
+        Selection::Line(2)
+    );
+    assert_eq!(focused(cx).as_deref(), Some("Line 3: rotate"));
+    assert_eq!(
+        playhead(cx, &state),
+        9_000.0,
+        "the playhead at the line, not 1 s on"
+    );
+    keys(cx, "left");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.selection()),
+        Selection::Line(0)
+    );
+    assert_eq!(focused(cx).as_deref(), Some("Line 1: push"));
+}
+
+#[gpui::test]
+fn esc_during_a_drag_of_a_bar_to_another_lane_puts_the_bar_back(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    with_speakers(cx, &state);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx)
+        })
+    });
+    cx.run_until_parked();
+    let bar = common::center(cx, "line-bar-0");
+    let lane = cx
+        .debug_bounds("speaker-body-2")
+        .expect("the lane of speaker 2")
+        .center();
+    cx.simulate_mouse_down(bar, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(lane, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    keys(cx, "escape");
+    cx.simulate_mouse_up(lane, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let speaker = edits(cx, &state)
+        .subtitles
+        .expect("the subtitles")
+        .lines
+        .iter()
+        .find(|line| line.text() == "push")
+        .expect("the line")
+        .speaker;
+    assert_eq!(speaker, 1, "the drop after Esc moved the line");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.selection()),
+        Selection::Line(0),
+        "Esc ended the drag only"
+    );
+    assert!(matches!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Editor { .. }
+    ));
+}
+
+#[gpui::test]
+fn a_kept_clip_opens_its_player_at_the_playhead(cx: &mut TestAppContext) {
+    let EditorApp {
+        state,
+        view,
+        path,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    cx.executor().allow_parking();
+    let at = (sample_seconds() * 500.0).floor();
+    seek(cx, &state, at);
+    // `Keep` moved the clip to a new path: here the path of the sample video.
+    let mut card = state.read_with(cx, |s, _| s.card().cloned().expect("the card"));
+    card.meta.path = sample_video();
+    cx.update(|_, cx| state.update(cx, |state, cx| state.moved(&path, card, cx)));
+    assert!(settle(cx, |cx| {
+        part.read_with(cx, |part, cx| part.media().read(cx).player().is_some())
+    }));
+    let player = part
+        .read_with(cx, |part, cx| part.media().read(cx).player().cloned())
+        .expect("the player of the kept clip");
+    let frame = player.read_with(cx, |p, _| p.info().frame_seconds());
+    let shown = |cx: &mut VisualTestContext| {
+        player.read_with(cx, |p, _| {
+            p.image_time()
+                .is_some_and(|t| (t - at / 1000.0).abs() <= frame + 1e-3)
+        })
+    };
+    assert!(
+        settle(cx, shown),
+        "the picture at {:?}, the playhead at {at} ms",
+        player.read_with(cx, |p, _| p.image_time())
+    );
+}
+
+#[gpui::test]
+fn a_paused_clip_decodes_no_frame_and_draws_no_frame(cx: &mut TestAppContext) {
+    let EditorApp { view, cx, .. } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let player = open_sample(cx, &part);
+    // The filmstrip and the first picture settle first.
+    assert!(settle(cx, |cx| {
+        part.read_with(cx, |part, cx| !part.media().read(cx).frames().is_empty())
+    }));
+    std::thread::sleep(Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    // The timers of the open end first (the store of the edits, the waveforms).
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    let decoded = player.read_with(cx, |p, _| p.stats().decoded);
+    let frames = frame_number(cx);
+    // 1 s of real time for the decoder thread, 10 s of the clock of the window.
+    std::thread::sleep(Duration::from_secs(1));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(
+        player.read_with(cx, |p, _| p.stats().decoded),
+        decoded,
+        "a paused clip decoded frames"
+    );
+    assert_eq!(frame_number(cx), frames, "a paused clip drew frames");
+}
+
+#[gpui::test]
+fn the_workspace_has_the_sizes_of_the_mockup(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    with_speakers(cx, &state);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx);
+            state.set_lanes(
+                Lanes {
+                    unfolded_speakers: vec![1],
+                    clip_unfolded: false,
+                },
+                cx,
+            );
+            state.select(Selection::Line(0), cx);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    // The video and the sound lanes folded: the video row is 20 px.
+    let video = cx.debug_bounds("filmstrip").expect("the video row");
+    assert_eq!(video.size.height, px(20.0), "the folded video row");
+    // An unfolded speaker lane: the bars keep 19 px at the top, the ends 23 px, and the voice
+    // is the lowest 20 px (`.tl-row--speaker.is-unfolded`).
+    let lane = cx
+        .debug_bounds("speaker-body-1")
+        .expect("the lane of speaker 1");
+    let bar = cx.debug_bounds("line-bar-0").expect("the bar of line 1");
+    assert_eq!(bar.size.height, px(19.0), "the bar");
+    assert_eq!(bar.origin.y - lane.origin.y, px(2.0), "the top of the bar");
+    let end = cx
+        .debug_bounds("line-end-start")
+        .expect("the start of line 1");
+    assert_eq!(end.size.height, px(23.0), "the end of the line");
+    let voice = cx.debug_bounds("voice-1").expect("the voice of speaker 1");
+    assert_eq!(voice.size.height, px(20.0), "the voice");
+    assert_eq!(
+        voice.origin.y + voice.size.height,
+        lane.origin.y + lane.size.height,
+        "the voice at the bottom of the lane"
+    );
+}
+
+#[gpui::test]
+fn the_rows_fill_the_box_of_their_cache_in_each_layout(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    let check = |cx: &mut VisualTestContext, layout: &str| {
+        cx.run_until_parked();
+        let rows = cx.debug_bounds("timeline-rows").expect("the rows");
+        let frame = cx.debug_bounds("timeline").expect("the timeline");
+        assert_eq!(rows.size.height, frame.size.height, "{layout}");
+    };
+    check(cx, "the tab Export");
+    keys(cx, "t a enter");
+    with_speakers(cx, &state);
+    check(cx, "a text and the subtitle lane");
+    for (speakers, clip) in [(vec![], false), (vec![1], false), (vec![1, 2], true)] {
+        cx.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_workspace(Workspace::Subtitles, cx);
+                state.set_lanes(
+                    Lanes {
+                        unfolded_speakers: speakers.clone(),
+                        clip_unfolded: clip,
+                    },
+                    cx,
+                );
+            });
+        });
+        check(
+            cx,
+            &format!("the workspace: {speakers:?} unfolded, clip {clip}"),
+        );
+    }
 }
 
 #[gpui::test]
@@ -973,8 +1885,11 @@ enum Shot {
     Text,
     /// The 9:16 crop.
     Crop,
-    /// The workspace `Subtitles` with 2 speaker lanes and the sound lanes unfolded.
+    /// The workspace `Subtitles` with 2 speaker lanes (lane 1 unfolded, line 1 selected) and
+    /// the sound lanes unfolded.
     Workspace,
+    /// The same workspace with the video and the sound lanes folded (a video row of 20 px).
+    Folded,
 }
 
 impl Shot {
@@ -986,6 +1901,7 @@ impl Shot {
             Shot::Text => "text",
             Shot::Crop => "crop",
             Shot::Workspace => "workspace",
+            Shot::Folded => "folded",
         }
     }
 
@@ -1027,7 +1943,7 @@ impl Shot {
                 Shot::Crop => {
                     edits = set_crop(&edits, Some(0.5), 1600, 900, |_| 0.0).expect("crop");
                 }
-                Shot::Workspace => {
+                Shot::Workspace | Shot::Folded => {
                     let line = |start: u32, end: u32, words: &str, track, speaker| SubtitleLine {
                         start_ms: start,
                         end_ms: end,
@@ -1055,15 +1971,16 @@ impl Shot {
             state.commit(Some(edits), None, cx);
             match self {
                 Shot::Text => state.select(Selection::Text(0), cx),
-                Shot::Workspace => {
+                Shot::Workspace | Shot::Folded => {
                     state.set_workspace(Workspace::Subtitles, cx);
                     state.set_lanes(
                         fn8_app::screens::editor::Lanes {
                             unfolded_speakers: vec![1],
-                            clip_unfolded: true,
+                            clip_unfolded: matches!(self, Shot::Workspace),
                         },
                         cx,
                     );
+                    state.select(Selection::Line(0), cx);
                 }
                 _ => {}
             }
@@ -1411,6 +2328,7 @@ fn gpu_editor() {
                         }
                     }
                     if mode == "pictures2" {
+                        shots.push((Shot::Folded, 1280, 800, true));
                         shots.push((Shot::Clip, 2560, 1440, true));
                     }
                     for (shot, width, height, dark) in shots {

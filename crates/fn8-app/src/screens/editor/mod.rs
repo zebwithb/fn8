@@ -61,9 +61,8 @@ use gpui::{
 
 use crate::icons::IconName;
 use crate::kit::{
-    Button, IconButton, InputLook, KindTag, Mark, MarkKind, MenuButton, MenuItem,
-    SizeBadge, StyleExt as _, TextInput, TextInputEvent, data, focus_ring, picture_area, text,
-    use_focus,
+    Button, IconButton, InputLook, KindTag, Mark, MarkKind, MenuButton, MenuItem, SizeBadge,
+    StyleExt as _, TextInput, TextInputEvent, data, focus_ring, picture_area, text, use_focus,
 };
 use crate::model::{AppModel, PartKind, Snack, SnackAction};
 use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId, screen_key, screen_root};
@@ -72,8 +71,7 @@ use timeline::TimelinePart;
 
 /// The entry of the editor in [`crate::shell::SCREENS`]: no tab.
 pub const ENTRY: ScreenEntry =
-    ScreenEntry::of::<EditorView>(ScreenId::Editor, None, None, "Editor", &EDITOR_KEYS)
-        .own_cache();
+    ScreenEntry::of::<EditorView>(ScreenId::Editor, None, None, "Editor", &EDITOR_KEYS).own_cache();
 
 /// The name of the key context of the editor.
 const NAME: &str = "Editor";
@@ -391,8 +389,7 @@ impl Screen for EditorView {
         // The player, its sound, its pictures, the timers of the timeline and a drag in work go.
         self.timeline
             .update(cx, |timeline, cx| timeline.left(window, cx));
-        self.video_texts
-            .update(cx, |part, _| part.left(window));
+        self.video_texts.update(cx, |part, _| part.left(window));
         self.release(cx);
     }
 
@@ -872,9 +869,7 @@ impl EditorView {
                 state.set_workspace(Workspace::Export, cx);
             } else {
                 state.set_workspace(Workspace::Subtitles, cx);
-                let none = state
-                    .edits()
-                    .is_some_and(|edits| edits.subtitles.is_none());
+                let none = state.edits().is_some_and(|edits| edits.subtitles.is_none());
                 if none {
                     state.order(EditorOrder::StartSubtitles, cx);
                 }
@@ -1132,7 +1127,12 @@ impl Render for EditorView {
             (timeline.picture(), timeline.transport(), timeline.tools());
         let full = || StyleRefinement::default().size_full();
         // The cached parts with a fixed box: a frame of the player draws none of them.
-        let row = |height: f32| StyleRefinement::default().flex_none().w_full().h(px(height));
+        let row = |height: f32| {
+            StyleRefinement::default()
+                .flex_none()
+                .w_full()
+                .h(px(height))
+        };
         let (measure_state, measure_model) = (self.state.clone(), self.model.clone());
         let player = div()
             .id("player")

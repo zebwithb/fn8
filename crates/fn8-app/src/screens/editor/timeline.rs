@@ -1344,11 +1344,16 @@ impl Render for TimelinePart {
 // ---------- The picture ----------
 
 /// The picture of the player in the picture box: the current frame, or nothing for a clip
-/// with no video file. It draws for each new frame of the player only.
+/// with no video file. It draws for each new frame of the player only: while the clip plays
+/// the player asks for the draw of each frame, and a change of the player (a picture after a
+/// paused seek, play, pause) draws it again.
 pub struct PictureView {
     media: Entity<Media>,
     part: WeakEntity<TimelinePart>,
     renders: u64,
+    /// The observer of the player that the picture shows. The view is cached: a notify of the
+    /// player alone draws no cached view, so the picture after a paused seek needs it.
+    following: Option<(gpui::EntityId, Subscription)>,
     _observe: Subscription,
 }
 
@@ -1356,11 +1361,14 @@ impl PictureView {
     fn new(media: Entity<Media>, part: WeakEntity<TimelinePart>, cx: &mut Context<Self>) -> Self {
         // Only a new player draws the picture again (its frames draw through the player): a
         // volume or a waveform changes nothing here.
-        let mut shown = None;
-        let observe = cx.observe(&media, move |_, media, cx| {
-            let player = media.read(cx).player.as_ref().map(Entity::entity_id);
-            if player != shown {
-                shown = player;
+        let observe = cx.observe(&media, |this: &mut Self, media, cx| {
+            let player = media.read(cx).player.clone();
+            let id = player.as_ref().map(Entity::entity_id);
+            if id != this.following.as_ref().map(|(id, _)| *id) {
+                this.following = player.map(|player| {
+                    let observe = cx.observe(&player, |_, _, cx| cx.notify());
+                    (player.entity_id(), observe)
+                });
                 cx.notify();
             }
         });
@@ -1368,6 +1376,7 @@ impl PictureView {
             media,
             part,
             renders: 0,
+            following: None,
             _observe: observe,
         }
     }
@@ -2366,14 +2375,8 @@ impl Render for RowsView {
         } else if has_subs {
             rows = rows.child(self.subtitle_row(&edits, old_clip, selected_line, duration, cx));
         }
-        rows = rows.child(self.video_row(
-            frames,
-            workspace,
-            clip_unfolded,
-            video_h,
-            lanes.len(),
-            cx,
-        ));
+        rows =
+            rows.child(self.video_row(frames, workspace, clip_unfolded, video_h, lanes.len(), cx));
         if sound_shown {
             for (index, lane) in lanes.iter().enumerate() {
                 rows = rows.child(self.lane_row(index, lane, cx));
@@ -3266,6 +3269,7 @@ fn step_bar(
 
 /// The 2 ends of the selected line (`lineEnds`): sliders that a drag or Left and Right move by
 /// 0.1 s (Shift: 1.0 s).
+#[allow(clippy::too_many_arguments)]
 fn line_ends(
     state_entity: &Entity<EditorState>,
     geometry_rc: &Rc<Geometry>,
@@ -3308,8 +3312,10 @@ fn line_ends(
             let key_state = state_entity.clone();
             let speaker = line.speaker;
             let line_start = line.start_ms;
+            let selector = id.to_string();
             div()
                 .id(id)
+                .debug_selector(move || selector)
                 .role(Role::Slider)
                 .aria_label(if start { "Line start" } else { "Line end" })
                 .aria_numeric_value(f64::from(ms) / 1000.0)
@@ -3577,6 +3583,7 @@ impl RowsView {
         let wave = voice.map(|levels| {
             div()
                 .id(ElementId::Name(format!("voice-{number}").into()))
+                .debug_selector(move || format!("voice-{number}"))
                 .role(Role::Image)
                 .aria_label(SharedString::from(format!("Voice of {label}")))
                 .absolute()
@@ -3924,6 +3931,7 @@ impl RowsView {
     /// The marks over the rows (`.tl-over`): the highlights, the dropped ranges, the kept parts,
     /// the selection with its handles and their times, the splits, the tags of the removed
     /// parts, the speed bands and the range of Quick cut.
+    #[allow(clippy::too_many_arguments)]
     fn over(
         &self,
         edits: &ClipEdits,
@@ -4081,8 +4089,7 @@ impl RowsView {
         // (`copySegments` of `Editor.svelte`: the cuts-only rule of the export edits).
         if quick_cut && for_export(edits).is_cuts_only() {
             let kept = edits.kept_segments();
-            let ghosts =
-                fn8_view::budget::snap_segments(&kept, &[], duration as u32);
+            let ghosts = fn8_view::budget::snap_segments(&kept, &[], duration as u32);
             let range = |s: &fn8_types::edit::KeptSegment| (s.start_ms, s.end_ms);
             if !ghosts.iter().map(range).eq(kept.iter().map(range)) {
                 for (start, end) in ghosts.iter().map(range) {
