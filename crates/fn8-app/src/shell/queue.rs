@@ -1312,13 +1312,16 @@ impl QueuePopup {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |popup, cx| {
-                // A reply after a close (or after a close and a new open) changes nothing.
-                if !popup.open || popup.open_gen != open_gen {
-                    return;
-                }
                 match result {
-                    Ok(()) => popup.mark_copied(id, cx),
+                    // A copy that fails shows `Failed`, also after a close (`Queue.svelte`
+                    // lines 95 to 97): the user asked for the copy.
                     Err(error) => popup.model.update(cx, |model, cx| model.fail(&error, cx)),
+                    // The `Copied` state of a reply after a close (or after a close and a new
+                    // open) changes nothing.
+                    Ok(()) if popup.open && popup.open_gen == open_gen => {
+                        popup.mark_copied(id, cx);
+                    }
+                    Ok(()) => {}
                 }
             })
             .ok();
