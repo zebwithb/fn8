@@ -665,6 +665,7 @@ impl EditorState {
         let picture = self.picture;
         let started = self.started;
         let playhead = self.playhead.clone();
+        let workspace = self.workspace;
         *self = Self {
             path: Some(path),
             lanes,
@@ -677,6 +678,11 @@ impl EditorState {
         self.playhead
             .update(cx, |playhead, cx| playhead.set(0.0, cx));
         self.changed(EditorEvent::Clip, cx);
+        // The workspace starts again at `Export`: a part that draws only for `Workspace` (the
+        // tabs of the panel, in a cache of their own) hears that it changed.
+        if workspace != self.workspace {
+            cx.emit(EditorEvent::Workspace);
+        }
     }
 
     /// The card of the clip arrived: its original becomes the clip

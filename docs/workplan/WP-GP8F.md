@@ -18,6 +18,25 @@ WP-GP8 ported the tab `Subtitles`, the tools row `Line`, the subtitles over the 
 4. `AppModel::model_action(ModelKind, cx, job)` (`GPUI-KIT.md` section 2): use it for each call of the speech and the voice model, and remove the event that the part gave to the model (your request 3, M7).
 5. `timeline.rs` of WP-GP6 has copies of 7 functions of your `speakers.rs` (`select_line`, `choose_speaker`, `change_speakers`, `move_line_to`, `end_rename`, `read_voices`, `own_name`), each marked `// CCR 12:`. Make your 7 functions `pub(super)` with the full rules (your `move_line_to` gets the line index for the drag of a bar to a lane), and list in your report the exact calls that replace each copy. You do not edit `timeline.rs`: the integrator joins them.
 
+## How your parts sit in the editor (the layout of WP-GP6 with its fix round, on master)
+
+The editor draws each heavy part as a cached view in a fixed box, so that a picture of the player does not draw it again. No parent draws your part any more: your part draws only when it notifies itself.
+
+| Slot | Box | Size at 1280 x 800 |
+|---|---|---|
+| `subtitles` (your tab) | cached, fills `panel-content` | 287 x 636 at x 977, y 124 |
+| `speakers` (the tools row `Line`) | cached row in `editor-main`, between the transport and the timeline | 928 x 28 |
+| `video_subs` (the subtitles over the picture) | cached, fills `picture` | `state.picture_size()` |
+
+1. The root of `subtitles` is `div().size_full()`. The root of `speakers` is `.w_full().h(px(28))` (`speakers.rs` lines 596 to 604 of WP-GP8 have no `w_full()`). `flex_1` does nothing on the root of a cached view, and a `.flex()` root with no width takes the width of its content.
+2. No outer padding: the panel gives 12 px above and below and 16 px at each side. `subtitles.rs` lines 2102 to 2109 of WP-GP8 have `.p(SPACE_6)`: with the panel padding that leaves 239 px of width.
+3. The content scrolls inside the box. The box does not clip, so higher content paints over the status bar. At 800 x 500 the box is 287 x 336.
+4. Observe each entity that `render` reads and that is no view: the events of the state, the playhead, the parts of the model. Treat the event `Clip` as "each value starts again" (the workspace, the selection, the filter). `speakers.rs` line 617 of WP-GP8 reads the playhead for `can_split` with no observer: `Split` then stays on or off after a seek.
+5. A part that reads the playhead observes it with a compare and notifies only when its shown value changes.
+6. A small view inside a slot that notifies (a caret, a percent step) draws the whole slot: GPUI marks each ancestor dirty. Keep a part that changes often a small view of its own.
+7. Open each menu and popover through the deferred draw of the kit: it leaves the box and is not clipped.
+8. A cached view that draws the player picture must observe the player (the wake of a paused seek notifies only the `Player` entity). Your block over the picture draws no player picture, so this is only a note.
+
 ## The fixes
 
 1. Do each finding that the review marks FIX AT THE MERGE: M1 to M12.

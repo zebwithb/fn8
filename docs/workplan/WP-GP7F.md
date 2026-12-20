@@ -17,6 +17,24 @@ WP-GP7 ported the tab `Export` and the header part `Keep` and `Copy`. Both revie
 3. `fn8-player` holds no lock on the clip file: `Keep` moves a clip while it plays.
 4. `Button::tab_stop(bool)`.
 
+## How your parts sit in the editor (the layout of WP-GP6 with its fix round, on master)
+
+The editor draws each heavy part as a cached view in a fixed box, so that a picture of the player does not draw it again. No parent draws your part any more: your part draws only when it notifies itself.
+
+| Slot | Box | Size at 1280 x 800 |
+|---|---|---|
+| `panel` (your tab `Export`) | cached, fills `panel-content` | 287 x 636 at x 977, y 124 |
+| `save` (your header part) | plain child of the cached header `editor-header` | its content, in 1280 x 44 |
+
+1. The root of `panel` is `div().size_full()`. `flex_1` does nothing on the root of a cached view, and a `.flex()` root with no width takes the width of its content. `panel.rs` lines 1540 to 1545 of WP-GP7 have the root `flex_1().min_h_0()`: it will not fill the box.
+2. No outer padding: the panel gives 12 px above and below and 16 px at each side.
+3. The content scrolls inside the box. The box does not clip, so higher content paints over the status bar. At 800 x 500 the box is 287 x 336.
+4. Observe each entity that `render` reads and that is no view: the events of the state, the playhead, the parts of the model. Treat the event `Clip` as "each value starts again" (the workspace, the selection, the target).
+5. `save` sits inside the cached header: the header draws again only for `Clip`, `Card`, `Moved` and the Library part. So `save` is a view of its own that notifies for what it shows (the state of a Save, a percent, `Kept`).
+6. A small view inside a slot that notifies (a percent step) draws the whole slot: GPUI marks each ancestor dirty. Keep a part that changes often a small view of its own.
+7. Open each menu, select list and tip through the deferred draw of the kit: it leaves the box and is not clipped.
+8. Add a `draws()` counter to each of your 2 parts and a test in the real layout (`common::editor_app` of the test module of the editor): 60 moves of the playhead draw your parts 0 times.
+
 ## The fixes
 
 1. Do each finding that a review marks BLOCKS THE MERGE or FIX AT THE MERGE: F M1 to M6, and N1 to N10.

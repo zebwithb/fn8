@@ -1844,7 +1844,7 @@ pub struct TabsView {
 impl TabsView {
     fn new(state: Entity<EditorState>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&state, |_, _, event, cx| {
-            if matches!(event, EditorEvent::Workspace) {
+            if matches!(event, EditorEvent::Workspace | EditorEvent::Clip) {
                 cx.notify();
             }
         });

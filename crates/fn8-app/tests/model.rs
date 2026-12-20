@@ -1457,6 +1457,22 @@ fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppConte
         .position(|event| *event == EditorEvent::Selection);
     assert!(edits.is_some() && selection.is_some(), "{heard:?}");
     assert!(edits < selection, "Edits comes before Selection: {heard:?}");
+    // Another clip opens while the workspace `Subtitles` shows: the workspace starts again at
+    // `Export`, and the parts hear `Workspace` (the tabs of the panel draw only for it).
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(fn8_app::screens::editor::Workspace::Subtitles, cx);
+        });
+    });
+    cx.run_until_parked();
+    timeline.update(cx, |part, _| part.heard.clear());
+    cx.update(|_, cx| state.update(cx, |state, cx| state.open(clip.path.clone(), cx)));
+    cx.run_until_parked();
+    let heard = timeline.read_with(cx, |part, _| part.heard.clone());
+    assert!(
+        heard.contains(&EditorEvent::Workspace),
+        "a new clip sets the workspace back and says so: {heard:?}"
+    );
 }
 
 #[gpui::test]
