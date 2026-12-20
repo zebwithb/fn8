@@ -26,7 +26,7 @@ use gpui::{
 
 use super::bars::ProgressBar;
 use super::{
-    Button, ButtonKind, ButtonSize, Icon, Mark, MarkKind, MenuButton, MenuItem, SizeBadge,
+    Button, ButtonKind, Icon, Mark, MarkKind, MenuButton, MenuHandle, MenuItem, SizeBadge,
     StyleExt as _, TextInput, Thumb, child_id, data, picture_area, text, tip_view, use_focus,
 };
 use crate::icons::IconName;
@@ -55,6 +55,8 @@ pub type OnCard = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type OnCardClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The pointer enters (`true`) or leaves (`false`) a card.
 pub type OnCardHover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// The `...` menu of a card closed: `true` after an item ran.
+pub type OnCardMenuClose = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The Fit of a card in its foot (`fit` of `ClipCard.svelte`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,7 +232,7 @@ struct Press {
 #[derive(IntoElement)]
 pub struct ClipCard {
     id: ElementId,
-    clip: LibraryClip,
+    clip: Rc<LibraryClip>,
     focus: FocusHandle,
     query: SharedString,
     offset_min: i32,
@@ -247,7 +249,10 @@ pub struct ClipCard {
     rename: Option<Entity<TextInput>>,
     preview: Option<AnyElement>,
     menu: Vec<Option<MenuItem>>,
+    menu_handle: Option<MenuHandle>,
+    on_menu_close: Option<OnCardMenuClose>,
     on_click: Option<OnCardClick>,
+    on_press: Option<OnCard>,
     on_select: Option<OnCard>,
     on_favorite: Option<OnCard>,
     on_copy: Option<OnCard>,
@@ -256,14 +261,17 @@ pub struct ClipCard {
     on_cancel_fit: Option<OnCard>,
     on_hover: Option<OnCardHover>,
     on_drag: Option<OnCard>,
+    on_thumb_failed: Option<Rc<dyn Fn()>>,
 }
 
 impl ClipCard {
     /// The card of `clip` with the ID `id` and the focus handle `focus` (the screen focuses a
-    /// card from its keys). `offset_min`: the local time zone for the time of the clip.
+    /// card from its keys). `offset_min`: the offset of the local time at the date of the clip
+    /// (`model::local_offset_min_at`), for the time of the clip. The card shares the clip of
+    /// the screen: it copies none of it.
     pub fn new(
         id: impl Into<ElementId>,
-        clip: LibraryClip,
+        clip: Rc<LibraryClip>,
         focus: FocusHandle,
         offset_min: i32,
     ) -> Self {
@@ -286,7 +294,10 @@ impl ClipCard {
             rename: None,
             preview: None,
             menu: Vec::new(),
+            menu_handle: None,
+            on_menu_close: None,
             on_click: None,
+            on_press: None,
             on_select: None,
             on_favorite: None,
             on_copy: None,
@@ -295,6 +306,7 @@ impl ClipCard {
             on_cancel_fit: None,
             on_hover: None,
             on_drag: None,
+            on_thumb_failed: None,
         }
     }
 
@@ -383,10 +395,32 @@ impl ClipCard {
         self
     }
 
+    /// The open state of the `...` menu lives in `handle` (the card with the focus ring:
+    /// Shift+F10 and the ContextMenu key open it from code). `None`: the menu keeps its own.
+    pub fn menu_handle(mut self, handle: Option<MenuHandle>) -> Self {
+        self.menu_handle = handle;
+        self
+    }
+
+    /// The `...` menu closed: `true` after an item ran; `false` after Esc, Tab, a press
+    /// outside or a click on `...` (`onmenuclose` of `Library.svelte` line 967).
+    pub fn on_menu_close(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu_close = Some(Rc::new(f));
+        self
+    }
+
     /// A click of the mouse on the card (not on a control of the card). A click of the
     /// keyboard is not given: the screen binds Enter and Space itself.
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
+        self
+    }
+
+    /// A press of any mouse button that gives the focus to the card itself (not to a control
+    /// of the card): also a press that ends off the card and the press of a drag (`onfocus` of
+    /// `ClipCard.svelte` line 152). The screen moves the focus ring with it.
+    pub fn on_press(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(f));
         self
     }
 
@@ -436,6 +470,14 @@ impl ClipCard {
     /// starts. Not during a rename.
     pub fn on_drag(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_drag = Some(Rc::new(f));
+        self
+    }
+
+    /// The thumbnail file of the clip does not load (a deleted file): the screen shows the
+    /// frame at 1 s in its place (`onerror` of `Thumb.svelte`). It is called in a draw: the
+    /// screen keeps the fact and acts after the frame.
+    pub fn on_thumb_failed(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_thumb_failed = Some(Rc::new(f));
         self
     }
 
@@ -600,15 +642,12 @@ impl ClipCard {
             .into_any_element()
     }
 
-    /// The `...` menu of the kit at the bottom left of the picture (`.thumb-more`). A press on
-    /// it is no press on the card: no click of the card and no drag. Esc in its open menu
-    /// gives the focus to the card (`onmenuclose` of `Library.svelte` line 967).
-    ///
-    /// CCR 7: the kit has no close callback of a menu and no Tab stop switch of `MenuButton`
-    /// (`MenuButton::on_close`, `MenuButton::tab_stop`); this cell reads the Esc of the menu
-    /// itself, and the `...` of a hovered card that is not the focus card stays a Tab stop.
+    /// The `...` menu of the kit at the bottom left of the picture (`.thumb-more`, the cell
+    /// look, the menu `Clip`). A press on it is no press on the card: no click of the card and
+    /// no drag. A Tab stop only in the focus card. Its close goes to the screen
+    /// ([`ClipCard::on_menu_close`]): after a close with no item, the card takes the focus.
     fn more_cell(&self) -> AnyElement {
-        let card = self.focus.clone();
+        let on_close = self.on_menu_close.clone();
         div()
             .id(child_id(&self.id, "more-cell"))
             .absolute()
@@ -616,22 +655,16 @@ impl ClipCard {
             .left_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .capture_key_down(move |event, window, cx| {
-                let in_menu = window
-                    .context_stack()
-                    .iter()
-                    .any(|context| context.contains(super::KEY_CAPTURE));
-                if in_menu && super::key(event) == Some("escape") {
-                    // The menu closes and focuses its opener; then the card takes the focus.
-                    let card = card.clone();
-                    window.defer(cx, move |window, cx| window.focus(&card, cx));
-                }
-            })
-            .child(MenuButton::new(
-                child_id(&self.id, "more"),
-                "More",
-                self.menu.clone(),
-            ))
+            .child(
+                MenuButton::new(child_id(&self.id, "more"), "More", self.menu.clone())
+                    .cell()
+                    .menu_name("Clip")
+                    .tab_stop(self.focus_card)
+                    .when_some(self.menu_handle.as_ref(), |menu, handle| menu.track(handle))
+                    .when_some(on_close, |menu, on_close| {
+                        menu.on_close(move |ran, window, cx| on_close(ran, window, cx))
+                    }),
+            )
             .into_any_element()
     }
 
@@ -760,11 +793,12 @@ impl ClipCard {
             .into_any_element()
     }
 
-    /// A button of the foot: 20 px high; its click is no click of the card. A Tab stop only in
-    /// the focus card (`tabindex={inner}` of `ClipCard.svelte` line 119).
+    /// A button of the foot (`.card-foot .btn`): 24 px high with the body type
+    /// (`Button::compact`); its click is no click of the card. A Tab stop only in the focus
+    /// card (`tabindex={inner}` of `ClipCard.svelte` line 119).
     fn foot_button(&self, name: &str, label: &str, on: Option<OnCard>) -> Button {
         Button::new(child_id(&self.id, name.to_owned()), label.to_owned())
-            .size(ButtonSize::Small)
+            .compact()
             .tab_stop(self.focus_card)
             .when_some(on, |button, on| {
                 button.on_click(move |_, window, cx| {
@@ -881,15 +915,39 @@ impl RenderOnce for ClipCard {
         // A click in the rename is no click on the card.
         let on_click = self.on_click.clone().filter(|_| self.rename.is_none());
         let on_hover = self.on_hover.clone();
+        let on_press = self.on_press.clone();
         let on_drag = self.on_drag.clone().filter(|_| self.rename.is_none());
         let press_down = press.clone();
         let press_move = press.clone();
         let press_click = press;
+        let picture = self.clip.thumb.clone().map(|thumb| {
+            let failed = self.on_thumb_failed.clone();
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_hidden()
+                .child(
+                    img(thumb)
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .with_fallback(move || {
+                            if let Some(failed) = failed.as_ref() {
+                                failed();
+                            }
+                            div().into_any_element()
+                        }),
+                )
+        });
         let thumb = div()
             .relative()
             .w_full()
             .flex_none()
-            .child(Thumb::new(self.clip.thumb.clone()))
+            // The box and its fill; the picture lies over it so that a file that does not load
+            // tells the screen (`onerror` of `Thumb.svelte`).
+            .child(Thumb::new(None))
+            .children(picture)
             .when_some(self.still, |el, still| {
                 el.child(
                     div()
@@ -927,6 +985,15 @@ impl RenderOnce for ClipCard {
             .tooltip(move |_, cx| tip_view(tip.clone(), cx))
             .when_some(on_hover, |el, on_hover| {
                 el.on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
+            })
+            .when_some(on_press, |el, on_press| {
+                // A press that a control of the card took (a button, the rename) gives the
+                // focus to that control, not to the card: the ring stays.
+                el.on_any_mouse_down(move |_, window, cx| {
+                    if !window.default_prevented() {
+                        on_press(window, cx);
+                    }
+                })
             })
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
                 press_down.update(cx, |press, _| {

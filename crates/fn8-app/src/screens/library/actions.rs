@@ -2,7 +2,8 @@
 //! editor, copy, favorite, delete and undo, rename, Fit and its cancel, `Save as new`,
 //! `Original`, keep and its undo, the folder, the drag out of the window, and the handlers of
 //! the keys of the screen. Each backend call runs through the model, on the background
-//! executor.
+//! executor. A reply that comes after the leave of the screen changes its data only: no
+//! notice, no timer, no focus.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,8 +16,8 @@ use gpui::{App, Context, Focusable as _, SharedString, WeakEntity, Window};
 
 use super::{
     ClearSelection, Copy, Delete, Edit, Favorite, FitJob, Keep, LibraryView, Move, MoveDown,
-    MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, PageDown, PageUp, Rename, Search, SelectAll,
-    SelectDown, SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp, SwitchList,
+    MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, OpenMenu, PageDown, PageUp, Rename, Search,
+    SelectAll, SelectDown, SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp, SwitchList,
     ToggleSelect, Undo, on_view,
 };
 use crate::icons::IconName;
@@ -75,7 +76,8 @@ impl LibraryView {
     }
 
     /// `Copy`, Ctrl+C: the files of `paths` go to the clipboard in 1 `CF_HDROP`. 1 clip over
-    /// its limit shows `Over 20 MB` with `Fit`; else `Copied` with Ctrl+V.
+    /// its limit shows `Over 20 MB` with `Fit`; else `Copied` with Ctrl+V. The main button of
+    /// the card shows `Copied` for 2 s, only while the screen shows.
     pub fn copy(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
@@ -105,11 +107,11 @@ impl LibraryView {
                         let mut snack =
                             Snack::new(Some(IconName::Cross), format!("Over {limit} MB"));
                         let view = cx.weak_entity();
-                        let fit = clip.clone();
+                        let fit = Rc::clone(clip);
                         let mut action = SnackAction::new(
                             "Fit",
                             Rc::new(move |_, cx| {
-                                let fit = fit.clone();
+                                let fit = LibraryClip::clone(&fit);
                                 view.update(cx, |this, cx| this.fit(vec![fit], cx)).ok();
                             }),
                         );
@@ -123,7 +125,9 @@ impl LibraryView {
                         this.snack(snack, cx);
                     }
                 }
-                if let Some(clip) = one {
+                if let Some(clip) = one
+                    && this.shown_now
+                {
                     let path = clip.path.clone();
                     this.copied = Some(path.clone());
                     this.copied_task = Some(cx.spawn(async move |this, cx| {
@@ -173,18 +177,18 @@ impl LibraryView {
     }
 
     /// Delete, Del: the cards go; 1 snackbar `Deleted` with `Undo` for 8 s. The focus goes to
-    /// the next card (`remove`).
+    /// the next card (`remove`). While a delete runs, another does nothing: a held Del
+    /// deletes 1 batch, not card after card.
     pub fn remove(
         &mut self,
         targets: Vec<LibraryClip>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if targets.is_empty() {
+        if targets.is_empty() || self.removing {
             return;
         }
-        // The preview must not read a file that fn8 recycles (review B1).
-        self.stop_preview(window, cx);
+        self.removing = true;
         let next = self.next_after(&targets);
         let paths: Vec<PathBuf> = targets.iter().map(|clip| clip.path.clone()).collect();
         let task = self.model.read(cx).call(cx, move |app| {
@@ -196,6 +200,7 @@ impl LibraryView {
         cx.spawn_in(window, async move |this, cx| {
             let results = task.await;
             this.update_in(cx, |this, window, cx| {
+                this.removing = false;
                 let mut deleted = Vec::new();
                 for result in results {
                     match result {
@@ -248,7 +253,7 @@ impl LibraryView {
         let is_target = |clip: &LibraryClip| targets.iter().any(|t| t.path == clip.path);
         let last = targets
             .iter()
-            .filter_map(|t| self.shown.iter().position(|clip| clip.path == t.path))
+            .filter_map(|t| self.shown_at.get(&t.path).copied())
             .max()?;
         self.shown[last + 1..]
             .iter()
@@ -296,9 +301,10 @@ impl LibraryView {
     /// F2, `Rename` of the menu: the title of the card becomes a text input with its text
     /// selected.
     pub fn start_rename(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(clip) = self.shown.iter().find(|clip| clip.path == path).cloned() else {
+        let Some(&at) = self.shown_at.get(path) else {
             return;
         };
+        let clip = Rc::clone(&self.shown[at]);
         self.renaming = Some(clip.path.clone());
         let title = clip.title.clone().unwrap_or_default();
         self.rename.update(cx, |input, cx| {
@@ -312,20 +318,23 @@ impl LibraryView {
     }
 
     /// The end of a rename: Enter and the loss of the focus save, Esc cancels (`rename`). An
-    /// empty title removes it; the focus goes back to the card.
+    /// empty title removes it. `refocus`: the focus goes back to the card (Enter, Esc, the
+    /// blur of the input in view); a rename that ends because the user went on elsewhere (a
+    /// card out of view, another list) leaves the focus where the user put it.
     pub(super) fn finish_rename(
         &mut self,
         save: bool,
+        refocus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.renaming.take() else {
             return;
         };
-        let clip = self.clips.iter().find(|clip| clip.path == path).cloned();
+        let clip = self.clips.iter().find(|clip| clip.path == path);
         let text = self.rename.read(cx).text().trim().to_owned();
         let title = (!text.is_empty()).then_some(text);
-        let changed = save && clip.as_ref().is_some_and(|clip| clip.title != title);
+        let changed = save && clip.is_some_and(|clip| clip.title != title);
         if changed {
             let target = path.clone();
             let task = self
@@ -344,7 +353,9 @@ impl LibraryView {
             })
             .detach();
         }
-        self.focus_card(Some(path), window, cx);
+        if refocus {
+            self.focus_card(Some(path), window, cx);
+        }
         cx.notify();
     }
 
@@ -362,7 +373,6 @@ impl LibraryView {
     /// edits with the Fit target of its limit (spec section 16.16, question 4). The card shows
     /// its job; the queue shows no snackbar for it.
     pub fn fit(&mut self, targets: Vec<LibraryClip>, cx: &mut Context<Self>) {
-        self.stop_preview_later(cx);
         let mut queued = Vec::new();
         for clip in targets {
             if self.fits.contains_key(&clip.path) {
@@ -412,13 +422,8 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// The preview must not read a file that an export replaces (review B1): it stops in the
-    /// next frame (a Fit can start from a snackbar, with no window).
-    fn stop_preview_later(&mut self, cx: &mut Context<Self>) {
-        self.later(cx, |this, window, cx| this.stop_preview(window, cx));
-    }
-
-    /// The queue took the Fit of `clip` (or refused it).
+    /// The queue took the Fit of `clip` (or refused it: `Export failed`, while the screen
+    /// shows).
     fn fit_queued(
         &mut self,
         clip: &LibraryClip,
@@ -448,7 +453,9 @@ impl LibraryView {
             Err(error) => {
                 tracing::warn!("{error}");
                 self.fits.remove(&clip.path);
-                self.fit_error = Some(clip.clone());
+                if self.shown_now {
+                    self.fit_error = Some(clip.clone());
+                }
             }
         }
         cx.notify();
@@ -469,7 +476,7 @@ impl LibraryView {
     }
 
     /// The Fit of the card of `path` moved on: its end shows the snackbar of the job (`Saved`)
-    /// or `Export failed`.
+    /// or `Export failed` (while the screen shows).
     fn fit_update(
         &mut self,
         path: &Path,
@@ -501,7 +508,9 @@ impl LibraryView {
                 }
             }
             FollowUpdate::Failed { .. } => {
-                if let Some(fit) = self.fits.remove(path) {
+                if let Some(fit) = self.fits.remove(path)
+                    && self.shown_now
+                {
                     self.fit_error = Some(fit.clip);
                 }
             }
@@ -554,8 +563,6 @@ impl LibraryView {
     /// `Original` of a card: the edited version goes, the edits stay, and the card shows the
     /// original (spec section 16.8 rule 4).
     pub fn revert(&mut self, clip: LibraryClip, window: &mut Window, cx: &mut Context<Self>) {
-        // The preview must not read the edited file that goes to the Recycle Bin (review B1).
-        self.stop_preview(window, cx);
         let path = clip.path.clone();
         let task = self
             .model
@@ -585,8 +592,6 @@ impl LibraryView {
     /// `Keep`, K: the clips move to the list Clips; the snackbar `Kept` has `Undo` (spec
     /// section 20.5).
     pub fn keep(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
-        // The preview must not read a file that moves to the clip list (review B1).
-        self.stop_preview(window, cx);
         let listed: Vec<LibraryClip> = targets.into_iter().filter(is_listed).collect();
         if listed.is_empty() {
             return;
@@ -691,9 +696,8 @@ impl LibraryView {
     /// else the clip of the card (`dragStart`). A quiet model starts no drag.
     pub fn drag(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = if self.selected.contains(path) {
-            self.selection()
-                .into_iter()
-                .map(|clip| clip.meta.path)
+            self.selected_clips()
+                .map(|clip| clip.meta.path.clone())
                 .collect()
         } else {
             vec![path.to_path_buf()]
@@ -702,53 +706,62 @@ impl LibraryView {
             .update(cx, |model, cx| model.drag_out(paths, window, cx));
     }
 
-    /// The items of the `...` menu of a card (`menuFor`).
-    pub(super) fn menu_for(clip: &LibraryClip, view: &WeakEntity<Self>) -> Vec<Option<MenuItem>> {
+    /// The items of the `...` menu of a card (`menuFor`). The items share the clip; an item
+    /// copies it when it runs.
+    pub(super) fn menu_for(
+        clip: &Rc<LibraryClip>,
+        view: &WeakEntity<Self>,
+    ) -> Vec<Option<MenuItem>> {
         let view = view.clone();
-        let path = clip.path.clone();
         let item = |label: &str, f: MenuAction| {
             MenuItem::new(
                 label.to_owned(),
                 on_view(&view, move |this, window, cx| f(this, window, cx)),
             )
         };
-        let p = path.clone();
+        let c = Rc::clone(clip);
         let copy = item(
             "Copy",
-            Box::new(move |this, _, cx| this.copy(vec![p.clone()], cx)),
+            Box::new(move |this, _, cx| this.copy(vec![c.path.clone()], cx)),
         )
         .hint("Ctrl+C");
-        let p = path.clone();
+        let c = Rc::clone(clip);
         let edit = item(
             "Edit",
-            Box::new(move |this, window, cx| this.edit(&p, window, cx)),
+            Box::new(move |this, window, cx| this.edit(&c.path, window, cx)),
         )
         .hint("Enter");
-        let p = path.clone();
-        let select = item("Select", Box::new(move |this, _, cx| this.toggle(&p, cx))).hint("Space");
-        let p = path.clone();
+        let c = Rc::clone(clip);
+        let select = item(
+            "Select",
+            Box::new(move |this, _, cx| this.toggle(&c.path, cx)),
+        )
+        .hint("Space");
+        let c = Rc::clone(clip);
         let rename = item(
             "Rename",
-            Box::new(move |this, window, cx| this.start_rename(&p, window, cx)),
+            Box::new(move |this, window, cx| this.start_rename(&c.path, window, cx)),
         )
         .hint("F2");
-        let p = path.clone();
+        let c = Rc::clone(clip);
         let folder = item(
             "Folder",
-            Box::new(move |this, _, cx| this.open_folder_of(&p, cx)),
+            Box::new(move |this, _, cx| this.open_folder_of(&c.path, cx)),
         );
-        let c = clip.clone();
+        let c = Rc::clone(clip);
         let delete = item(
             "Delete",
-            Box::new(move |this, window, cx| this.remove(vec![c.clone()], window, cx)),
+            Box::new(move |this, window, cx| this.remove(vec![LibraryClip::clone(&c)], window, cx)),
         )
         .hint("Del");
         // A clip of the list Highlights (spec section 20.5): Keep first, no star.
         if is_listed(clip) {
-            let c = clip.clone();
+            let c = Rc::clone(clip);
             let keep = item(
                 "Keep",
-                Box::new(move |this, window, cx| this.keep(vec![c.clone()], window, cx)),
+                Box::new(move |this, window, cx| {
+                    this.keep(vec![LibraryClip::clone(&c)], window, cx)
+                }),
             )
             .hint("K");
             return vec![
@@ -762,22 +775,24 @@ impl LibraryView {
                 Some(delete),
             ];
         }
-        let c = clip.clone();
+        let c = Rc::clone(clip);
         let favorite = item(
             if clip.favorite {
                 "Unfavorite"
             } else {
                 "Favorite"
             },
-            Box::new(move |this, window, cx| this.favorite(vec![c.clone()], window, cx)),
+            Box::new(move |this, window, cx| {
+                this.favorite(vec![LibraryClip::clone(&c)], window, cx)
+            }),
         )
         .hint("F");
         let mut items = Vec::new();
         if is_over(clip) {
-            let c = clip.clone();
+            let c = Rc::clone(clip);
             items.push(Some(item(
                 "Fit",
-                Box::new(move |this, _, cx| this.fit(vec![c.clone()], cx)),
+                Box::new(move |this, _, cx| this.fit(vec![LibraryClip::clone(&c)], cx)),
             )));
         }
         items.extend([
@@ -790,15 +805,15 @@ impl LibraryView {
             None,
         ]);
         if clip.edited.is_some() {
-            let c = clip.clone();
+            let c = Rc::clone(clip);
             items.push(Some(item(
                 "Save as new",
-                Box::new(move |this, _, cx| this.save_as_new(c.clone(), cx)),
+                Box::new(move |this, _, cx| this.save_as_new(LibraryClip::clone(&c), cx)),
             )));
-            let c = clip.clone();
+            let c = Rc::clone(clip);
             items.push(Some(item(
                 "Original",
-                Box::new(move |this, window, cx| this.revert(c.clone(), window, cx)),
+                Box::new(move |this, window, cx| this.revert(LibraryClip::clone(&c), window, cx)),
             )));
             items.push(None);
         }
@@ -809,7 +824,7 @@ impl LibraryView {
     // ---------- The keys of the screen ----------
 
     /// The focused card for a key of the grid (`onGridKey`): none during a rename.
-    fn key_card(&self, window: &Window, cx: &App) -> Option<LibraryClip> {
+    fn key_card(&self, window: &Window, cx: &App) -> Option<Rc<LibraryClip>> {
         if self.renaming.is_some() {
             return None;
         }
@@ -877,12 +892,37 @@ impl LibraryView {
     }
 
     pub(super) fn on_delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        // A held Del repeats: while the delete of the first press runs, the repeats do nothing.
+        if self.removing {
+            return;
+        }
         let targets = self.targets(window, cx);
         if targets.is_empty() || self.renaming.is_some() {
             cx.propagate();
             return;
         }
         self.remove(targets, window, cx);
+    }
+
+    /// Shift+F10 and the ContextMenu key: the `...` menu of the focused card (`menuPath` of
+    /// `onGridKey`). A card out of view scrolls into view first.
+    pub(super) fn on_open_menu(
+        &mut self,
+        _: &OpenMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(clip) = self.key_card(window, cx) else {
+            cx.propagate();
+            return;
+        };
+        self.set_ring(&clip.path, cx);
+        if self.in_view.borrow().contains(&clip.path) {
+            self.menu.open(window, cx);
+        } else {
+            self.menu_due = true;
+            self.focus_card(Some(clip.path.clone()), window, cx);
+        }
     }
 
     pub(super) fn on_select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -907,7 +947,7 @@ impl LibraryView {
     pub(super) fn on_switch_list(
         &mut self,
         _: &SwitchList,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.tabs(cx) {
@@ -918,7 +958,7 @@ impl LibraryView {
             ClipList::Clips => ClipList::Highlights,
             ClipList::Highlights => ClipList::Clips,
         };
-        self.show_list(next, cx);
+        self.show_list(next, window, cx);
     }
 
     pub(super) fn on_search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
@@ -931,11 +971,15 @@ impl LibraryView {
     }
 
     pub(super) fn on_page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_page(false, cx);
+        if self.grid.scroll_page(false) {
+            cx.notify();
+        }
     }
 
     pub(super) fn on_page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_page(true, cx);
+        if self.grid.scroll_page(true) {
+            cx.notify();
+        }
     }
 
     pub(super) fn on_clear(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
