@@ -2467,8 +2467,15 @@ fn a_failed_favorite_that_ends_after_a_leave_shows_nothing(cx: &mut TestAppConte
         view.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
     });
     cx.run_until_parked();
-    assert_eq!(view.read_with(cx, |view, _| view.route().clone()), Route::Library);
-    assert_ne!(snack(cx).as_deref(), Some("Failed"), "a late reply showed Failed");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    assert_ne!(
+        snack(cx).as_deref(),
+        Some("Failed"),
+        "a late reply showed Failed"
+    );
 }
 
 // ---------- The second round (WP-GP21) ----------
@@ -2595,7 +2602,11 @@ fn a_drag_of_a_split_over_a_fast_part_keeps_1_stretched_copy(_cx: &mut TestAppCo
         sound.seek(3.0, 2.0);
         sound.fill(&mut samples);
     }
-    assert_eq!(sound.stretched_parts(), 1, "a stretched copy of each step stayed");
+    assert_eq!(
+        sound.stretched_parts(),
+        1,
+        "a stretched copy of each step stayed"
+    );
 }
 
 #[gpui::test]
@@ -2675,7 +2686,10 @@ fn the_cross_of_a_split_goes_with_its_split_at_an_undo(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_bar_drag_after_a_line_went_moves_the_line_of_the_press(cx: &mut TestAppContext) {
     let EditorApp {
-        state, duration, cx, ..
+        state,
+        duration,
+        cx,
+        ..
     } = common::editor_app(cx);
     with_speakers(cx, &state);
     let body = cx.debug_bounds("subs-body").expect("the subtitle lane");

@@ -47,9 +47,9 @@ use fn8_view::format::{
 use fn8_view::versions::{JobState, RenderKey, SaveFacts, SaveState, render_key, save_state};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Toggled, Window, div, point, prelude::FluentBuilder as _, px, relative,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Toggled,
+    Window, div, point, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};

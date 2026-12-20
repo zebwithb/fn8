@@ -187,6 +187,9 @@ fn round_js(value: f64) -> f64 {
     (value + 0.5).floor()
 }
 
+/// A waveform: the peak and the average level in dB of each column, shared by the draws.
+type Levels = Rc<[(f32, f32)]>;
+
 // ---------- The media of the clip: the player, the volume, the waveforms, the filmstrip ----------
 
 /// The media of the open clip that the pieces of the part show: the player, the volume and the
@@ -198,7 +201,7 @@ pub struct Media {
     volume: u8,
     muted: bool,
     columns: usize,
-    levels: HashMap<Lane, (usize, Rc<[(f32, f32)]>)>,
+    levels: HashMap<Lane, (usize, Levels)>,
     frames: Vec<Arc<RenderImage>>,
     /// Raised at each change that the rows of the timeline show (the waveforms, the
     /// filmstrip, the width of the lanes): a change of the volume draws no row.
@@ -232,7 +235,7 @@ impl Media {
     }
 
     /// The waveform of lane `lane`, shared with a draw (a draw copies no waveform).
-    fn shared_levels(&self, lane: Lane) -> Option<&Rc<[(f32, f32)]>> {
+    fn shared_levels(&self, lane: Lane) -> Option<&Levels> {
         self.levels
             .get(&lane)
             .filter(|(columns, _)| *columns == self.columns)
@@ -2232,7 +2235,9 @@ impl Render for RowsView {
             .and_then(|card| card.highlight.as_ref())
             .map(|highlight| highlight.marks.clone())
             .unwrap_or_default();
-        let bookmarks = card.map(|card| card.meta.bookmarks.clone()).unwrap_or_default();
+        let bookmarks = card
+            .map(|card| card.meta.bookmarks.clone())
+            .unwrap_or_default();
         let old_clip = state.tracks().is_empty();
         let unfolded = layout.speakers.iter().any(|(_, unfolded)| *unfolded);
         let transcript = unfolded.then(|| state.transcript().cloned()).flatten();
@@ -2242,7 +2247,7 @@ impl Render for RowsView {
             .map(|lane| lane_name(state, *lane))
             .collect();
         let media = self.media.read(cx);
-        let waves: Vec<(i8, bool, Option<Rc<[(f32, f32)]>>)> = lane_ids
+        let waves: Vec<(i8, bool, Option<Levels>)> = lane_ids
             .iter()
             .map(|lane| {
                 let (gain_db, muted) = lane_mix(&edits, *lane);
@@ -2261,7 +2266,8 @@ impl Render for RowsView {
         let top = layout.top();
 
         let mut rows = div().id("rows").relative().flex().flex_col().w_full();
-        rows = rows.child(body_row("row-ruler", size::RULER_HEIGHT).child(self.ruler(duration, cx)));
+        rows =
+            rows.child(body_row("row-ruler", size::RULER_HEIGHT).child(self.ruler(duration, cx)));
         if layout.marks {
             rows = rows.child(
                 body_row("row-highlights", size::LANE_TEXT_HEIGHT)
@@ -2272,18 +2278,36 @@ impl Render for RowsView {
         }
         if layout.texts {
             rows = rows.child(
-                body_row("row-text", size::LANE_TEXT_HEIGHT)
-                    .child(self.text_row(&edits, selected_text, duration, cx)),
+                body_row("row-text", size::LANE_TEXT_HEIGHT).child(self.text_row(
+                    &edits,
+                    selected_text,
+                    duration,
+                    cx,
+                )),
             );
         }
         for (speaker, unfolded) in &layout.speakers {
             let voice = (*unfolded)
                 .then(|| {
                     let levels = media_levels(&self.media, cx, speaker.source, old_clip)?;
-                    Some(voice_of(&levels, speaker, &edits, transcript.as_ref(), duration))
+                    Some(voice_of(
+                        &levels,
+                        speaker,
+                        &edits,
+                        transcript.as_ref(),
+                        duration,
+                    ))
                 })
                 .flatten();
-            let row = self.speaker_row(speaker, *unfolded, voice, &edits, selected_line, duration, cx);
+            let row = self.speaker_row(
+                speaker,
+                *unfolded,
+                voice,
+                &edits,
+                selected_line,
+                duration,
+                cx,
+            );
             rows = rows.child(row);
         }
         if layout.subs {
@@ -2302,14 +2326,18 @@ impl Render for RowsView {
                 .child(self.video_row(frames, layout.video, cx)),
         );
         if layout.sound {
-            for (index, ((gain_db, muted, levels), name)) in waves.into_iter().zip(names).enumerate()
+            for (index, ((gain_db, muted, levels), name)) in
+                waves.into_iter().zip(names).enumerate()
             {
                 let number = index + 1;
                 rows = rows.child(
-                    body_row(ElementId::Name(format!("lane-{number}").into()), size::LANE_HEIGHT)
-                        .role(Role::Group)
-                        .aria_label(SharedString::from(format!("{name} track")))
-                        .child(self.lane_row(number, &name, gain_db, muted, levels, cx)),
+                    body_row(
+                        ElementId::Name(format!("lane-{number}").into()),
+                        size::LANE_HEIGHT,
+                    )
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(format!("{name} track")))
+                    .child(self.lane_row(number, &name, gain_db, muted, levels, cx)),
                 );
             }
         }
@@ -2612,10 +2640,11 @@ impl Render for HeadsView {
             Selection::Line(index) => lines.get(index).map(|line| line.speaker),
             _ => None,
         };
-        let line_counts: HashMap<u8, usize> = lines.iter().fold(HashMap::new(), |mut count, line| {
-            *count.entry(line.speaker).or_default() += 1;
-            count
-        });
+        let line_counts: HashMap<u8, usize> =
+            lines.iter().fold(HashMap::new(), |mut count, line| {
+                *count.entry(line.speaker).or_default() += 1;
+                count
+            });
         let chosen = state.chosen_speaker();
         let renaming = state
             .rename()
@@ -2663,7 +2692,8 @@ impl Render for HeadsView {
             let label = speaker.label(&own);
             let name = self.name(speaker.number, &label, window, cx);
             let typing = renaming == Some(speaker.number);
-            let current = chosen == Some(speaker.number) || selected_speaker == Some(speaker.number);
+            let current =
+                chosen == Some(speaker.number) || selected_speaker == Some(speaker.number);
             name.update(cx, |name, cx| {
                 name.set_hidden(speaker.hidden, cx);
                 name.set_current(current, cx);
@@ -2675,9 +2705,8 @@ impl Render for HeadsView {
                 }
             });
             let own_lines = line_counts.get(&speaker.number).copied().unwrap_or(0);
-            heads = heads.child(self.speaker_head(
-                speaker, &label, *unfolded, current, name, own_lines, cx,
-            ));
+            heads = heads
+                .child(self.speaker_head(speaker, &label, *unfolded, current, name, own_lines, cx));
         }
         if layout.subs {
             heads = heads.child(
@@ -2727,7 +2756,7 @@ fn media_levels(
     cx: &App,
     source: VoiceTrack,
     old_clip: bool,
-) -> Option<Rc<[(f32, f32)]>> {
+) -> Option<Levels> {
     let lane = match (old_clip, source) {
         (true, _) | (_, VoiceTrack::Mix) => Lane::Mix,
         (_, VoiceTrack::Mic) => Lane::Track(TrackId::Mic),
@@ -3056,26 +3085,26 @@ impl RowsView {
         });
         let tick_color = c.stroke_control;
         self.body("ruler", size::RULER_HEIGHT)
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                for index in 0..ticks {
-                                    let x = bounds.origin.x
-                                        + bounds.size.width * (index as f32 / ticks as f32);
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(x, bounds.bottom() - px(5.0)),
-                                            size(px(size::LINE), px(5.0)),
-                                        ),
-                                        tick_color,
-                                    ));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        for index in 0..ticks {
+                            let x =
+                                bounds.origin.x + bounds.size.width * (index as f32 / ticks as f32);
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(x, bounds.bottom() - px(5.0)),
+                                    size(px(size::LINE), px(5.0)),
+                                ),
+                                tick_color,
+                            ));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
             .children(labels)
     }
 
@@ -3261,7 +3290,13 @@ impl RowsView {
 
 /// The line `index` of `edits`, for a drag that starts on it.
 fn pressed_line(edits: &ClipEdits, index: usize) -> Option<Box<fn8_types::edit::SubtitleLine>> {
-    edits.subtitles.as_ref()?.lines.get(index).cloned().map(Box::new)
+    edits
+        .subtitles
+        .as_ref()?
+        .lines
+        .get(index)
+        .cloned()
+        .map(Box::new)
 }
 
 /// A bar of a subtitle line, in the subtitle lane or in a speaker lane.
@@ -3959,43 +3994,41 @@ impl RowsView {
                     .border_color(c.text)
             });
         let menu_state = self.state.clone();
-        body_row(ElementId::Name(format!("row-speaker-{number}").into()), height)
-            .role(Role::Group)
-            .aria_label(SharedString::from(format!("Speaker {number}: {label}")))
-            .when(target, |el| el.bg(c.surface_hover))
-            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                open_speaker_menu(&menu_state, number, window, cx);
-            })
-            .child(
-                self.body(
-                    ElementId::Name(format!("speaker-body-{number}").into()),
-                    height,
-                )
-                .children(wave)
-                .child(bars)
-                .children(drop)
-                .child(
-                    canvas(
-                        move |bounds, _, _| {
-                            let mut list = lanes.lanes.borrow_mut();
-                            list.retain(|(n, _)| *n != number);
-                            list.push((number, bounds));
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                ),
+        body_row(
+            ElementId::Name(format!("row-speaker-{number}").into()),
+            height,
+        )
+        .role(Role::Group)
+        .aria_label(SharedString::from(format!("Speaker {number}: {label}")))
+        .when(target, |el| el.bg(c.surface_hover))
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            open_speaker_menu(&menu_state, number, window, cx);
+        })
+        .child(
+            self.body(
+                ElementId::Name(format!("speaker-body-{number}").into()),
+                height,
             )
+            .children(wave)
+            .child(bars)
+            .children(drop)
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        let mut list = lanes.lanes.borrow_mut();
+                        list.retain(|(n, _)| *n != number);
+                        list.push((number, bounds));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            ),
+        )
     }
 
     /// The body of the video row: the filmstrip.
-    fn video_row(
-        &self,
-        frames: Vec<Arc<RenderImage>>,
-        height: f32,
-        cx: &App,
-    ) -> impl IntoElement {
+    fn video_row(&self, frames: Vec<Arc<RenderImage>>, height: f32, cx: &App) -> impl IntoElement {
         let c = theme(cx).colors;
         let cells = (0..FRAMES).map(|index| {
             div()
@@ -4027,7 +4060,7 @@ impl RowsView {
         name: &SharedString,
         gain_db: i8,
         muted: bool,
-        levels: Option<Rc<[(f32, f32)]>>,
+        levels: Option<Levels>,
         cx: &App,
     ) -> impl IntoElement {
         let c = theme(cx).colors;
@@ -4785,7 +4818,7 @@ impl gpui::RenderOnce for SubtitleBars {
 /// a control border and of the average level (RMS) in the text color; a muted lane has only
 /// the outline of the peak. The edge is 0 dB, the center [`WAVE_FLOOR_DB`] or less.
 fn wave_canvas(
-    levels: Rc<[(f32, f32)]>,
+    levels: Levels,
     gain_db: i8,
     muted: bool,
     c: crate::theme::Palette,

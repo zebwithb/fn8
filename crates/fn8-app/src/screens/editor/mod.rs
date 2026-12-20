@@ -822,7 +822,13 @@ impl EditorView {
         let state = self.state.read(cx);
         let times: Vec<f64> = state
             .card()
-            .map(|card| card.meta.bookmarks.iter().map(|ms| f64::from(*ms)).collect())
+            .map(|card| {
+                card.meta
+                    .bookmarks
+                    .iter()
+                    .map(|ms| f64::from(*ms))
+                    .collect()
+            })
             .unwrap_or_default();
         if let Some(ms) = step_mark(&times, state.playhead_ms(cx), next) {
             self.state.update(cx, |state, cx| state.seek(ms, cx));
@@ -1433,11 +1439,9 @@ fn with_keys(
     .on_action(cx.listener(|this, _: &NextBookmark, _, cx| {
         this.key(cx, |this, cx| this.jump_bookmark(true, cx));
     }))
-    .on_action(
-        cx.listener(|this, _: &PrevBookmark, _, cx| {
-            this.key(cx, |this, cx| this.jump_bookmark(false, cx))
-        }),
-    )
+    .on_action(cx.listener(|this, _: &PrevBookmark, _, cx| {
+        this.key(cx, |this, cx| this.jump_bookmark(false, cx))
+    }))
     .on_action(cx.listener(|this, _: &Keep, _, cx| {
         this.key(cx, |this, cx| {
             if this.state.read(cx).card().is_some_and(listed) {
@@ -1862,7 +1866,11 @@ impl Render for TabsView {
             "Panel",
             vec![
                 (Workspace::Export, "Export".into(), "Export (U)".into()),
-                (Workspace::Subtitles, "Subtitles".into(), "Subtitles (U)".into()),
+                (
+                    Workspace::Subtitles,
+                    "Subtitles".into(),
+                    "Subtitles (U)".into(),
+                ),
             ],
             workspace,
         )
