@@ -32,8 +32,7 @@ use gpui::{
 };
 
 use super::menu::{
-    Closer, Menu, MenuItem, MenuState, below, first_active, open_menu, opener_area, opener_place,
-    toggle_menu,
+    Closer, Menu, MenuItem, MenuState, below, first_active, opener_area, opener_place, toggle_menu,
 };
 use super::{
     Button, ButtonSize, IconButton, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent,
@@ -639,8 +638,11 @@ pub struct OpenMenu {
     menu_aria: SharedString,
     items: Vec<Option<MenuItem>>,
     open: Option<u64>,
-    on_toggle: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_toggle: OnToggle,
 }
+
+/// The callback of an [`OpenMenu`]: `true` when its button opened it, `false` when it closed.
+type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The generation of the open menu that the button showed last.
 #[derive(Default)]
@@ -689,7 +691,18 @@ impl RenderOnce for OpenMenu {
         match self.open {
             Some(generation) if last != Some(generation) => {
                 shown_gen.update(cx, |shown, _| shown.0 = Some(generation));
-                open_menu(&state, &menu_focus, first, window, cx);
+                // The menu shows in this frame; the focus moves after the frame (a focus
+                // during a draw does not hold, as for the cells of `Segmented`).
+                let now = cx.background_executor().now();
+                state.update(cx, |state, _| {
+                    state.open = true;
+                    state.active = first;
+                    state.opener_down = false;
+                    state.changed = Some(now);
+                    state.scroll.scroll_to_item(first);
+                });
+                let focus = menu_focus.clone();
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
             }
             Some(_) if !state.read(cx).open => {
                 // The menu closed itself: the screen hears it once.

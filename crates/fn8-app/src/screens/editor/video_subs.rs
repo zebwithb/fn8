@@ -51,6 +51,9 @@ const EDGE: [(f32, f32); 5] = [
     (0.0, 0.1),
 ];
 
+/// The pieces of a line: each piece a list of rows, each row a list of word indexes.
+type Pieces = Vec<Vec<Vec<usize>>>;
+
 /// The measure of the lines for 1 set of edits, 1 font and 1 size of the picture: the placed
 /// lines, the kept segments and the pieces of each placed line (`measured` of
 /// `VideoSubs.svelte`). Computed once for each change, never for a frame of the player.
@@ -59,7 +62,7 @@ struct Measured {
     placed: Vec<PlacedLine>,
     kept: Vec<KeptSegment>,
     /// The pieces of each placed line, and the width of each of its words.
-    pieces: HashMap<usize, (Vec<Vec<Vec<usize>>>, Vec<f32>)>,
+    pieces: HashMap<usize, (Pieces, Vec<f32>)>,
     space: f32,
 }
 

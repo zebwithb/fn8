@@ -407,14 +407,20 @@ fn five_cases_of_the_engine_give_the_same_edits_through_the_controls(cx: &mut Te
         state.read_with(app.cx, |s, _| s.speaker_menu()),
         "the menu opened"
     );
-    common::click(app.cx, "speaker-more-menu-item-4");
-    assert!(
-        common::tree(app.cx).contains("\"Merge into\""),
-        "the list Merge into: {}",
-        common::tree(app.cx)
+    // The keys of the menu: End goes to `Merge into`, Enter opens its list, and the key of a
+    // speaker takes it.
+    common::keys(app.cx, "end enter");
+    assert_eq!(
+        common::count_nodes(app.cx, "Menu", Some("Merge into")),
+        1,
+        "the list Merge into"
+    );
+    assert_eq!(
+        common::focused_name(app.cx).as_deref(),
+        Some("Merge into"),
+        "the list has the focus"
     );
     common::keys(app.cx, &into.to_string());
-    assert_ne!(edits(app.cx, &state), before, "the merge ran");
     assert_eq!(edits(app.cx, &state), expected, "the merge");
     let snack = app.model.read_with(app.cx, |model, cx| {
         model.snack(cx).map(|s| s.text.to_string())

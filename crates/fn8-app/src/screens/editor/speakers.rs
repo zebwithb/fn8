@@ -574,18 +574,14 @@ impl SpeakersPart {
                     join_line(&state, index, cx);
                 }
             }
-            EditorOrder::HideSpeaker { only } => {
-                if state.read(cx).in_workspace() {
-                    let number = current_speaker(state.read(cx));
-                    hide_speaker(&model, &state, only, number, cx);
-                }
+            EditorOrder::HideSpeaker { only } if state.read(cx).in_workspace() => {
+                let number = current_speaker(state.read(cx));
+                hide_speaker(&model, &state, only, number, cx);
             }
             // In the tab Subtitles the keys 1 to 7 are the speakers, also with no subtitles:
             // then they do nothing (spec section 22.14 rule 1).
-            EditorOrder::MoveLine(number) => {
-                if state.read(cx).in_workspace() {
-                    move_line_to(&model, &state, number, cx);
-                }
+            EditorOrder::MoveLine(number) if state.read(cx).in_workspace() => {
+                move_line_to(&model, &state, number, cx);
             }
             _ => {}
         }
