@@ -20,35 +20,154 @@
 //! inactive). The window loses the focus: the listening goes on, as in the Svelte recorder,
 //! and the next key after the window is back counts.
 //!
-//! # The map of the keys
+//! # The stored key
 //!
-//! GPUI gives the name of a key (`f8`, `a`, `insert`) and the held modifiers, not the
-//! Windows virtual-key code and not `KeyboardEvent.code`. [`key_vk`] maps the names to the
-//! codes of the Svelte map (`codeToVk` of `format.ts`): F1 to F24, A to Z, 0 to 9, Insert and
-//! Delete. GPUI 0.3.0 gives no key-down for PrintScreen, Scroll Lock and Pause
-//! (`gpui_platform_windows` `events.rs` `parse_immutable` has no name for them, and
-//! `MapVirtualKeyW` gives no character), so the recorder cannot hear them. With Shift held,
-//! GPUI gives the shifted character of a digit (`!` for Shift+1) with no Shift:
-//! [`key_vk`] maps the characters of a US layout back to the digit with Shift.
+//! fn8 listens for a Windows virtual key (`fn8_input` reads `RAWKEYBOARD.VKey`). GPUI gives
+//! the name of a key (`f8`, `a`, `&`) and the held modifiers, not the virtual key. The name of
+//! a character key depends on the layout: Numpad 5 is `5`, Shift+6 of a German layout is `&`
+//! with no Shift, and a letter of a Cyrillic layout is a Cyrillic letter. So the recorder reads
+//! the key state of Windows ([`KeyState`]) at the key event: the stored key is the virtual key
+//! that is down ([`down_vk`]), and Shift comes from the key state too. GPUI names F1 to F24,
+//! Insert and Delete by their virtual key on each layout: these keep the name.
+//!
+//! The keys that the Svelte recorder accepts (`codeToVk` of `format.ts`) are the accepted
+//! keys: F1 to F24, A to Z, 0 to 9, Insert, Delete, PrintScreen, Scroll Lock and Pause. The
+//! numpad keys and the other character keys are ignored, as in Svelte. One difference: Svelte
+//! stores the key of the US layout at the place of the key (`KeyboardEvent.code`), this one
+//! the virtual key, which fn8 hears. They differ only for the letters that a layout moves
+//! (Y and Z of a German layout, A, Q, W, Z and M of a French layout): there Svelte stores a
+//! key that fn8 does not hear for the key that the user pressed.
+//!
+//! GPUI 0.3.0 gives no key-down for PrintScreen, Scroll Lock and Pause (`gpui_platform_windows`
+//! `events.rs` `parse_immutable` has no name for them, and `MapVirtualKeyW` gives no
+//! character). So while the recorder listens, and only then, a timer reads the state of these
+//! 3 keys each [`POLL`]. The timer asks for no frame, and it stops with the listening.
+//!
+//! The test platform of GPUI has no Windows keyboard: there, with no [`KeyState`] of the
+//! test, [`key_vk`] maps the names of a US layout to the keys, and the timer does not run.
+
+use std::rc::Rc;
+use std::time::Duration;
 
 use fn8_types::config::{
     KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, VK_XBUTTON1, VK_XBUTTON2,
 };
 use fn8_view::format::held_mods_label;
 use gpui::{
-    Context, DispatchPhase, ElementId, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    NavigationDirection, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, DispatchPhase, ElementId, EventEmitter, FocusHandle, Global,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, NavigationDirection, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use super::keycap::{Keycap, KeycapState};
 use super::{Button, KEY_CAPTURE, child_id};
 
-/// The virtual-key code of the GPUI key name `key`, and the modifier that the name holds
-/// (Shift for the shifted character of a digit), or `None` for a key that the save key
-/// cannot use (the Svelte recorder ignores it and keeps listening).
+/// The time between 2 reads of PrintScreen, Scroll Lock and Pause while the recorder listens.
+pub const POLL: Duration = Duration::from_millis(20);
+
+/// The key state that the recorders of an app read: `true` while the Windows virtual key of
+/// the argument is down. A test sets this global to say which physical keys are down. With no
+/// global, the recorder reads Windows, except on the test platform of GPUI (module doc).
+#[derive(Clone)]
+pub struct KeyState(pub Rc<dyn Fn(u16) -> bool>);
+
+impl Global for KeyState {}
+
+/// The id of the keyboard layout of the test platform of GPUI 0.3.0 (`TestKeyboardLayout`).
+const TEST_LAYOUT: &str = "zed.keyboard.example";
+
+/// The key state for a recorder that starts to listen: the global [`KeyState`], else Windows,
+/// else `None` (the test platform, or no Windows).
+fn key_state(cx: &App) -> Option<KeyState> {
+    if let Some(state) = cx.try_global::<KeyState>() {
+        return Some(state.clone());
+    }
+    if cfg!(windows) && cx.keyboard_layout().id() != TEST_LAYOUT {
+        return Some(KeyState(Rc::new(windows_key_down)));
+    }
+    None
+}
+
+/// The key `vk` is down: in the key state of the thread (the key of the message that GPUI
+/// handles now) or on the keyboard now (PrintScreen sends no key-down message).
+#[cfg(windows)]
+fn windows_key_down(vk: u16) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
+    let vk = i32::from(vk);
+    // SAFETY: both calls only read the key state of the calling thread and of the keyboard;
+    // they take no pointer.
+    unsafe { GetKeyState(vk) < 0 || GetAsyncKeyState(vk) < 0 }
+}
+
+#[cfg(not(windows))]
+fn windows_key_down(_vk: u16) -> bool {
+    false
+}
+
+const VK_SHIFT: u16 = 0x10;
+const VK_CONTROL: u16 = 0x11;
+const VK_MENU: u16 = 0x12;
+const VK_LWIN: u16 = 0x5B;
+const VK_RWIN: u16 = 0x5C;
+
+/// The keys that GPUI gives no key-down for, read by the timer: the key that is down, and the
+/// key that the recorder stores (Ctrl+Pause is `VK_CANCEL`; Svelte stores Pause with Ctrl).
+const POLLED_KEYS: [(u16, u16); 4] = [(0x2C, 0x2C), (0x91, 0x91), (0x13, 0x13), (0x03, 0x13)];
+
+/// The keys that can give a GPUI name of 1 character: 0 to 9, A to Z (the accepted keys), the
+/// numpad keys and the OEM keys (ignored).
+fn character_keys() -> impl Iterator<Item = u16> {
+    (0x30..=0x39)
+        .chain(0x41..=0x5A)
+        .chain(0x60..=0x6F)
+        .chain(0xBA..=0xC2)
+        .chain(0xDB..=0xDF)
+        .chain(0xE1..=0xE4)
+}
+
+/// 0 to 9 or A to Z.
+fn accepted_character_key(vk: u16) -> bool {
+    (0x30..=0x39).contains(&vk) || (0x41..=0x5A).contains(&vk)
+}
+
+/// The virtual key that the recorder stores for the GPUI key name `key` when `down` tells the
+/// keys that are down, or `None` for a key that the save key cannot use (ignored).
+///
+/// F1 to F24, Insert and Delete come from the name. For a name of 1 character, the stored key
+/// is the character key that is down. When several are down (a key that the user holds), the
+/// name of a US layout picks one of them; with no match the press is ignored.
+pub fn down_vk(key: &str, down: &dyn Fn(u16) -> bool) -> Option<u16> {
+    let mut chars = key.chars();
+    if chars.next().is_none() || chars.next().is_some() {
+        return key_vk(key).map(|(vk, _)| vk);
+    }
+    let mut pressed = character_keys().filter(|&vk| down(vk));
+    let first = pressed.next()?;
+    let Some(second) = pressed.next() else {
+        return accepted_character_key(first).then_some(first);
+    };
+    let (named, _) = key_vk(key)?;
+    (named == first || named == second || pressed.any(|vk| vk == named)).then_some(named)
+}
+
+/// The modifier bits (`MOD_*`) that `down` tells.
+fn down_mods(down: &dyn Fn(u16) -> bool) -> u8 {
+    (if down(VK_CONTROL) { MOD_CTRL } else { 0 })
+        | (if down(VK_MENU) { MOD_ALT } else { 0 })
+        | (if down(VK_SHIFT) { MOD_SHIFT } else { 0 })
+        | (if down(VK_LWIN) || down(VK_RWIN) {
+            MOD_WIN
+        } else {
+            0
+        })
+}
+
+/// The virtual-key code of the GPUI key name `key` on a US layout, and the modifier that the
+/// name holds (Shift for the shifted character of a digit), or `None` for a key that the save
+/// key cannot use (the Svelte recorder ignores it and keeps listening). The recorder uses it
+/// for F1 to F24, Insert and Delete, and on the test platform of GPUI (module doc).
 pub fn key_vk(key: &str) -> Option<(u16, u8)> {
     if let Some(number) = key.strip_prefix('f')
         && let Ok(n) = number.parse::<u16>()
@@ -127,6 +246,11 @@ pub struct KeyRecorder {
     listening: bool,
     /// The modifiers that are down while the recorder listens.
     held: u8,
+    /// The key state while the recorder listens (`None`: the test platform with no
+    /// [`KeyState`]); `None` while it does not listen.
+    key_state: Option<KeyState>,
+    /// The timer of PrintScreen, Scroll Lock and Pause while the recorder listens.
+    poll: Option<Task<()>>,
     busy: bool,
     disabled: bool,
     /// The root: it has the focus while the recorder listens.
@@ -161,6 +285,8 @@ impl KeyRecorder {
             chord,
             listening: false,
             held: 0,
+            key_state: None,
+            poll: None,
             busy: false,
             disabled: false,
             focus,
@@ -215,12 +341,44 @@ impl KeyRecorder {
         self.listening = on;
         self.held = 0;
         if on {
+            self.key_state = key_state(cx);
+            self.poll = self.key_state.is_some().then(|| {
+                cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(POLL).await;
+                        let go_on = this.update_in(cx, |this, window, cx| this.poll(window, cx));
+                        if !go_on.unwrap_or(false) {
+                            break;
+                        }
+                    }
+                })
+            });
             window.focus(&self.focus, cx);
-        } else if self.focus.contains_focused(window, cx) {
-            window.focus(&self.change, cx);
+        } else {
+            self.key_state = None;
+            self.poll = None;
+            if self.focus.contains_focused(window, cx) {
+                window.focus(&self.change, cx);
+            }
         }
         cx.emit(KeyRecorderEvent::Listening(on));
         cx.notify();
+    }
+
+    /// 1 read of PrintScreen, Scroll Lock and Pause; `false` when the timer must stop. A key
+    /// counts only while the window is active, as a key-down of the Svelte window.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(KeyState(down)) = self.key_state.clone().filter(|_| self.listening) else {
+            return false;
+        };
+        if !window.is_window_active() {
+            return true;
+        }
+        let Some(&(_, vk)) = POLLED_KEYS.iter().find(|(read, _)| down(*read)) else {
+            return true;
+        };
+        self.pick(KeyChord::new(vk, down_mods(&*down)), window, cx);
+        false
     }
 
     /// The text of the keycap: the held modifiers while it listens, `Off` with no key, else
@@ -254,9 +412,17 @@ impl KeyRecorder {
             cx.emit(KeyRecorderEvent::Reserved(name));
             return;
         }
-        if let Some((vk, extra)) = key_vk(key) {
-            let mods = mods_of(&event.keystroke.modifiers) | extra;
-            self.pick(KeyChord::new(vk, mods), window, cx);
+        let mods = mods_of(&event.keystroke.modifiers);
+        let chord = match &self.key_state {
+            // GPUI drops Shift from the shifted character of a digit: the key state has it.
+            Some(KeyState(down)) => down_vk(key, &**down).map(|vk| {
+                let shift = if down(VK_SHIFT) { MOD_SHIFT } else { 0 };
+                KeyChord::new(vk, mods | shift)
+            }),
+            None => key_vk(key).map(|(vk, extra)| KeyChord::new(vk, mods | extra)),
+        };
+        if let Some(chord) = chord {
+            self.pick(chord, window, cx);
         }
     }
 

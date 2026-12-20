@@ -281,5 +281,6 @@ No file is in 2 rows, and no row needs a file of another row of the same wave: t
 | 2 | WP-GP12 First run | `screens/first_run.rs` | none | `tests/screens/first_run.rs` |
 | 2 | WP-GP13 Export queue | `shell/queue.rs` | none | `tests/screens/queue.rs` |
 | 3 | WP-GP14 Look checks for each screen and state | `tests/gpu_shot.rs`, `tests/look.rs` | none | none |
+| 4 | WP-GP26 Key recorder: the stored key is the virtual key that is down (numpad, other layouts, PrintScreen, Scroll Lock, Pause) | none | `kit/key_recorder.rs` | `tests/kit.rs` (`key_recorder_keys`) |
 
 The shared state of the editor (`screens/editor/state.rs`) and the parts of the model (`src/model.rs`, `src/model/shared.rs`) belong to no row: they have each value and each call of sections 2 and 3, and a package that still needs a change of them asks the integrator in its report (the exact change and the reason). `kit/key_recorder.rs` gets its `pub mod` line in `kit/mod.rs` from WP-GP9, the only line that WP-GP9 adds there.
