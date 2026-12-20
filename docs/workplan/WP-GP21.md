@@ -8,7 +8,7 @@ The 10 screen packages, the kit round (WP-GP17) and the base round (WP-GP18) are
 
 ## Your files
 
-`crates/fn8-app/src/screens/editor/mod.rs`, `timeline.rs`, `video_texts.rs`, `panel.rs`, `save.rs`, and the test files `crates/fn8-app/tests/screens/editor.rs` and `editor_export.rs`. No other file. `state.rs` is base. `subtitles.rs`, `speakers.rs` and `video_subs.rs` belong to another round that runs beside you (WP-GP22): you call their public functions and do not edit them.
+`crates/fn8-app/src/screens/editor/mod.rs`, `timeline.rs`, `video_texts.rs`, `panel.rs`, `save.rs`, and the test files `crates/fn8-app/tests/screens/editor.rs` and `editor_export.rs`. For item 7 only: `crates/fn8-view/src/editor_keys.rs` and a new `crates/fn8-view/src/marks.rs` (with its line in `lib.rs`). No other file. `state.rs` is base. `subtitles.rs`, `speakers.rs` and `video_subs.rs` belong to another round that runs beside you (WP-GP22): you call their public functions and do not edit them.
 
 ## What to read first
 
@@ -29,6 +29,9 @@ All texts are in the folder that your task names (`reviews/`):
 4. The switch to the base: `EditorState::shown()` and the event `Left` in place of `panel::editor_shows` (`panel.rs:422`), `EditorState::opens()` in place of the 2 local counters (`panel.rs:732`, `save.rs:60`), the limiter (`timeline.rs:381`), and the player that notifies the view that drew it: remove the local observer of the picture view (the report of WP-GP6F calls it CCR 13).
 5. Each point of `OPEN-editor.md`. The drags of the timeline and of the text items end at a clip change. K and then Ctrl+S before the reply must not lose the Save (1 guard for both). `Original` compares the path, not the open.
 6. After your last change, run the play measure (`FN8_EDITOR_GPU=play`, release) 3 times before your change and 3 times after it, in turns, and give the 6 numbers for 1280 x 800 and for 2560 x 1440. The limits are 480 and 528 ms CPU for each second.
+7. The marks of the Mark key. The public app got 1 feature after the start of the move (version 0.1.536, package WP-MD6), and its backend is on master: a press of the mark key in a game marks the moment, and a saved clip has its marks in `ClipMeta.bookmarks` (ms). Port its editor side: 1 tick for each mark on the timeline (`.bookmark-tick` in `.tl-over`: a button at the place of the mark with the name `Mark at 0:08.5` and the tip `Mark · 0:08.5`; a click moves the playhead to it), the keys B (`Next mark`) and Shift+B (`Previous mark`) with the rule of `stepMark` (a mark within 1 ms of the playhead counts as the playhead, so a second press goes on), and the 2 rows in the Keys list after N and Shift+N. The truth is the Svelte code: `git diff 6ed608b origin/main -- ui/src/lib/marks.ts ui/src/lib/marks.test.ts ui/src/lib/editor_keys.ts ui/src/lib/components/Timeline.svelte ui/src/lib/screens/Editor.svelte ui/src/styles/components.css`. Port `marks.test.ts` case by case. The ticks sit in the cached rows: a picture of the player draws them 0 times. 1 picture with 2 marks.
+8. The sound of an old clip. A clip with no separate sound tracks (a clip of an old fn8 version, a clip with no sidecar file, an MP4 from another program) plays with no sound today (`timeline.rs:1011`), and plays its mixed sound in the Svelte app. The backend call for it is a package of its own (WP-GP24): `AppState::decode_mix(&self, path: &Path) -> AppResult<TrackAudio>`, the mixed sound of the clip in the form of `decode_track`. Use it for a clip with no tracks: 1 lane `Mix` with the gain and the mute of `mix_gain_db` and `mix_muted` of the edits (the lane exists already for the look), through the same sound path as the track lanes, with the `is_quiet` guard. If the call is not on master when you start, mark the place `// CCR` with this exact call and say so in your report.
+9. The digit keys on other keyboard layouts. Shift+1, 2, 3 (mute a lane) act on a US layout only, and on a French layout the plain digit keys 1 to 4 (the targets) never act. First read how the Svelte editor reads these keys (`event.key` or `event.code` in `Editor.svelte`), and say in your report what the old app does on a French, a German and a UK layout. Then match it. If the old app reads the place of the key (`event.code`), bind the place of the key in GPUI (read the GPUI 0.3.0 source for the key code of a keystroke on Windows), with a test for each of the 3 layouts where the test platform can send it.
 
 ## Rules for each change
 
@@ -41,7 +44,7 @@ All texts are in the folder that your task names (`reviews/`):
 
 ## Not in this round
 
-`timeline.rs:1011`: an old clip plays its mixed sound (it needs a new backend call: a package of its own). The keys of other keyboard layouts. `state.rs`, the kit, the model and `fn8-player`: a need there is a contract change request with a local solution marked `// CCR <n>:`.
+`state.rs`, the kit, the model and `fn8-player`: a need there is a contract change request with a local solution marked `// CCR <n>:`.
 
 ## Acceptance
 

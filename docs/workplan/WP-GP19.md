@@ -8,7 +8,7 @@ The 10 screen packages, the kit round (WP-GP17) and the base round (WP-GP18) are
 
 ## Your files
 
-`crates/fn8-app/src/screens/settings/` (all 11 files, also the frame `mod.rs`) and the 3 test files `crates/fn8-app/tests/screens/settings_clip_audio_save.rs`, `settings_storage_games_highlights.rs`, `settings_subtitles_pc_check_app.rs`. No other file.
+`crates/fn8-app/src/screens/settings/` (all 11 files, also the frame `mod.rs`) and the 3 test files `crates/fn8-app/tests/screens/settings_clip_audio_save.rs`, `settings_storage_games_highlights.rs`, `settings_subtitles_pc_check_app.rs`. For item 6 only: `crates/fn8-view/src/format.rs` (the key roles and the clash rule). No other file.
 
 ## What to read first
 
@@ -27,6 +27,7 @@ All texts are in the folder that your task names (`reviews/`):
 3. The switch to the base: `Section::left` in each section that needs it (`save.rs:284`), the shared key rows (`save.rs:304`, `:313`), `update_config_task` in place of `after_write` (`games.rs:677`), `scan_games` (`games.rs:620`), the shared lengths and profiles (`games.rs:90`), the state symbol (`games.rs:147`), the path rule (`games.rs:162`), the shared test helper and the `pub use` of the section types (`games.rs:2223`, `clip.rs:210`, `save.rs:465`: the tests move from the `#[cfg(test)]` modules into the 3 test files), `spaced_bar` from the frame, the sample setters (`set_sample_pc`, `set_sample_update`, `set_sample_running_programs`, `set_sample_pick`) for the pictures and tests that the first rounds could not make: the PC check with an older result and `Running`, the 2 update states, `Browse…` and `Add folder`.
 4. The bar `PC check failed` and `PcState::error` go: `pc_check` gives no error, so the bar cannot show (the Svelte app never shows it either). Remove the bar, its text and its test.
 5. Each point of `OPEN-settings.md`. 2 of them are decisions of the integrator: (a) the snackbar `Removed` shows also when the user left Games before the write reply (the Svelte app shows it: remove the `shown` test of the 2 undo paths); (b) a click on the cross of a voice and then Del removes the next voice (keep it).
+6. The Mark key. The public app got 1 feature after the start of the move (version 0.1.536, package WP-MD6), and its backend is on master: a fourth key of fn8. Port its Settings side: the row `Mark key` in Settings > Save (off at first: the keycap says `Off`, as in the row `Long key`; `Test`, `Off`, the notices and `Retry mark key`), the fourth key role `bookmark` in `fn8_view::format` (the roles in the order save, long, talk, bookmark; the config fields `hotkey.bookmark_vk` and `hotkey.bookmark_mods`; the test key of the backend for it), and the rule `Same key` for the 4 keys: the save key, the long key and the mark key clash on the same chord; the push-to-talk key clashes on the same main key, whatever the modifiers. The truth is the Svelte code: `git diff 6ed608b origin/main -- ui/src/lib/screens/Settings.svelte ui/src/lib/format.ts ui/src/lib/format.test.ts`, and `design/v2/spec.md` section 26.1. Tests: the row sets and clears the key; each of the 4 rows refuses a key of another row with `Same key`; 1 picture of the row.
 
 ## Rules for each change
 
