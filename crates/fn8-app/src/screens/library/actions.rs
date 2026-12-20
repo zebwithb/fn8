@@ -1,0 +1,886 @@
+//! The actions of a card and of a selection (`Library.svelte` lines 229 to 503): open in the
+//! editor, copy, favorite, delete and undo, rename, Fit and its cancel, `Save as new`,
+//! `Original`, keep and its undo, the folder, the drag out of the window, and the handlers of
+//! the keys of the screen. Each backend call runs through the model, on the background
+//! executor.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use fn8_ui::{ClipList, ExportOutput, ExportRequest, ExportTarget, LibraryClip, QueuedExport};
+use fn8_view::edits::new_edits;
+use fn8_view::exports::{ExportFollower, FollowUpdate};
+use fn8_view::format::limit_mb;
+use gpui::{Context, Focusable as _, SharedString, WeakEntity, Window};
+
+use super::{
+    ClearSelection, Copy, Delete, Edit, Favorite, FitJob, Keep, LibraryView, Move, MoveDown,
+    MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, Rename, Search, SelectAll, SelectDown,
+    SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp, SwitchList, ToggleSelect, Undo,
+    on_view,
+};
+use crate::icons::IconName;
+use crate::kit::MenuItem;
+use crate::kit::card::{is_listed, is_over};
+use crate::model::{Snack, SnackAction, SnackBadge, done_snack};
+use crate::shell::Route;
+
+impl LibraryView {
+    /// Show a snackbar.
+    fn snack(&self, snack: Snack, cx: &mut Context<Self>) {
+        self.model
+            .update(cx, |model, cx| model.show_snack(snack, cx));
+    }
+
+    /// The snackbar `Failed`.
+    fn failed(&self, cx: &mut Context<Self>) {
+        self.snack(Snack::new(Some(IconName::Cross), "Failed"), cx);
+    }
+
+    /// Touched (spec section 20.3 rule 7): a selected clip of the list Highlights is safe from
+    /// a replace. A clip that the recorder deleted at the same moment gives `clip not found`:
+    /// its card goes.
+    pub(super) fn touch(&mut self, clip: &LibraryClip, cx: &mut Context<Self>) {
+        if !is_listed(clip) {
+            return;
+        }
+        let path = clip.path.clone();
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.touch_clip(&path));
+        cx.spawn(async move |this, cx| {
+            if task.await.is_err() {
+                this.update(cx, |this, cx| {
+                    this.later(cx, |this, window, cx| {
+                        this.refresh(Vec::new(), None, window, cx)
+                    })
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Open the clip of `path` in the editor, with the order of the grid for Prev and Next
+    /// (`edit`, `openClipFromList`).
+    pub fn edit(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let order: Vec<PathBuf> = self.shown.iter().map(|clip| clip.path.clone()).collect();
+        let path = path.to_path_buf();
+        self.model
+            .update(cx, |model, cx| model.open_clip_from_list(&path, order, cx));
+        self.app.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path }, window, cx)
+        });
+    }
+
+    /// `Copy`, Ctrl+C: the files of `paths` go to the clipboard in 1 `CF_HDROP`. 1 clip over
+    /// its limit shows `Over 20 MB` with `Fit`; else `Copied` with Ctrl+V.
+    pub fn copy(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let one = (paths.len() == 1)
+            .then(|| self.clips.iter().find(|clip| clip.path == paths[0]).cloned())
+            .flatten();
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.copy_to_clipboard(&paths));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if result.is_err() {
+                    this.failed(cx);
+                    return;
+                }
+                match &one {
+                    Some(clip) if is_over(clip) => {
+                        let limit = limit_mb(clip.limit_bytes.unwrap_or(0));
+                        let mut snack =
+                            Snack::new(Some(IconName::Cross), format!("Over {limit} MB"));
+                        let view = cx.weak_entity();
+                        let fit = clip.clone();
+                        let mut action = SnackAction::new(
+                            "Fit",
+                            Rc::new(move |_, cx| {
+                                let fit = fit.clone();
+                                view.update(cx, |this, cx| this.fit(vec![fit], cx)).ok();
+                            }),
+                        );
+                        action.primary = true;
+                        snack.action = Some(action);
+                        this.snack(snack, cx);
+                    }
+                    _ => {
+                        let mut snack = Snack::new(Some(IconName::Check), "Copied");
+                        snack.keys = vec!["Ctrl".into(), "V".into()];
+                        this.snack(snack, cx);
+                    }
+                }
+                if let Some(clip) = one {
+                    let path = clip.path.clone();
+                    this.copied = Some(path.clone());
+                    this.copied_task = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(super::CONFIRM).await;
+                        this.update(cx, |this, cx| {
+                            if this.copied.as_ref() == Some(&path) {
+                                this.copied = None;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Favorite, F: if a clip is not a favorite, each becomes one; else each stops being one.
+    pub fn favorite(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
+        let on = targets.iter().any(|clip| !clip.favorite);
+        let paths: Vec<PathBuf> = targets.iter().map(|clip| clip.path.clone()).collect();
+        let task = self.model.read(cx).call(cx, move |app| {
+            for path in &paths {
+                app.set_favorite(path, on)?;
+            }
+            Ok::<_, String>(())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if result.is_err() {
+                    this.failed(cx);
+                }
+                this.refresh(Vec::new(), None, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Delete, Del: the cards go; 1 snackbar `Deleted` with `Undo` for 8 s. The focus goes to
+    /// the next card (`remove`).
+    pub fn remove(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
+        if targets.is_empty() {
+            return;
+        }
+        // The preview must not read a file that fn8 recycles (review B1).
+        self.stop_preview(window, cx);
+        let next = self.next_after(&targets);
+        let paths: Vec<PathBuf> = targets.iter().map(|clip| clip.path.clone()).collect();
+        let task = self.model.read(cx).call(cx, move |app| {
+            paths
+                .iter()
+                .map(|path| app.delete_clip(path).map(|deleted| deleted.clip.meta.path))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let results = task.await;
+            this.update_in(cx, |this, window, cx| {
+                let mut deleted = Vec::new();
+                for result in results {
+                    match result {
+                        Ok(path) => {
+                            this.selected.remove(&path);
+                            deleted.push(path);
+                        }
+                        Err(_) => this.failed(cx),
+                    }
+                }
+                if deleted.is_empty() {
+                    return;
+                }
+                this.last_deleted = deleted;
+                this.update_library(|library| library.focus_path = next.clone(), cx);
+                this.refresh(Vec::new(), None, window, cx);
+                let view = cx.weak_entity();
+                let mut snack = Snack::new(None, "Deleted");
+                snack.undo = true;
+                let mut action = SnackAction::new(
+                    "Undo",
+                    Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.undo_delete(window, cx)).ok();
+                    }),
+                );
+                action.hint = Some("Ctrl+Z".into());
+                snack.action = Some(action);
+                this.snack(snack, cx);
+                this.focus_card(next.clone(), window, cx);
+                this.sync_status(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The card after the last of `targets` that is not one of them, else the first such card
+    /// before (`next` of `remove` and `keep`).
+    fn next_after(&self, targets: &[LibraryClip]) -> Option<PathBuf> {
+        let is_target = |clip: &LibraryClip| targets.iter().any(|t| t.path == clip.path);
+        let last = targets
+            .iter()
+            .filter_map(|t| self.shown.iter().position(|clip| clip.path == t.path))
+            .max()?;
+        self.shown[last + 1..]
+            .iter()
+            .find(|clip| !is_target(clip))
+            .or_else(|| self.shown.iter().find(|clip| !is_target(clip)))
+            .map(|clip| clip.path.clone())
+    }
+
+    /// `Undo` of `Deleted`, Ctrl+Z: the clips come back.
+    pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let back = std::mem::take(&mut self.last_deleted);
+        let task = self.model.read(cx).call(cx, move |app| {
+            back.iter()
+                .map(|path| app.undo_delete(path).map(|_| ()))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let results = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if results.iter().any(Result::is_err) {
+                    this.failed(cx);
+                }
+                this.close_snack_of("Deleted", cx);
+                this.refresh(Vec::new(), None, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Close the snackbar when it shows `text`.
+    fn close_snack_of(&self, text: &str, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            if model.snack(cx).is_some_and(|snack| snack.text == text) {
+                model.close_snack(cx);
+            }
+        });
+    }
+
+    /// F2, `Rename` of the menu: the title of the card becomes a text input with its text
+    /// selected.
+    pub fn start_rename(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clip) = self.shown.iter().find(|clip| clip.path == path).cloned() else {
+            return;
+        };
+        self.renaming = Some(clip.path.clone());
+        let title = clip.title.clone().unwrap_or_default();
+        self.rename.update(cx, |input, cx| {
+            input.set_placeholder(clip.game.clone());
+            input.set_text(title, cx);
+            input.select_all(cx);
+        });
+        let focus = self.rename.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// The end of a rename: Enter and the loss of the focus save, Esc cancels (`rename`). An
+    /// empty title removes it; the focus goes back to the card.
+    pub(super) fn finish_rename(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.renaming.take() else {
+            return;
+        };
+        let clip = self.clips.iter().find(|clip| clip.path == path).cloned();
+        let text = self.rename.read(cx).text().trim().to_owned();
+        let title = (!text.is_empty()).then_some(text);
+        let changed = save && clip.as_ref().is_some_and(|clip| clip.title != title);
+        if changed {
+            let target = path.clone();
+            let task = self
+                .model
+                .read(cx)
+                .call(cx, move |app| app.set_title(&target, title));
+            cx.spawn_in(window, async move |this, cx| {
+                let result = task.await;
+                this.update_in(cx, |this, window, cx| {
+                    if result.is_err() {
+                        this.failed(cx);
+                    }
+                    this.refresh(Vec::new(), None, window, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+        self.focus_card(Some(path), window, cx);
+        cx.notify();
+    }
+
+    /// The stored edits of `clip` that fit its original, else no edits: the edits of a Fit or
+    /// a `Save as new` from a card (`storedEdits`).
+    fn stored_edits(app: &fn8_ui::AppState, clip: &LibraryClip) -> fn8_types::edit::ClipEdits {
+        let duration_ms = clip.original().duration_ms;
+        match app.get_clip_edits(&clip.path) {
+            Ok(Some(edits)) if edits.validate(duration_ms).is_ok() => edits,
+            _ => new_edits(duration_ms, &[]),
+        }
+    }
+
+    /// `Fit`: each clip goes to the export queue in order, a `Save` of its stored edits with
+    /// the Fit target of its limit (spec section 16.16, question 4). The card shows its job;
+    /// the queue shows no snackbar for it.
+    pub fn fit(&mut self, targets: Vec<LibraryClip>, cx: &mut Context<Self>) {
+        self.stop_preview_later(cx);
+        for clip in targets {
+            if self.fits.contains_key(&clip.path) {
+                continue;
+            }
+            self.fit_error = None;
+            self.fits.insert(
+                clip.path.clone(),
+                FitJob {
+                    clip: clip.clone(),
+                    id: None,
+                    follower: ExportFollower::new(),
+                },
+            );
+            let queued = clip.clone();
+            let task = self.model.read(cx).call(cx, move |app| {
+                let request = ExportRequest {
+                    clip_path: queued.path.clone(),
+                    edits: Self::stored_edits(app, &queued),
+                    target: ExportTarget::for_limit(queued.limit_bytes),
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                };
+                app.queue_export(request)
+            });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |this, cx| this.fit_queued(&clip, result, cx))
+                    .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// The preview must not read a file that an export replaces (review B1): it stops in the
+    /// next frame (a Fit can start from a snackbar, with no window).
+    fn stop_preview_later(&mut self, cx: &mut Context<Self>) {
+        self.later(cx, |this, window, cx| this.stop_preview(window, cx));
+    }
+
+    /// The queue took the Fit of `clip` (or refused it).
+    fn fit_queued(&mut self, clip: &LibraryClip, result: Result<u64, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(id) => {
+                self.model.update(cx, |model, _| model.claim_job(id));
+                let Some(fit) = self.fits.get_mut(&clip.path) else {
+                    // `Cancel` during the add: the card has no job any more.
+                    let task = self
+                        .model
+                        .read(cx)
+                        .call(cx, move |app| app.cancel_export_job(id));
+                    task.detach();
+                    return;
+                };
+                fit.id = Some(id);
+                let update = fit.follower.set_id(id);
+                let jobs = self.model.read(cx).jobs(cx).to_vec();
+                if let Some(update) = update {
+                    self.fit_update(&clip.path, update, &jobs, cx);
+                }
+                self.follow_fits(&jobs, cx);
+            }
+            Err(error) => {
+                tracing::warn!("{error}");
+                self.fits.remove(&clip.path);
+                self.fit_error = Some(clip.clone());
+            }
+        }
+        cx.notify();
+    }
+
+    /// Each Fit follows its job in the queue (`followExport`).
+    pub(super) fn follow_fits(&mut self, jobs: &[QueuedExport], cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self.fits.keys().cloned().collect();
+        for path in paths {
+            let update = self
+                .fits
+                .get_mut(&path)
+                .and_then(|fit| fit.follower.apply_jobs(jobs));
+            if let Some(update) = update {
+                self.fit_update(&path, update, jobs, cx);
+            }
+        }
+    }
+
+    /// The Fit of the card of `path` moved on: its end shows the snackbar of the job (`Saved`)
+    /// or `Export failed`.
+    fn fit_update(
+        &mut self,
+        path: &Path,
+        update: FollowUpdate,
+        jobs: &[QueuedExport],
+        cx: &mut Context<Self>,
+    ) {
+        match update {
+            FollowUpdate::Progress { .. } => {}
+            FollowUpdate::Done { clip } => {
+                let fit = self.fits.remove(path);
+                let job = fit
+                    .as_ref()
+                    .and_then(|fit| fit.id)
+                    .and_then(|id| jobs.iter().find(|job| job.id == id));
+                if let Some(job) = job {
+                    let snack = done_snack(job, &clip, false, &self.model);
+                    self.snack(snack, cx);
+                }
+                if self
+                    .over_notice
+                    .as_ref()
+                    .is_some_and(|over| over.path == path)
+                {
+                    self.over_notice = None;
+                }
+            }
+            FollowUpdate::Failed { .. } => {
+                if let Some(fit) = self.fits.remove(path) {
+                    self.fit_error = Some(fit.clip);
+                }
+            }
+            FollowUpdate::Cancelled => {
+                self.fits.remove(path);
+            }
+        }
+        cx.notify();
+    }
+
+    /// `Cancel` of a Fit in progress.
+    pub fn cancel_fit(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(id) = self.fits.remove(path).and_then(|fit| fit.id) {
+            self.model
+                .read(cx)
+                .call(cx, move |app| app.cancel_export_job(id))
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// `Save as new` of a card with an edited version: its stored edits and the target of its
+    /// edited version make a new clip (spec section 16.8 rule 5).
+    pub fn save_as_new(&mut self, clip: LibraryClip, cx: &mut Context<Self>) {
+        let task = self.model.read(cx).call(cx, move |app| {
+            let target = clip
+                .edited
+                .as_ref()
+                .and_then(|edited| edited.target)
+                .or(clip.last_target)
+                .unwrap_or_else(|| ExportTarget::for_limit(clip.limit_bytes));
+            app.queue_export(ExportRequest {
+                clip_path: clip.path.clone(),
+                edits: Self::stored_edits(app, &clip),
+                target,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                tracing::warn!("{error}");
+                this.update(cx, |this, cx| this.failed(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// `Original` of a card: the edited version goes, the edits stay, and the card shows the
+    /// original (spec section 16.8 rule 4).
+    pub fn revert(&mut self, clip: LibraryClip, window: &mut Window, cx: &mut Context<Self>) {
+        // The preview must not read the edited file that goes to the Recycle Bin (review B1).
+        self.stop_preview(window, cx);
+        let path = clip.path.clone();
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.revert_to_original(&path));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(back) => {
+                    this.model
+                        .update(cx, |model, cx| model.mark_reverted(&clip.path, cx));
+                    this.refresh(vec![clip.path.clone()], None, window, cx);
+                    let mut snack = Snack::new(Some(IconName::Check), "Original");
+                    snack.badge = Some(SnackBadge::of(back.bytes, back.limit_bytes, false));
+                    this.snack(snack, cx);
+                }
+                Err(error) => {
+                    tracing::warn!("{error}");
+                    this.failed(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `Keep`, K: the clips move to the list Clips; the snackbar `Kept` has `Undo` (spec
+    /// section 20.5).
+    pub fn keep(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
+        // The preview must not read a file that moves to the clip list (review B1).
+        self.stop_preview(window, cx);
+        let listed: Vec<LibraryClip> = targets.into_iter().filter(is_listed).collect();
+        if listed.is_empty() {
+            return;
+        }
+        let next = self.next_after(&listed);
+        let paths: Vec<PathBuf> = listed.iter().map(|clip| clip.path.clone()).collect();
+        let task = self.model.read(cx).call(cx, move |app| {
+            paths
+                .iter()
+                .map(|path| {
+                    app.keep_clip(path)
+                        .map(|kept| (path.clone(), kept.meta.path))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let results = task.await;
+            this.update_in(cx, |this, window, cx| {
+                let mut kept = Vec::new();
+                for result in results {
+                    match result {
+                        Ok((old, new)) => {
+                            this.selected.remove(&old);
+                            kept.push(new);
+                        }
+                        Err(error) => tracing::warn!("{error}"),
+                    }
+                }
+                this.update_library(|library| library.focus_path = next.clone(), cx);
+                this.refresh(Vec::new(), None, window, cx);
+                if kept.is_empty() {
+                    this.failed(cx);
+                    return;
+                }
+                let count = kept.len();
+                this.last_kept = kept;
+                let view = cx.weak_entity();
+                let mut snack = Snack::new(Some(IconName::Check), "Kept");
+                snack.detail = (count > 1).then(|| SharedString::from(format!("{count} clips")));
+                snack.undo = true;
+                let mut action = SnackAction::new(
+                    "Undo",
+                    Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.unkeep(window, cx)).ok();
+                    }),
+                );
+                action.hint = Some("Ctrl+Z".into());
+                snack.action = Some(action);
+                this.snack(snack, cx);
+                this.focus_card(next.clone(), window, cx);
+                this.sync_status(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `Undo` of `Keep`: the clips are in the list Highlights again, at their old places.
+    pub fn unkeep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let back = std::mem::take(&mut self.last_kept);
+        let task = self.model.read(cx).call(cx, move |app| {
+            back.iter()
+                .map(|path| app.unkeep_clip(path).map(|_| ()))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let results = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if results.iter().any(Result::is_err) {
+                    this.failed(cx);
+                }
+                this.close_snack_of("Kept", cx);
+                this.refresh(Vec::new(), None, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `Folder` of the menu: the folder of the clip in File Explorer (through the backend; the
+    /// mock records it).
+    pub fn open_folder_of(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let path = path.to_path_buf();
+        self.model
+            .update(cx, |model, cx| model.open_folder(path, cx));
+    }
+
+    /// The drag of a card out of the window: the selected clips when the card is selected,
+    /// else the clip of the card (`dragStart`). A quiet model starts no drag.
+    pub fn drag(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = if self.selected.contains(path) {
+            self.selection()
+                .into_iter()
+                .map(|clip| clip.meta.path)
+                .collect()
+        } else {
+            vec![path.to_path_buf()]
+        };
+        self.model
+            .update(cx, |model, cx| model.drag_out(paths, window, cx));
+    }
+
+    /// The items of the `...` menu of a card (`menuFor`).
+    pub(super) fn menu_for(clip: &LibraryClip, view: &WeakEntity<Self>) -> Vec<Option<MenuItem>> {
+        let view = view.clone();
+        let path = clip.path.clone();
+        let item = |label: &str, f: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+            let f: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)> = Rc::from(f);
+            MenuItem::new(
+                label.to_owned(),
+                on_view(&view, move |this, window, cx| f(this, window, cx)),
+            )
+        };
+        let p = path.clone();
+        let copy = item("Copy", Box::new(move |this, _, cx| this.copy(vec![p.clone()], cx)))
+            .hint("Ctrl+C");
+        let p = path.clone();
+        let edit = item("Edit", Box::new(move |this, window, cx| this.edit(&p, window, cx)))
+            .hint("Enter");
+        let p = path.clone();
+        let select = item("Select", Box::new(move |this, _, cx| this.toggle(&p, cx))).hint("Space");
+        let p = path.clone();
+        let rename = item(
+            "Rename",
+            Box::new(move |this, window, cx| this.start_rename(&p, window, cx)),
+        )
+        .hint("F2");
+        let p = path.clone();
+        let folder = item("Folder", Box::new(move |this, _, cx| this.open_folder_of(&p, cx)));
+        let c = clip.clone();
+        let delete = item(
+            "Delete",
+            Box::new(move |this, window, cx| this.remove(vec![c.clone()], window, cx)),
+        )
+        .hint("Del");
+        // A clip of the list Highlights (spec section 20.5): Keep first, no star.
+        if is_listed(clip) {
+            let c = clip.clone();
+            let keep = item(
+                "Keep",
+                Box::new(move |this, window, cx| this.keep(vec![c.clone()], window, cx)),
+            )
+            .hint("K");
+            return vec![
+                Some(keep),
+                Some(copy),
+                Some(edit),
+                Some(select),
+                Some(rename),
+                Some(folder),
+                None,
+                Some(delete),
+            ];
+        }
+        let c = clip.clone();
+        let favorite = item(
+            if clip.favorite { "Unfavorite" } else { "Favorite" },
+            Box::new(move |this, window, cx| this.favorite(vec![c.clone()], window, cx)),
+        )
+        .hint("F");
+        let mut items = Vec::new();
+        if is_over(clip) {
+            let c = clip.clone();
+            items.push(Some(item(
+                "Fit",
+                Box::new(move |this, _, cx| this.fit(vec![c.clone()], cx)),
+            )));
+        }
+        items.extend([
+            Some(copy),
+            Some(edit),
+            Some(select),
+            Some(favorite),
+            Some(rename),
+            Some(folder),
+            None,
+        ]);
+        if clip.edited.is_some() {
+            let c = clip.clone();
+            items.push(Some(item(
+                "Save as new",
+                Box::new(move |this, _, cx| this.save_as_new(c.clone(), cx)),
+            )));
+            let c = clip.clone();
+            items.push(Some(item(
+                "Original",
+                Box::new(move |this, window, cx| this.revert(c.clone(), window, cx)),
+            )));
+            items.push(None);
+        }
+        items.push(Some(delete));
+        items
+    }
+
+    // ---------- The keys of the screen ----------
+
+    /// The focused card for a key of the grid (`onGridKey`): none during a rename.
+    fn key_card(&self, window: &Window) -> Option<LibraryClip> {
+        if self.renaming.is_some() {
+            return None;
+        }
+        self.focused_card(window).map(|(_, clip)| clip)
+    }
+
+    pub(super) fn on_edit(&mut self, _: &Edit, window: &mut Window, cx: &mut Context<Self>) {
+        match self.key_card(window) {
+            Some(clip) => self.edit(&clip.path, window, cx),
+            None => cx.propagate(),
+        }
+    }
+
+    pub(super) fn on_toggle(&mut self, _: &ToggleSelect, window: &mut Window, cx: &mut Context<Self>) {
+        match self.key_card(window) {
+            Some(clip) => self.toggle(&clip.path, cx),
+            None => cx.propagate(),
+        }
+    }
+
+    pub(super) fn on_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.targets(window);
+        if targets.is_empty() || self.renaming.is_some() {
+            cx.propagate();
+            return;
+        }
+        self.copy(targets.into_iter().map(|clip| clip.meta.path).collect(), cx);
+    }
+
+    pub(super) fn on_keep(&mut self, _: &Keep, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.targets(window);
+        if self.list(cx) != ClipList::Highlights || targets.is_empty() {
+            cx.propagate();
+            return;
+        }
+        self.keep(targets, window, cx);
+    }
+
+    pub(super) fn on_favorite(&mut self, _: &Favorite, window: &mut Window, cx: &mut Context<Self>) {
+        // F acts on the focused card only, as in `onGridKey`.
+        if self.list(cx) != ClipList::Clips || self.key_card(window).is_none() {
+            cx.propagate();
+            return;
+        }
+        let targets = self.targets(window);
+        self.favorite(targets, window, cx);
+    }
+
+    pub(super) fn on_rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
+        match self.key_card(window) {
+            Some(clip) => self.start_rename(&clip.path, window, cx),
+            None => cx.propagate(),
+        }
+    }
+
+    pub(super) fn on_delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.targets(window);
+        if targets.is_empty() || self.renaming.is_some() {
+            cx.propagate();
+            return;
+        }
+        self.remove(targets, window, cx);
+    }
+
+    pub(super) fn on_select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_all(cx);
+    }
+
+    pub(super) fn on_undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = self
+            .model
+            .read(cx)
+            .snack(cx)
+            .is_some_and(|snack| snack.text == "Kept");
+        if !self.last_kept.is_empty() && kept {
+            self.unkeep(window, cx);
+        } else if !self.last_deleted.is_empty() {
+            self.undo_delete(window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    pub(super) fn on_switch_list(&mut self, _: &SwitchList, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs(cx) {
+            cx.propagate();
+            return;
+        }
+        let next = match self.list(cx) {
+            ClipList::Clips => ClipList::Highlights,
+            ClipList::Highlights => ClipList::Clips,
+        };
+        self.show_list(next, cx);
+    }
+
+    pub(super) fn on_search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.search_input(cx).read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    pub(super) fn on_clear(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            cx.propagate();
+            return;
+        }
+        self.clear_selection(cx);
+    }
+
+    pub(super) fn on_left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Left, false, window, cx);
+    }
+
+    pub(super) fn on_right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Right, false, window, cx);
+    }
+
+    pub(super) fn on_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Up, false, window, cx);
+    }
+
+    pub(super) fn on_down(&mut self, _: &MoveDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Down, false, window, cx);
+    }
+
+    pub(super) fn on_first(&mut self, _: &MoveFirst, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::First, false, window, cx);
+    }
+
+    pub(super) fn on_last(&mut self, _: &MoveLast, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Last, false, window, cx);
+    }
+
+    pub(super) fn on_select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Left, true, window, cx);
+    }
+
+    pub(super) fn on_select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Right, true, window, cx);
+    }
+
+    pub(super) fn on_select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Up, true, window, cx);
+    }
+
+    pub(super) fn on_select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Down, true, window, cx);
+    }
+
+    pub(super) fn on_select_first(&mut self, _: &SelectFirst, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::First, true, window, cx);
+    }
+
+    pub(super) fn on_select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(Move::Last, true, window, cx);
+    }
+}
