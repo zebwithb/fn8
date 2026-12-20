@@ -39,8 +39,8 @@ use fn8_view::highlights::tabs_shown;
 use fn8_view::navigation::{LibraryViewState, resolve_return_focus};
 use fn8_view::thumbs::ReadyThumbs;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, actions,
+    App, AppContext as _, Context, Entity, FocusHandle, SharedString, Subscription, Task,
+    WeakEntity, Window, actions,
 };
 
 use crate::icons::IconName;
@@ -415,7 +415,7 @@ impl Screen for LibraryView {
             broken: HashSet::new(),
             done_jobs: None,
             shown_now: false,
-            epoch: Instant::now(),
+            epoch: cx.background_executor().now(),
             window: window.window_handle(),
             offset_min: local_offset_min(),
             _subscriptions: subscriptions,
@@ -668,9 +668,10 @@ impl LibraryView {
         self.selected.retain(|path| paths.contains(path));
         self.recompute(cx);
         let visible: Vec<PathBuf> = self.shown.iter().map(|clip| clip.path.clone()).collect();
+        let known: HashSet<&PathBuf> = self.all.iter().map(|clip| &clip.path).collect();
         self.cards
             .borrow_mut()
-            .retain(|path, _| self.all.iter().any(|clip| clip.path == *path));
+            .retain(|path, _| known.contains(path));
         let library = self.library(cx).clone();
         if library.return_path.is_some() || library.return_index.is_some() {
             let target = resolve_return_focus(
@@ -827,7 +828,9 @@ impl LibraryView {
             .iter()
             .filter(|job| matches!(job.state, fn8_ui::ExportState::Done { .. }))
             .collect();
-        let known = self.done_jobs.replace(done.iter().map(|job| job.id).collect());
+        let known = self
+            .done_jobs
+            .replace(done.iter().map(|job| job.id).collect());
         if let Some(known) = known {
             // The card of the result shows the frame of a new clip for 2 s (spec 16.8 rule 6).
             let fresh: Vec<PathBuf> = done
@@ -958,7 +961,12 @@ impl LibraryView {
 
     /// Focus the card of `path` and scroll it into view (`focusCard`), also when it is out of
     /// view: the grid scrolls in the next frame, then the card takes the focus.
-    pub fn focus_card(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus_card(
+        &mut self,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let focus = path.clone();
         self.update_library(|library| library.focus_path = focus, cx);
         let Some(path) = path else {
@@ -990,8 +998,16 @@ impl LibraryView {
 
     /// The arrows, Home and End over the grid (`onGridKey`); `extend`: with Shift, select to
     /// the new card.
-    fn move_focus(&mut self, step: Move, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((at, clip)) = self.focused_card(window).filter(|_| self.renaming.is_none())
+    fn move_focus(
+        &mut self,
+        step: Move,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((at, clip)) = self
+            .focused_card(window)
+            .filter(|_| self.renaming.is_none())
         else {
             cx.propagate();
             return;
@@ -1031,7 +1047,12 @@ impl LibraryView {
 
     /// A text event of a search field: the text applies 150 ms after the last key; Esc removes
     /// the text, a second Esc moves the focus to the grid.
-    fn search_event(&mut self, event: &TextInputEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn search_event(
+        &mut self,
+        event: &TextInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             TextInputEvent::Changed(text) => {
                 let text = text.to_string();
@@ -1177,7 +1198,10 @@ impl LibraryView {
     fn preview_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let allowed = self.preview_allowed(window, cx);
-        let Some(Some(path)) = self.preview.tick(now, allowed).map(|p| p.map(Path::to_path_buf))
+        let Some(Some(path)) = self
+            .preview
+            .tick(now, allowed)
+            .map(|p| p.map(Path::to_path_buf))
         else {
             return;
         };
@@ -1324,4 +1348,3 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
 }
-

@@ -23,9 +23,7 @@ use gpui::{
 };
 
 use super::preview::{CardPlayer, preview_video};
-use super::{
-    DaySection, LibraryView, NAME, card_focus, now_unix_ms,
-};
+use super::{DaySection, LibraryView, NAME, card_focus, now_unix_ms};
 use crate::icons::IconName;
 use crate::kit::bars::{CapMeter, DiskBar, ProgressBar};
 use crate::kit::card::{
@@ -52,7 +50,8 @@ pub const TIP_NO_FRAMES: &str =
 /// The help of the info bar of a recorder error.
 pub const TIP_ERROR: &str = "fn8 cannot save clips now, but your saved clips are safe.";
 /// The help of `Save failed`.
-pub const TIP_SAVE_FAILED: &str = "fn8 cannot write to the clip folder, but the buffer is still on.";
+pub const TIP_SAVE_FAILED: &str =
+    "fn8 cannot write to the clip folder, but the buffer is still on.";
 /// The help of `Export failed`.
 pub const TIP_EXPORT_FAILED: &str =
     "The encoder returned an error, and the original clip did not change.";
@@ -136,7 +135,8 @@ impl CardCtx {
         let p = path.clone();
         let on_select = self.on(move |this, _, cx| this.toggle(&p, cx));
         let c = clip.clone();
-        let on_favorite = self.on(move |this, window, cx| this.favorite(vec![c.clone()], window, cx));
+        let on_favorite =
+            self.on(move |this, window, cx| this.favorite(vec![c.clone()], window, cx));
         let p = path.clone();
         let on_copy = self.on(move |this, _, cx| this.copy(vec![p.clone()], cx));
         let c = clip.clone();
@@ -369,7 +369,11 @@ impl LibraryView {
                     .pl(px(size::SPACE_4 - size::LINE_STRONG))
                     .pr(px(size::SPACE_4))
                     .border_l(px(size::LINE_STRONG))
-                    .border_color(if on { c.text } else { crate::kit::transparent() })
+                    .border_color(if on {
+                        c.text
+                    } else {
+                        crate::kit::transparent()
+                    })
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .map(|el| {
@@ -390,7 +394,13 @@ impl LibraryView {
                         })
                         .ok();
                     })
-                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(label),
+                    )
                     .child(
                         div()
                             .text_color(c.text_tertiary)
@@ -502,11 +512,15 @@ impl LibraryView {
         let status = self.model.read(cx).status(cx).flatten();
         let view = disk_bar(status)?;
         let app = self.app.clone();
-        Some(Self::bar_box(DiskBar::new("disk", view, move |window, cx| {
-            app.update(cx, |app, cx| {
-                app.navigate(Route::settings(Some("storage")), window, cx)
-            });
-        })))
+        Some(Self::bar_box(DiskBar::new(
+            "disk",
+            view,
+            move |window, cx| {
+                app.update(cx, |app, cx| {
+                    app.navigate(Route::settings(Some("storage")), window, cx)
+                });
+            },
+        )))
     }
 
     /// `No detection` of the highlights.
@@ -519,15 +533,19 @@ impl LibraryView {
             self.offset_min,
         )?;
         let model = self.model.clone();
-        Some(Self::bar_box(LostBar::new("lost", view, move |game, _, cx| {
-            let game = game.to_owned();
-            model.update(cx, |model, cx| {
-                model.update_config(
-                    |config| config.highlights = turn_off(&config.highlights, &game),
-                    cx,
-                )
-            });
-        })))
+        Some(Self::bar_box(LostBar::new(
+            "lost",
+            view,
+            move |game, _, cx| {
+                let game = game.to_owned();
+                model.update(cx, |model, cx| {
+                    model.update_config(
+                        |config| config.highlights = turn_off(&config.highlights, &game),
+                        cx,
+                    )
+                });
+            },
+        )))
     }
 
     /// `Update ready` or `Downloading`.
@@ -743,14 +761,15 @@ impl LibraryView {
             .map(|(sort, name)| (*sort, SharedString::from(*name)))
             .collect();
         let sort_view = view.clone();
-        let sort = Select::new("sort", "Sort", sorts, library.sort).on_change(move |sort, _, cx| {
-            let sort = *sort;
-            sort_view
-                .update(cx, |this, cx| {
-                    this.update_library(|library| library.sort = sort, cx)
-                })
-                .ok();
-        });
+        let sort =
+            Select::new("sort", "Sort", sorts, library.sort).on_change(move |sort, _, cx| {
+                let sort = *sort;
+                sort_view
+                    .update(cx, |this, cx| {
+                        this.update_library(|library| library.sort = sort, cx)
+                    })
+                    .ok();
+            });
         let filter = if list == ClipList::Clips {
             let count = self
                 .all
@@ -762,7 +781,11 @@ impl LibraryView {
             let view = view.clone();
             Some(
                 Button::new("favorites", count.to_string())
-                    .icon(if on { IconName::Star } else { IconName::StarOff })
+                    .icon(if on {
+                        IconName::Star
+                    } else {
+                        IconName::StarOff
+                    })
                     .pressed(on)
                     .aria("Favorites only")
                     .title("Favorites only")
@@ -850,21 +873,26 @@ impl LibraryView {
             .text_color(c.text_secondary)
             .type_style(font::CAPTION)
             .child(data("selected-size", format!("{} MB", mb(bytes))));
-        let act = |f: fn(&mut LibraryView, Vec<LibraryClip>, &mut Window, &mut Context<LibraryView>)| {
-            let view = view.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                view.update(cx, |this, cx| {
-                    let selection = this.selection();
-                    f(this, selection, window, cx);
-                })
-                .ok();
-            }
-        };
+        let act =
+            |f: fn(&mut LibraryView, Vec<LibraryClip>, &mut Window, &mut Context<LibraryView>)| {
+                let view = view.clone();
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    view.update(cx, |this, cx| {
+                        let selection = this.selection();
+                        f(this, selection, window, cx);
+                    })
+                    .ok();
+                }
+            };
         let copy = {
             let view = view.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
-                    let paths = this.selection().into_iter().map(|clip| clip.meta.path).collect();
+                    let paths = this
+                        .selection()
+                        .into_iter()
+                        .map(|clip| clip.meta.path)
+                        .collect();
                     this.copy(paths, cx);
                 })
                 .ok();
@@ -883,7 +911,10 @@ impl LibraryView {
                 })
         };
         let end = div().flex().items_center().gap(px(size::SPACE_2)).ml_auto();
-        let bar = bar.aria_label("Selected clips").child(count).child(size_text);
+        let bar = bar
+            .aria_label("Selected clips")
+            .child(count)
+            .child(size_text);
         if list == ClipList::Highlights {
             return bar
                 .child(
@@ -892,12 +923,20 @@ impl LibraryView {
                         .hint("K")
                         .on_click(act(LibraryView::keep)),
                 )
-                .child(Button::new("copy-selection", "Copy").hint("Ctrl+C").on_click(copy))
+                .child(
+                    Button::new("copy-selection", "Copy")
+                        .hint("Ctrl+C")
+                        .on_click(copy),
+                )
                 .child(delete)
                 .child(end.child(clear));
         }
         let all_favorite = selection.iter().all(|clip| clip.favorite);
-        let favorite_name = if all_favorite { "Unfavorite" } else { "Favorite" };
+        let favorite_name = if all_favorite {
+            "Unfavorite"
+        } else {
+            "Favorite"
+        };
         let fit_view = view.clone();
         bar.when(!over.is_empty(), |el| {
             el.child(
@@ -956,9 +995,11 @@ impl LibraryView {
                 .text_color(c.text_secondary)
                 .child(Mark::new("no-match-mark", MarkKind::Info))
                 .child(text("no-match", "No match"))
-                .child(Button::new("clear-filters", "Clear").on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.clear_filters(cx)).ok();
-                }))
+                .child(
+                    Button::new("clear-filters", "Clear").on_click(move |_, _, cx| {
+                        view.update(cx, |this, cx| this.clear_filters(cx)).ok();
+                    }),
+                )
         });
         let sections: Vec<GridSection> = self
             .sections

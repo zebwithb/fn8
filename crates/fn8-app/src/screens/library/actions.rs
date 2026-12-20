@@ -81,7 +81,12 @@ impl LibraryView {
             return;
         }
         let one = (paths.len() == 1)
-            .then(|| self.clips.iter().find(|clip| clip.path == paths[0]).cloned())
+            .then(|| {
+                self.clips
+                    .iter()
+                    .find(|clip| clip.path == paths[0])
+                    .cloned()
+            })
             .flatten();
         let task = self
             .model
@@ -140,7 +145,12 @@ impl LibraryView {
     }
 
     /// Favorite, F: if a clip is not a favorite, each becomes one; else each stops being one.
-    pub fn favorite(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn favorite(
+        &mut self,
+        targets: Vec<LibraryClip>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let on = targets.iter().any(|clip| !clip.favorite);
         let paths: Vec<PathBuf> = targets.iter().map(|clip| clip.path.clone()).collect();
         let task = self.model.read(cx).call(cx, move |app| {
@@ -164,7 +174,12 @@ impl LibraryView {
 
     /// Delete, Del: the cards go; 1 snackbar `Deleted` with `Undo` for 8 s. The focus goes to
     /// the next card (`remove`).
-    pub fn remove(&mut self, targets: Vec<LibraryClip>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn remove(
+        &mut self,
+        targets: Vec<LibraryClip>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if targets.is_empty() {
             return;
         }
@@ -203,7 +218,8 @@ impl LibraryView {
                 let mut action = SnackAction::new(
                     "Undo",
                     Rc::new(move |window, cx| {
-                        view.update(cx, |this, cx| this.undo_delete(window, cx)).ok();
+                        view.update(cx, |this, cx| this.undo_delete(window, cx))
+                            .ok();
                     }),
                 );
                 action.hint = Some("Ctrl+Z".into());
@@ -283,7 +299,12 @@ impl LibraryView {
 
     /// The end of a rename: Enter and the loss of the focus save, Esc cancels (`rename`). An
     /// empty title removes it; the focus goes back to the card.
-    pub(super) fn finish_rename(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finish_rename(
+        &mut self,
+        save: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.renaming.take() else {
             return;
         };
@@ -370,7 +391,12 @@ impl LibraryView {
     }
 
     /// The queue took the Fit of `clip` (or refused it).
-    fn fit_queued(&mut self, clip: &LibraryClip, result: Result<u64, String>, cx: &mut Context<Self>) {
+    fn fit_queued(
+        &mut self,
+        clip: &LibraryClip,
+        result: Result<u64, String>,
+        cx: &mut Context<Self>,
+    ) {
         match result {
             Ok(id) => {
                 self.model.update(cx, |model, _| model.claim_job(id));
@@ -644,11 +670,17 @@ impl LibraryView {
             )
         };
         let p = path.clone();
-        let copy = item("Copy", Box::new(move |this, _, cx| this.copy(vec![p.clone()], cx)))
-            .hint("Ctrl+C");
+        let copy = item(
+            "Copy",
+            Box::new(move |this, _, cx| this.copy(vec![p.clone()], cx)),
+        )
+        .hint("Ctrl+C");
         let p = path.clone();
-        let edit = item("Edit", Box::new(move |this, window, cx| this.edit(&p, window, cx)))
-            .hint("Enter");
+        let edit = item(
+            "Edit",
+            Box::new(move |this, window, cx| this.edit(&p, window, cx)),
+        )
+        .hint("Enter");
         let p = path.clone();
         let select = item("Select", Box::new(move |this, _, cx| this.toggle(&p, cx))).hint("Space");
         let p = path.clone();
@@ -658,7 +690,10 @@ impl LibraryView {
         )
         .hint("F2");
         let p = path.clone();
-        let folder = item("Folder", Box::new(move |this, _, cx| this.open_folder_of(&p, cx)));
+        let folder = item(
+            "Folder",
+            Box::new(move |this, _, cx| this.open_folder_of(&p, cx)),
+        );
         let c = clip.clone();
         let delete = item(
             "Delete",
@@ -686,7 +721,11 @@ impl LibraryView {
         }
         let c = clip.clone();
         let favorite = item(
-            if clip.favorite { "Unfavorite" } else { "Favorite" },
+            if clip.favorite {
+                "Unfavorite"
+            } else {
+                "Favorite"
+            },
             Box::new(move |this, window, cx| this.favorite(vec![c.clone()], window, cx)),
         )
         .hint("F");
@@ -741,7 +780,12 @@ impl LibraryView {
         }
     }
 
-    pub(super) fn on_toggle(&mut self, _: &ToggleSelect, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_toggle(
+        &mut self,
+        _: &ToggleSelect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.key_card(window) {
             Some(clip) => self.toggle(&clip.path, cx),
             None => cx.propagate(),
@@ -766,7 +810,12 @@ impl LibraryView {
         self.keep(targets, window, cx);
     }
 
-    pub(super) fn on_favorite(&mut self, _: &Favorite, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_favorite(
+        &mut self,
+        _: &Favorite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // F acts on the focused card only, as in `onGridKey`.
         if self.list(cx) != ClipList::Clips || self.key_card(window).is_none() {
             cx.propagate();
@@ -811,7 +860,12 @@ impl LibraryView {
         }
     }
 
-    pub(super) fn on_switch_list(&mut self, _: &SwitchList, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_switch_list(
+        &mut self,
+        _: &SwitchList,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.tabs(cx) {
             cx.propagate();
             return;
@@ -860,27 +914,57 @@ impl LibraryView {
         self.move_focus(Move::Last, false, window, cx);
     }
 
-    pub(super) fn on_select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_left(
+        &mut self,
+        _: &SelectLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::Left, true, window, cx);
     }
 
-    pub(super) fn on_select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_right(
+        &mut self,
+        _: &SelectRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::Right, true, window, cx);
     }
 
-    pub(super) fn on_select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_up(
+        &mut self,
+        _: &SelectUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::Up, true, window, cx);
     }
 
-    pub(super) fn on_select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_down(
+        &mut self,
+        _: &SelectDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::Down, true, window, cx);
     }
 
-    pub(super) fn on_select_first(&mut self, _: &SelectFirst, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_first(
+        &mut self,
+        _: &SelectFirst,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::First, true, window, cx);
     }
 
-    pub(super) fn on_select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_select_last(
+        &mut self,
+        _: &SelectLast,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.move_focus(Move::Last, true, window, cx);
     }
 }

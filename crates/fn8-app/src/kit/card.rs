@@ -108,7 +108,11 @@ pub fn card_label(clip: &LibraryClip, mark: Option<CardMark>, expiring: bool) ->
     match clip.limit_bytes {
         None => label.push_str(&format!("{} megabytes", mb(clip.bytes))),
         Some(limit) => {
-            label.push_str(&format!("{} of {} megabytes", mb(clip.bytes), limit_mb(limit)));
+            label.push_str(&format!(
+                "{} of {} megabytes",
+                mb(clip.bytes),
+                limit_mb(limit)
+            ));
             if clip.bytes > limit {
                 label.push_str(", over the limit");
             }
@@ -173,11 +177,7 @@ fn mark_icon(mark: CardMark) -> IconName {
 pub fn found_text(id: impl Into<ElementId>, text: &str, query: &str, cx: &App) -> Div {
     let id = id.into();
     let c = theme(cx).colors;
-    let row = div()
-        .flex()
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap();
+    let row = div().flex().min_w_0().overflow_hidden().whitespace_nowrap();
     match found_parts(text, query) {
         None => row.child(data(child_id(&id, "text"), text.to_owned())),
         Some((before, found, after)) => row
@@ -454,6 +454,12 @@ impl ClipCard {
             .left_0()
             .bg(bg)
             .text_color(fg)
+            .when_some(on_select, |el, on_select| {
+                el.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_select(window, cx);
+                })
+            })
             .child(
                 div()
                     .flex()
@@ -467,12 +473,6 @@ impl ClipCard {
                             .child(Icon::new(IconName::Check, c.on_inv).size(12.0))
                     }),
             )
-            .when_some(on_select, |el, on_select| {
-                el.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_select(window, cx);
-                })
-            })
             .children(ring)
             .into_any_element()
     }
@@ -701,12 +701,7 @@ impl ClipCard {
     }
 
     /// A button of the foot: 20 px high; its click is no click of the card.
-    fn foot_button(
-        &self,
-        name: &str,
-        label: &str,
-        on: Option<OnCard>,
-    ) -> Button {
+    fn foot_button(&self, name: &str, label: &str, on: Option<OnCard>) -> Button {
         Button::new(child_id(&self.id, name.to_owned()), label.to_owned())
             .size(ButtonSize::Small)
             .when_some(on, |button, on| {
@@ -781,8 +776,7 @@ impl ClipCard {
             self.foot_button("copy", "Copy", self.on_copy.clone())
         };
         row.child(
-            SizeBadge::new(child_id(&self.id, "size"), badge.text, badge.over)
-                .edited(badge.edited),
+            SizeBadge::new(child_id(&self.id, "size"), badge.text, badge.over).edited(badge.edited),
         )
         .child(main)
         .into_any_element()
@@ -794,7 +788,8 @@ impl RenderOnce for ClipCard {
         let c = theme(cx).colors;
         let label = card_label(&self.clip, self.mark, self.expiring);
         let tip: SharedString = card_title(&self.clip).into();
-        let press = window.use_keyed_state(child_id(&self.id, "press"), cx, |_, _| Press::default());
+        let press =
+            window.use_keyed_state(child_id(&self.id, "press"), cx, |_, _| Press::default());
         let cells = self.cells(window, cx);
         let body = self.body(cx);
         let foot = self.foot();
@@ -953,10 +948,7 @@ impl RenderOnce for DayHeader {
                 div()
                     .text_color(c.text)
                     .type_style(font::CAPTION_STRONG)
-                    .child(data(
-                        child_id(&self.id, "label"),
-                        self.label.to_uppercase(),
-                    )),
+                    .child(data(child_id(&self.id, "label"), self.label.to_uppercase())),
             )
             .child(
                 div()
@@ -981,6 +973,9 @@ mod tests {
         assert_eq!(found_parts("Valorant", "  "), None);
         assert_eq!(found_parts("Valorant", "apex"), None);
         // A letter that changes its length in lower case keeps the parts on characters.
-        assert_eq!(found_parts("İstanbul ace", "ace"), Some(("İstanbul ", "ace", "")));
+        assert_eq!(
+            found_parts("İstanbul ace", "ace"),
+            Some(("İstanbul ", "ace", ""))
+        );
     }
 }

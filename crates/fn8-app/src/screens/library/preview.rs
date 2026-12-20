@@ -161,8 +161,9 @@ impl Element for PreviewVideo {
         });
         // A picture that left the screen leaves the memory of the GPU at once.
         for old in retired {
-            self.player
-                .update(cx, |player, _| player.drawn.retain(|i| !Arc::ptr_eq(i, &old)));
+            self.player.update(cx, |player, _| {
+                player.drawn.retain(|i| !Arc::ptr_eq(i, &old))
+            });
             cx.drop_image(old, Some(window));
         }
         if let Some(image) = image {
