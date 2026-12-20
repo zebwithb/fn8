@@ -987,6 +987,24 @@ fn the_panel_of_a_game_opens_with_the_focus_on_length(cx: &mut TestAppContext) {
     assert_eq!(focused_name(cx).as_deref(), Some("Length"));
 }
 
+/// With motion on, as for the owner: `A` opens `Add game` after the read of its programs, and
+/// Shift+F10 opens `More` of a row; each menu shows after its shutter.
+#[gpui::test]
+fn with_motion_on_the_menus_of_games_open(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |_| {});
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    keys(cx, "a");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "Add game"), 1, "A");
+    keys(cx, "escape");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "Add game"), 0, "Esc");
+    click(cx, "game-game:folder:d:\\games\\celeste-switch");
+    keys(cx, "shift-f10");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "More for Celeste"), 1, "Shift+F10");
+}
+
 /// The decision of the integrator: `Removed` shows also when the user left Games before the
 /// write ended (Svelte shows it: its snackbar is global).
 #[gpui::test]
@@ -1239,9 +1257,13 @@ async fn pause(cx: &mut gpui::AsyncApp, ms: u64) {
         .await;
 }
 
-/// Draw until 2 frames in a row paint the same quads (at most 12), then read the picture.
+/// Draw until 2 frames in a row paint the same quads (at most 12), then read the picture. A
+/// hidden window gets no frame callback, so a motion (the shutter of a kit menu, the pill of a
+/// switch) moves only in a draw of each view: with `last_draw`, the shutter of a menu (150 ms)
+/// ends first and a refresh draws each view at its end.
 async fn settled(
     window: gpui::AnyWindowHandle,
+    last_draw: bool,
     cx: &mut gpui::AsyncApp,
 ) -> gpui::Result<(image::RgbaImage, Vec<gpui::Quad>, Vec<gpui::Underline>)> {
     let mut last: Option<Vec<gpui::Bounds<gpui::ScaledPixels>>> = None;
@@ -1260,7 +1282,14 @@ async fn settled(
         }
         last = Some(quads);
     }
-    let (image, quads, underlines) = window.update(cx, |_, window, _| {
+    if last_draw {
+        pause(cx, 160).await;
+    }
+    let (image, quads, underlines) = window.update(cx, |_, window, cx| {
+        if last_draw {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        }
         (
             window.render_to_image(),
             window.painted_quads(),
@@ -1328,15 +1357,15 @@ async fn shoot(
         view.navigate(route, window, cx);
     })?;
     let any: gpui::AnyWindowHandle = window.into();
-    settled(any, cx).await?;
+    settled(any, false, cx).await?;
     for key in shot.keys {
         // The untyped handle: a key handler may update the root view.
         any.update(cx, |_, window, cx| {
             window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
         })?;
-        settled(any, cx).await?;
+        settled(any, false, cx).await?;
     }
-    let (image, quads, underlines) = settled(any, cx).await?;
+    let (image, quads, underlines) = settled(any, true, cx).await?;
     let name = format!("settings-{}-{width}x{height}-{theme_name}", shot.name);
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/gpui");
     std::fs::create_dir_all(&out)?;
