@@ -942,7 +942,10 @@ fn the_floor_field_is_disabled_at_the_first_open_with_size_quality(cx: &mut Test
         c.advanced.size_mode = SizeMode::Quality;
         c.advanced.min_bits_per_pixel = Some(0.05);
     });
-    let (mock, _, _, cx) = open(cx, mock, "clip");
+    // Settings > Save first: the config is read before the section Clip exists, so no
+    // change of the config follows its first open.
+    let (mock, _, view, cx) = open(cx, mock, "save");
+    go(cx, &view, Route::settings(Some("clip")));
     click(cx, "number-Floor in bits per pixel");
     keys(cx, "ctrl-a 0 . 1 enter");
     assert_eq!(
