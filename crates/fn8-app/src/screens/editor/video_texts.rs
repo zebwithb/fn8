@@ -230,25 +230,39 @@ impl VideoTextsPart {
     /// The end of the typing (`endTyping`, spec section 6.12 rule 2): a text item with no text
     /// goes away.
     fn end_typing(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if !state.editing() {
-                return;
-            }
-            state.set_editing(false, cx);
-            let Selection::Text(index) = state.selection() else {
-                return;
-            };
-            let empty = state
-                .edits()
-                .and_then(|edits| edits.texts.get(index))
-                .is_some_and(|text| text.text.trim().is_empty());
-            if empty {
-                let next = state.edits().and_then(|edits| remove_text(edits, index));
-                state.commit(next, None, cx);
-                state.select(Selection::None, cx);
-            }
-        });
+        end_typing(&self.state, cx);
     }
+
+    /// The editor was left: a drag on the picture in work ends, so a press after the next open
+    /// moves nothing of it.
+    pub fn left(&mut self, window: &mut Window) {
+        if self.drag.borrow_mut().take().is_some() {
+            window.release_pointer();
+        }
+    }
+}
+
+/// The end of the typing of the selected item (`endTyping`, spec section 6.12 rule 2; also the
+/// typing of a line ends): a text item with no text goes away.
+pub fn end_typing(state: &Entity<EditorState>, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        if !state.editing() {
+            return;
+        }
+        state.set_editing(false, cx);
+        let Selection::Text(index) = state.selection() else {
+            return;
+        };
+        let empty = state
+            .edits()
+            .and_then(|edits| edits.texts.get(index))
+            .is_some_and(|text| text.text.trim().is_empty());
+        if empty {
+            let next = state.edits().and_then(|edits| remove_text(edits, index));
+            state.commit(next, None, cx);
+            state.select(Selection::None, cx);
+        }
+    });
 }
 
 /// The keys of the undo steps of the typing of a text item (`text-<index>`).
@@ -488,8 +502,10 @@ impl Render for VideoTextsPart {
                         words.clone(),
                     ))
             };
+            let down_focus = focus.clone();
             let mut item_box = div()
                 .id(id)
+                .debug_selector(move || format!("video-text-{index}"))
                 .role(gpui::Role::Button)
                 .aria_label(SharedString::from(format!("Text {}", item.text)))
                 .track_focus(&focus.tab_stop(true))
@@ -512,10 +528,14 @@ impl Render for VideoTextsPart {
                 .on_mouse_down(
                     MouseButton::Left,
                     move |event: &MouseDownEvent, window, cx| {
+                        // The press never reaches the picture below (a press there plays or
+                        // pauses), also while the item is typed: then it goes to the field.
+                        cx.stop_propagation();
                         if down_state.read(cx).editing() {
                             return;
                         }
-                        cx.stop_propagation();
+                        // A click gives the item the focus: the arrows move it, Enter types.
+                        window.focus(&down_focus, cx);
                         down_state.update(cx, |state, cx| {
                             state.select(Selection::Text(index), cx);
                             if event.click_count >= 2 {

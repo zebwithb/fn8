@@ -24,6 +24,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fn8_player::{Player, SoundFormat, SoundSource, WasapiOutput, video};
@@ -75,6 +76,13 @@ const FRAME_SIZE: (u32, u32) = (160, 90);
 /// The height of a folded speaker lane and of an unfolded one (`.tl-row--speaker`).
 const SPEAKER_LANE: f32 = 24.0;
 const SPEAKER_LANE_UNFOLDED: f32 = 44.0;
+/// In an unfolded speaker lane: the bars and the ends keep their height at the top, and the
+/// voice is the lowest 20 px (`.tl-row--speaker.is-unfolded .sub-bar`, `.sub-end`, `.spk-wave`).
+const UNFOLDED_BAR: f32 = 19.0;
+const UNFOLDED_END: f32 = 23.0;
+const VOICE_HEIGHT: f32 = 20.0;
+/// The video row in the workspace with the video and the sound lanes folded.
+const FOLDED_VIDEO_HEIGHT: f32 = 20.0;
 /// The new waveforms wait this long after the last change of the lane width.
 const LEVELS_DELAY_MS: u64 = 150;
 /// The volume of the player when the editor opens (`volume` of `Editor.svelte`).
@@ -186,12 +194,20 @@ pub struct Media {
     columns: usize,
     levels: HashMap<Lane, (usize, Vec<(f32, f32)>)>,
     frames: Vec<Arc<RenderImage>>,
+    /// Raised at each change that the rows of the timeline show (the waveforms, the
+    /// filmstrip, the width of the lanes): a change of the volume draws no row.
+    rows: u64,
 }
 
 impl Media {
     /// The player of the clip, when its file opened.
     pub fn player(&self) -> Option<&Entity<Player>> {
         self.player.as_ref()
+    }
+
+    /// The file of the clip that the player opened, or tried to open.
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
     }
 
     /// The volume of the player (0 to 100).
@@ -426,6 +442,11 @@ struct Geometry {
     capture: Cell<Option<HitboxId>>,
     /// The split with the pointer on it: its cross shows.
     hover: Cell<Option<u32>>,
+    /// The split whose cross has the pointer: the cross stays while the pointer leaves the
+    /// pin for it (the cross sits above the pin).
+    hover_remove: Cell<Option<u32>>,
+    /// The bar of a speaker lane that takes the focus at the next draw (Left, Right).
+    focus_bar: Cell<Option<usize>>,
 }
 
 impl Geometry {
@@ -479,7 +500,6 @@ fn share(ms: f64, duration: f64) -> f32 {
 /// and [`TimelinePart::tools`] are the other pieces for the layout of the editor.
 pub struct TimelinePart {
     model: Entity<AppModel>,
-    app: Entity<AppView>,
     state: Entity<EditorState>,
     media: Entity<Media>,
     picture: Entity<PictureView>,
@@ -487,6 +507,8 @@ pub struct TimelinePart {
     tools: Entity<ToolsView>,
     rows: Entity<RowsView>,
     head: Entity<PlayheadView>,
+    /// The geometry of the rows, the playhead and the drags.
+    geometry: Rc<Geometry>,
     sound: Option<Arc<Mutex<MixControl>>>,
     /// The tracks of the sound with the gain of their saved mix in dB.
     files: Vec<(TrackId, f64)>,
@@ -498,15 +520,23 @@ pub struct TimelinePart {
     following: bool,
     /// The index of the frame of the last playhead that the player wrote (NaN: none).
     emitted: f64,
+    /// The time line (start, end, parts) of the last start of the play: an edit restarts the
+    /// play only when it changes (`setEdits` of `player.ts`), not for a volume or a text.
+    played: Option<(u32, u32, Vec<fn8_types::edit::Part>)>,
     levels: Option<Task<()>>,
     filmstrip: Option<Task<()>>,
+    /// The stop flag of the filmstrip decode that runs: a leave and another clip set it.
+    filmstrip_stop: Option<Arc<AtomicBool>>,
+    /// The editor shows (from its open to its leave): a reply or an event of the state that
+    /// comes while it is hidden starts no player and no play.
+    shown: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EditorPart for TimelinePart {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         state: Entity<EditorState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -540,7 +570,6 @@ impl EditorPart for TimelinePart {
         ];
         Self {
             model,
-            app,
             state,
             media,
             picture,
@@ -548,6 +577,7 @@ impl EditorPart for TimelinePart {
             tools,
             rows,
             head,
+            geometry,
             sound: None,
             files: Vec::new(),
             player_changed: None,
@@ -555,8 +585,11 @@ impl EditorPart for TimelinePart {
             decoding: false,
             following: false,
             emitted: f64::NAN,
+            played: None,
             levels: None,
             filmstrip: None,
+            filmstrip_stop: None,
+            shown: false,
             _subscriptions: subscriptions,
         }
     }
@@ -588,12 +621,13 @@ impl TimelinePart {
         &self.media
     }
 
-    /// The draws of the rows of the timeline and of the tools row so far: a frame of the
-    /// player draws neither.
-    pub fn draws(&self, cx: &App) -> (u64, u64) {
+    /// The draws of the rows of the timeline, of the tools row and of the picture so far: a
+    /// frame of the player draws none of them (the picture draws its frames through the player).
+    pub fn draws(&self, cx: &App) -> (u64, u64, u64) {
         (
             self.rows.read(cx).renders.get(),
             self.tools.read(cx).renders.get(),
+            self.picture.read(cx).renders,
         )
     }
 
@@ -628,9 +662,41 @@ impl TimelinePart {
     }
 
     /// The editor was left: the player and the pictures of the filmstrip go (they leave the
-    /// memory of the GPU), so a hidden editor decodes nothing.
+    /// memory of the GPU), so a hidden editor decodes nothing; a drag in work ends, so a press
+    /// after the next open moves nothing of it.
     pub fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = false;
         self.close_media(Some(window), cx);
+        let dragged = self.geometry.drag.borrow_mut().take().is_some();
+        self.geometry.moving.set(None);
+        self.geometry.hover.set(None);
+        self.geometry.hover_remove.set(None);
+        if dragged {
+            window.release_pointer();
+        }
+    }
+
+    /// The editor opens a clip: the part shows from now on, until [`Self::left`].
+    pub fn show(&mut self) {
+        self.shown = true;
+    }
+
+    /// The stop flag of the last filmstrip decode: set once the decode must stop (a leave or
+    /// another clip).
+    pub fn filmstrip_stop(&self) -> Option<Arc<AtomicBool>> {
+        self.filmstrip_stop.clone()
+    }
+
+    /// Esc during a drag of a bar to another speaker lane (`onkeydown` of `Timeline.svelte`):
+    /// the drag ends and the bar stays at its place. `false`: no such drag.
+    pub fn cancel_move(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.geometry.moving.take().is_none() {
+            return false;
+        }
+        *self.geometry.drag.borrow_mut() = None;
+        window.release_pointer();
+        self.rows.update(cx, |_, cx| cx.notify());
+        true
     }
 
     /// Open the player on `file` (the file of the open clip) for the picture box, and start the
@@ -659,6 +725,13 @@ impl TimelinePart {
             self.player_changed = Some(cx.observe(&player, |this, _, cx| this.player_changed(cx)));
         }
         if opened {
+            // A new player of the same clip (`Keep` moved it) shows the frame at the playhead.
+            let at = self.state.read(cx).playhead_ms(cx);
+            if at > 0.0
+                && let Some(player) = self.media.read(cx).player.clone()
+            {
+                player.update(cx, |player, cx| player.seek(at / 1000.0, cx));
+            }
             self.read_filmstrip(file.to_path_buf(), cx);
         }
     }
@@ -675,10 +748,15 @@ impl TimelinePart {
                 player.clear_sound(cx);
             });
         }
+        // The filmstrip decode stops at its next frame and closes the file.
+        if let Some(stop) = self.filmstrip_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         let frames = self.media.update(cx, |media, cx| {
             media.player = None;
             media.file = None;
             media.levels.clear();
+            media.rows += 1;
             cx.notify();
             std::mem::take(&mut media.frames)
         });
@@ -693,6 +771,7 @@ impl TimelinePart {
         self.following = false;
         self.filmstrip = None;
         self.levels = None;
+        self.played = None;
         if self.state.read(cx).playing() {
             self.state
                 .update(cx, |state, cx| state.set_playing(false, cx));
@@ -703,6 +782,11 @@ impl TimelinePart {
     fn on_state(&mut self, event: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             EditorEvent::Clip | EditorEvent::Moved { .. } => {
+                // A reply that lands after a leave (a late `Keep`) opens no player for a hidden
+                // editor.
+                if !self.shown {
+                    return;
+                }
                 let state = self.state.read(cx);
                 let wanted = state
                     .clip()
@@ -720,6 +804,15 @@ impl TimelinePart {
                         cx.drop_image(frame, Some(window));
                     }
                     self.close_media(None, cx);
+                    if matches!(event, EditorEvent::Clip) {
+                        // Each clip starts at the volume 70, not muted (`volume` of
+                        // `Editor.svelte`); `Keep` keeps them.
+                        self.media.update(cx, |media, cx| {
+                            media.volume = START_VOLUME;
+                            media.muted = false;
+                            cx.notify();
+                        });
+                    }
                     if let Some(file) = wanted {
                         self.open_player(&file, window, cx);
                     }
@@ -745,9 +838,17 @@ impl TimelinePart {
             }
             EditorEvent::Edits | EditorEvent::Loaded => {
                 self.sync_sound(cx);
-                if self.state.read(cx).playing() {
-                    // A change of the time line starts the play again at the playhead.
-                    let at = self.state.read(cx).playhead_ms(cx);
+                let state = self.state.read(cx);
+                let moved = state.edits().is_some_and(|edits| {
+                    self.played.as_ref().is_none_or(|(start, end, parts)| {
+                        (*start, *end, parts.as_slice())
+                            != (edits.start_ms, edits.end_ms, edits.parts.as_slice())
+                    })
+                });
+                if state.playing() && moved {
+                    // A change of the time line starts the play again at the playhead; a
+                    // volume, a mute, a text or a crop plays on (`setEdits` of `player.ts`).
+                    let at = state.playhead_ms(cx);
                     self.start(at, window, cx);
                 }
             }
@@ -780,17 +881,17 @@ impl TimelinePart {
     /// the play starts at the first kept part; the player seeks there with the speed of its
     /// part.
     fn start(&mut self, from_ms: f64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shown {
+            return;
+        }
         let Some(player) = self.media.read(cx).player.clone() else {
             return;
         };
-        let Some(edits) = self
-            .state
-            .read(cx)
-            .edits()
-            .map(|e| for_export(e).into_owned())
-        else {
+        let Some(raw) = self.state.read(cx).edits() else {
             return;
         };
+        self.played = Some((raw.start_ms, raw.end_ms, raw.parts.clone()));
+        let edits = for_export(raw).into_owned();
         let total = f64::from(edits.output_ms());
         let mut out = clip_to_output(&edits, from_ms);
         let later = edits
@@ -895,13 +996,10 @@ impl TimelinePart {
         true
     }
 
-    /// The tracks of the clip for the sound (`startTrackDecode`): once, on the first play. Not
-    /// in `--demo`: the sound output never opens there.
+    /// The tracks of the clip for the sound (`startTrackDecode`): once, on the first play. A
+    /// quiet model (a test, a picture, `--demo`) decodes nothing: its sound output never opens.
     fn decode_tracks(&mut self, cx: &mut Context<Self>) {
-        // CCR 10: the model has no public mark of a quiet model (a test, a picture, `--demo`);
-        // a quiet model keeps no file of the marks, so that is the mark here. A quiet model
-        // never opens the sound output.
-        if self.decoding || self.app.read(cx).demo() || self.model.read(cx).marks_file().is_none() {
+        if self.decoding || self.model.read(cx).is_quiet() {
             return;
         }
         let state = self.state.read(cx);
@@ -915,24 +1013,22 @@ impl TimelinePart {
         }
         self.decoding = true;
         let task = self.model.read(cx).call(cx, move |app| {
-            tracks
+            Ok(tracks
                 .iter()
-                .map(|id| app.decode_track(&path, *id).map(|audio| (*id, audio)))
-                .collect::<fn8_ui::AppResult<Vec<_>>>()
+                .map(|id| (*id, app.decode_track(&path, *id)))
+                .collect::<Vec<_>>())
         });
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
-            let decoded = task.await;
+            let decoded: fn8_ui::AppResult<_> = task.await;
             this.update(cx, |this, cx| {
                 // The editor was left, or another clip opened, while the tracks decoded.
                 if this.generation != generation {
                     return;
                 }
-                match decoded {
-                    Ok(tracks) => this.set_sound(tracks, cx),
-                    Err(error) => {
-                        tracing::warn!("cannot decode the tracks for the player: {error}")
-                    }
+                let tracks = usable_tracks(decoded.unwrap_or_default());
+                if !tracks.is_empty() {
+                    this.set_sound(tracks, cx);
                 }
             })
             .ok();
@@ -949,6 +1045,10 @@ impl TimelinePart {
         let Some(player) = self.media.read(cx).player.clone() else {
             return;
         };
+        // The guard of the sound output: a quiet model never opens it.
+        if self.model.read(cx).is_quiet() {
+            return;
+        }
         let mut files = Vec::with_capacity(tracks.len());
         let lanes = tracks
             .into_iter()
@@ -1010,6 +1110,7 @@ impl TimelinePart {
         }
         self.media.update(cx, |media, cx| {
             media.columns = columns;
+            media.rows += 1;
             cx.notify();
         });
         self.request_levels(cx);
@@ -1062,6 +1163,7 @@ impl TimelinePart {
                             Err(error) => tracing::warn!("cannot read a waveform: {error}"),
                         }
                     }
+                    media.rows += 1;
                     cx.notify();
                 });
             })
@@ -1070,15 +1172,21 @@ impl TimelinePart {
     }
 
     /// The 12 pictures of the filmstrip, on whole seconds (`Timeline.svelte`): decoded on the
-    /// CPU by a player with no window, on the background executor.
+    /// CPU by a player with no window, on the background executor. A leave or another clip
+    /// stops the decode at its next frame ([`Self::filmstrip_stop`]).
     fn read_filmstrip(&mut self, file: PathBuf, cx: &mut Context<Self>) {
         let duration = f64::from(self.state.read(cx).duration_ms());
-        let read = cx.background_spawn(async move { filmstrip(&file, duration) });
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(old) = self.filmstrip_stop.replace(Arc::clone(&stop)) {
+            old.store(true, Ordering::Relaxed);
+        }
+        let read = cx.background_spawn(async move { filmstrip(&file, duration, &stop) });
         self.filmstrip = Some(cx.spawn(async move |this, cx| {
             let frames = read.await;
             this.update(cx, |this, cx| {
                 this.media.update(cx, |media, cx| {
                     media.frames = frames;
+                    media.rows += 1;
                     cx.notify();
                 });
             })
@@ -1087,18 +1195,45 @@ impl TimelinePart {
     }
 }
 
-/// The pictures of the filmstrip of `file`: [`FRAMES`] frames at whole seconds.
-fn filmstrip(file: &Path, duration_ms: f64) -> Vec<Arc<RenderImage>> {
+/// The decoded tracks that the sound plays (`startTrackDecode`): a track that does not decode
+/// is left out with a log line, and the other tracks play.
+pub fn usable_tracks(
+    decoded: Vec<(TrackId, fn8_ui::AppResult<fn8_ui::types::TrackAudio>)>,
+) -> Vec<(TrackId, fn8_ui::types::TrackAudio)> {
+    decoded
+        .into_iter()
+        .filter_map(|(id, audio)| match audio {
+            Ok(audio) => Some((id, audio)),
+            Err(error) => {
+                tracing::warn!("cannot decode the track {id:?} for the player: {error}");
+                None
+            }
+        })
+        .collect()
+}
+
+/// The pictures of the filmstrip of `file`: [`FRAMES`] frames at whole seconds. It ends at
+/// the next frame once `stop` is set, and closes the file.
+pub fn filmstrip(file: &Path, duration_ms: f64, stop: &AtomicBool) -> Vec<Arc<RenderImage>> {
+    if stop.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     let Ok(mut playback) = fn8_player::Playback::open(file, FRAME_SIZE) else {
         return Vec::new();
     };
     let last = (playback.duration() - 0.05).floor().max(0.0);
     let mut frames = Vec::with_capacity(FRAMES);
     for index in 0..FRAMES {
+        if stop.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
         let wanted = (index as f64 + 0.5) * duration_ms / FRAMES as f64 / 1000.0;
         playback.seek(round_js(wanted).min(last));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !playback.advance() && std::time::Instant::now() < deadline {
+        while !playback.advance()
+            && std::time::Instant::now() < deadline
+            && !stop.load(Ordering::Relaxed)
+        {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         if let Some(image) = playback.image() {
@@ -1120,14 +1255,79 @@ fn follow(part: WeakEntity<TimelinePart>, window: &mut Window) {
     });
 }
 
+/// The height of the video row: 20 px in the workspace `Subtitles` with the video and the sound
+/// lanes folded (`.timeline--workspace[data-clip-lanes="folded"]`), else the filmstrip.
+fn video_height(state: &EditorState) -> f32 {
+    if state.in_workspace() && !state.lanes().clip_unfolded {
+        FOLDED_VIDEO_HEIGHT
+    } else {
+        size::FILMSTRIP_HEIGHT
+    }
+}
+
+/// The height of the rows of the timeline with the room of the handle labels below them: each
+/// row has a constant height (`workspaceTop` of `Timeline.svelte`), so the rows draw as a
+/// cached view with a fixed box.
+pub fn rows_height(state: &EditorState) -> f32 {
+    let Some(edits) = state.edits() else {
+        return 0.0;
+    };
+    let workspace = state.in_workspace();
+    let marks = state
+        .card()
+        .and_then(|card| card.highlight.as_ref())
+        .is_some_and(|highlight| !highlight.marks.is_empty());
+    let lines = edits
+        .subtitles
+        .as_ref()
+        .is_some_and(|subtitles| !subtitles.lines.is_empty());
+    let text_rows = [marks, !edits.texts.is_empty(), lines && !workspace]
+        .into_iter()
+        .filter(|shown| *shown)
+        .count() as f32;
+    let speakers: f32 = if workspace {
+        let unfolded = &state.lanes().unfolded_speakers;
+        lane_speakers(edits.subtitles.as_ref())
+            .iter()
+            .map(|speaker| {
+                if unfolded.contains(&speaker.number) {
+                    SPEAKER_LANE_UNFOLDED
+                } else {
+                    SPEAKER_LANE
+                }
+            })
+            .sum()
+    } else {
+        0.0
+    };
+    let sound = if !workspace || state.lanes().clip_unfolded {
+        lanes_of(state).len() as f32 * size::LANE_HEIGHT
+    } else {
+        0.0
+    };
+    size::RULER_HEIGHT
+        + text_rows * size::LANE_TEXT_HEIGHT
+        + speakers
+        + video_height(state)
+        + sound
+        + size::HANDLE_LABEL_ROOM
+}
+
 impl Render for TimelinePart {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = rows_height(self.state.read(cx));
         div()
             .id("timeline")
+            .debug_selector(|| "timeline".into())
             .relative()
             .flex_none()
             .w_full()
-            .child(self.rows.clone())
+            .h(px(height))
+            // The rows draw only when what they show changes, never for a frame of the player.
+            .child(
+                AnyView::from(self.rows.clone())
+                    .cached(StyleRefinement::default().w_full().h(px(height))),
+            )
             .child(
                 AnyView::from(self.head.clone()).cached(
                     StyleRefinement::default()
@@ -1148,15 +1348,26 @@ impl Render for TimelinePart {
 pub struct PictureView {
     media: Entity<Media>,
     part: WeakEntity<TimelinePart>,
+    renders: u64,
     _observe: Subscription,
 }
 
 impl PictureView {
     fn new(media: Entity<Media>, part: WeakEntity<TimelinePart>, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&media, |_, _, cx| cx.notify());
+        // Only a new player draws the picture again (its frames draw through the player): a
+        // volume or a waveform changes nothing here.
+        let mut shown = None;
+        let observe = cx.observe(&media, move |_, media, cx| {
+            let player = media.read(cx).player.as_ref().map(Entity::entity_id);
+            if player != shown {
+                shown = player;
+                cx.notify();
+            }
+        });
         Self {
             media,
             part,
+            renders: 0,
             _observe: observe,
         }
     }
@@ -1164,6 +1375,7 @@ impl PictureView {
 
 impl Render for PictureView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         let player = self.media.read(cx).player.clone();
         let part = self.part.clone();
         // A press on the video plays or pauses (`<video onclick={togglePlay}>`); the crop frame
@@ -1506,6 +1718,7 @@ impl Render for ToolsView {
             .flex_none()
             .items_center()
             .gap(px(size::SPACE_2))
+            .w_full()
             .h(px(size::CONTROL_HEIGHT))
             .whitespace_nowrap()
             .child(
@@ -1727,7 +1940,17 @@ impl RowsView {
                     cx.notify();
                 }
             }),
-            cx.observe(&media, |_, _, cx| cx.notify()),
+            // The rows show the waveforms and the filmstrip, not the volume of the player.
+            cx.observe(&media, {
+                let mut seen = 0;
+                move |_, media, cx| {
+                    let rows = media.read(cx).rows;
+                    if rows != seen {
+                        seen = rows;
+                        cx.notify();
+                    }
+                }
+            }),
             AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
         ];
         Self {
@@ -1806,6 +2029,8 @@ impl RowsView {
 
 /// A click on the name of a speaker (`chooseSpeaker`): the speaker is the current speaker, and
 /// no line is selected.
+// CCR 12: a copy of `speakers::choose_speaker` of WP-GP8; the integrator keeps 1 copy at the
+// join.
 pub fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.select(Selection::None, cx);
@@ -1816,6 +2041,8 @@ pub fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
 /// 1 change of the speakers (`changeSpeakers`): the backend gives the new edits, and the
 /// editor commits them as 1 step. An answer for edits that changed in the meantime is dropped.
 /// The task gives the answer, or `None`.
+// CCR 12: a copy of `speakers::change_speakers` of WP-GP8; the integrator keeps 1 copy at the
+// join.
 pub fn change_speakers(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -1858,6 +2085,7 @@ pub fn change_speakers(
 
 /// The end of the typing of a name in a lane (`endRename`): a typed name, a voice of the list,
 /// or Esc (both `None`).
+// CCR 12: a copy of `speakers::end_rename` of WP-GP8; the integrator keeps 1 copy at the join.
 fn end_rename(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -1928,6 +2156,7 @@ fn end_rename(
 }
 
 /// Read the voices that fn8 remembers into the state.
+// CCR 12: a copy of `speakers::read_voices` of WP-GP8; the integrator keeps 1 copy at the join.
 fn read_voices(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) {
     let task = model.read(cx).call(cx, |app| app.list_voices());
     let state = state.downgrade();
@@ -1941,6 +2170,7 @@ fn read_voices(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut A
 }
 
 /// `subtitles.own_name` of the config, `You` with no config.
+// CCR 12: a copy of `speakers::own_name` of WP-GP8; the integrator keeps 1 copy at the join.
 fn own_name(model: &Entity<AppModel>, cx: &App) -> String {
     model.read(cx).config(cx).map_or_else(
         || "You".to_owned(),
@@ -1961,10 +2191,14 @@ struct LaneRow {
 impl Render for RowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.set(self.renders.get() + 1);
+        // The bounds of the speaker lanes come again from this draw: a speaker that a merge or
+        // a move removed takes no drop.
+        self.geometry.lanes.borrow_mut().clear();
         let state = self.state.read(cx);
         let Some(edits) = state.edits().cloned() else {
             return div().id("rows").w_full();
         };
+        let video_h = video_height(state);
         let duration = f64::from(state.duration_ms());
         let duration_ms = state.duration_ms();
         let frame = frame_ms(state);
@@ -2132,7 +2366,14 @@ impl Render for RowsView {
         } else if has_subs {
             rows = rows.child(self.subtitle_row(&edits, old_clip, selected_line, duration, cx));
         }
-        rows = rows.child(self.video_row(frames, workspace, clip_unfolded, lanes.len(), cx));
+        rows = rows.child(self.video_row(
+            frames,
+            workspace,
+            clip_unfolded,
+            video_h,
+            lanes.len(),
+            cx,
+        ));
         if sound_shown {
             for (index, lane) in lanes.iter().enumerate() {
                 rows = rows.child(self.lane_row(index, lane, cx));
@@ -2141,9 +2382,12 @@ impl Render for RowsView {
         let over = self.over(
             &edits,
             &marks,
-            duration,
-            frame,
-            top,
+            Span {
+                duration,
+                frame,
+                top,
+                video: video_h,
+            },
             sound_shown,
             quick_cut,
             window,
@@ -2200,6 +2444,7 @@ impl Render for RowsView {
         .into_any_element();
         div()
             .id("timeline-rows")
+            .debug_selector(|| "timeline-rows".into())
             .relative()
             .flex_none()
             .w_full()
@@ -2369,7 +2614,7 @@ fn listen(
                         return;
                     };
                     let next = move_text_time(edits, index, mode, ms, duration as u32);
-                    state.commit(next, Some("text-time"), cx);
+                    state.commit(next, Some(TEXT_TIME_KEYS[index.min(7)]), cx);
                 });
             }
             Drag::Line {
@@ -2467,6 +2712,8 @@ fn move_line(
 }
 
 /// The drop of a bar in another speaker lane (`moveLineTo`): the line goes to that speaker.
+// CCR 12: a copy of `speakers::move_line_to` of WP-GP8 (which has the full rules of
+// `moveLineTo`); the integrator keeps 1 copy at the join.
 fn move_line_to(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -2798,6 +3045,7 @@ impl RowsView {
                 format!("{} to {}", clock(item.start_ms), clock(item.end_ms)).into();
             div()
                 .id(id.clone())
+                .debug_selector(move || format!("text-bar-{index}"))
                 .role(Role::Button)
                 .aria_label(SharedString::from(item.text.clone()))
                 .aria_selected(is_selected)
@@ -2883,6 +3131,8 @@ fn line_bar(
     slot: Option<fn8_types::edit::Slot>,
     selected: bool,
     tab_stop: bool,
+    lane: bool,
+    unfolded: bool,
     duration: f64,
     window: &mut Window,
     cx: &mut App,
@@ -2891,16 +3141,27 @@ fn line_bar(
     let id = ElementId::Name(format!("line-bar-{index}").into());
     let focus = use_focus(&id, window, cx);
     let ring = focus_ring(&focus, size::LINE, crate::kit::Look::Rest, window, cx);
+    // Left or Right moved to this bar: it takes the focus (`onBarKey`).
+    if geometry.focus_bar.get() == Some(index) {
+        geometry.focus_bar.set(None);
+        let focus = focus.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
     let moving = geometry.moving.get().is_some_and(|(at, _)| at == index);
+    let (back_state, back_geometry) = (state_entity.clone(), Rc::clone(geometry));
+    let (on_state, on_geometry) = (state_entity.clone(), Rc::clone(geometry));
     let geometry = Rc::clone(geometry);
     let state = state_entity.clone();
     let key_state = state_entity.clone();
     let edit_state = state_entity.clone();
+    let down_focus = focus.clone();
     let start = f64::from(line.start_ms);
     let speaker = line.speaker;
     let words = line.text();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector)
         .role(Role::Button)
         .aria_label(SharedString::from(format!("Line {}: {words}", index + 1)))
         .aria_selected(selected)
@@ -2915,6 +3176,7 @@ fn line_bar(
         .map(|el| match slot {
             Some(fn8_types::edit::Slot::Upper) => el.top(px(2.0)).h(px(7.0)),
             Some(fn8_types::edit::Slot::Lower) => el.top(px(10.0)).h(px(7.0)),
+            None if unfolded => el.top(px(2.0)).h(px(UNFOLDED_BAR)),
             None => el.top(px(2.0)).bottom(px(2.0)),
         })
         .border(px(size::LINE))
@@ -2943,6 +3205,8 @@ fn line_bar(
                     (f64::from(state.duration_ms()), frame_ms(state))
                 };
                 let offset = geometry.ms_at(event.position.x, false, duration, frame) - start;
+                // A click gives the bar the focus, as a click on a button does.
+                window.focus(&down_focus, cx);
                 super::select_line(&state, index, cx);
                 geometry.grab(
                     Drag::Line {
@@ -2956,30 +3220,48 @@ fn line_bar(
                 );
             },
         )
-        .on_key_down(move |event, _, cx| match key(event) {
-            Some("enter") if !event.keystroke.modifiers.shift => {
+        .on_key_down(move |event, _, cx| {
+            if key(event) == Some("enter") && !event.keystroke.modifiers.shift {
                 cx.stop_propagation();
                 edit_line(&key_state, index, cx);
             }
-            Some(arrow @ ("left" | "right")) => {
-                let state = key_state.read(cx);
-                if !state.in_workspace() {
-                    return;
-                }
-                let subtitles = state.edits().and_then(|edits| edits.subtitles.as_ref());
-                let next = if arrow == "right" {
-                    next_of_speaker(subtitles, index)
-                } else {
-                    previous_of_speaker(subtitles, index)
-                };
-                cx.stop_propagation();
-                if let Some(next) = next {
-                    super::select_line(&key_state, next, cx);
-                }
-            }
-            _ => {}
+        })
+        // Left and Right on a bar of a speaker lane: the bar before or after in that lane takes
+        // the selection and the focus (`onBarKey`). They are keys of the screen (a seek), so
+        // the bar takes their actions before the screen does.
+        .when(lane, |el| {
+            el.on_action(move |_: &super::SeekBack, _, cx| {
+                step_bar(&back_state, &back_geometry, index, false, cx);
+            })
+            .on_action(move |_: &super::SeekForward, _, cx| {
+                step_bar(&on_state, &on_geometry, index, true, cx);
+            })
         })
         .children(ring)
+}
+
+/// Left (`next` false) or Right on bar `index` of a speaker lane: the line before or after of
+/// the same speaker is selected, and its bar takes the focus at the next draw.
+fn step_bar(
+    state: &Entity<EditorState>,
+    geometry: &Rc<Geometry>,
+    index: usize,
+    next: bool,
+    cx: &mut App,
+) {
+    let subtitles = state
+        .read(cx)
+        .edits()
+        .and_then(|edits| edits.subtitles.as_ref());
+    let to = if next {
+        next_of_speaker(subtitles, index)
+    } else {
+        previous_of_speaker(subtitles, index)
+    };
+    if let Some(to) = to {
+        geometry.focus_bar.set(Some(to));
+        super::select_line(state, to, cx);
+    }
 }
 
 /// The 2 ends of the selected line (`lineEnds`): sliders that a drag or Left and Right move by
@@ -2989,6 +3271,7 @@ fn line_ends(
     geometry_rc: &Rc<Geometry>,
     index: usize,
     edits: &ClipEdits,
+    unfolded: bool,
     duration: f64,
     window: &mut Window,
     cx: &mut App,
@@ -3036,7 +3319,13 @@ fn line_ends(
                 .key_context(crate::kit::CONTROL)
                 .absolute()
                 .top_0()
-                .bottom_0()
+                .map(|el| {
+                    if unfolded {
+                        el.h(px(UNFOLDED_END))
+                    } else {
+                        el.bottom_0()
+                    }
+                })
                 .left(relative(share(f64::from(ms), duration)))
                 .ml(px(-3.0))
                 .w(px(7.0))
@@ -3129,6 +3418,7 @@ impl RowsView {
                         selected,
                         duration,
                         speaker: None,
+                        unfolded: false,
                     }),
             )
     }
@@ -3283,7 +3573,19 @@ impl RowsView {
             );
         }
         let lanes = Rc::clone(&self.geometry);
-        let wave = voice.map(|levels| wave_canvas(levels, 0, false, c));
+        // The voice of an unfolded lane: the lowest 20 px, below the bars (`.spk-wave`).
+        let wave = voice.map(|levels| {
+            div()
+                .id(ElementId::Name(format!("voice-{number}").into()))
+                .role(Role::Image)
+                .aria_label(SharedString::from(format!("Voice of {label}")))
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(VOICE_HEIGHT))
+                .child(wave_canvas(levels, 0, false, c).size_full())
+        });
         let bars = SubtitleBars {
             state: self.state.clone(),
             geometry: Rc::clone(&self.geometry),
@@ -3293,6 +3595,7 @@ impl RowsView {
             selected,
             duration,
             speaker: Some((number, hidden)),
+            unfolded,
         };
         let drop = self
             .geometry
@@ -3304,7 +3607,13 @@ impl RowsView {
                 div()
                     .absolute()
                     .top(px(2.0))
-                    .bottom(px(2.0))
+                    .map(|el| {
+                        if unfolded {
+                            el.h(px(UNFOLDED_BAR))
+                        } else {
+                            el.bottom(px(2.0))
+                        }
+                    })
                     .left(relative(share(f64::from(line.start_ms), duration)))
                     .w(relative(share(
                         f64::from(line.end_ms - line.start_ms),
@@ -3335,7 +3644,7 @@ impl RowsView {
                     ElementId::Name(format!("speaker-body-{number}").into()),
                     height,
                 )
-                .children(wave.map(|wave| wave.absolute().size_full()))
+                .children(wave)
                 .child(bars)
                 .children(drop)
                 .child(
@@ -3360,12 +3669,13 @@ impl RowsView {
         frames: Vec<Arc<RenderImage>>,
         workspace: bool,
         unfolded: bool,
+        height: f32,
         tracks: usize,
         cx: &App,
     ) -> impl IntoElement {
         let c = theme(cx).colors;
         let (model, state) = (self.model.clone(), self.state.clone());
-        let mut head = self.head(size::FILMSTRIP_HEIGHT, cx);
+        let mut head = self.head(height, cx);
         if workspace {
             head = head.child(
                 IconButton::new(
@@ -3425,10 +3735,10 @@ impl RowsView {
             })
             .flex()
             .flex_none()
-            .h(px(size::FILMSTRIP_HEIGHT))
+            .h(px(height))
             .child(head)
             .child(
-                self.body("filmstrip", size::FILMSTRIP_HEIGHT)
+                self.body("filmstrip", height)
                     .flex()
                     .overflow_hidden()
                     .bg(c.video_bg)
@@ -3573,10 +3883,15 @@ impl RowsView {
                             )),
                     ),
             );
-        let wave = lane
-            .levels
-            .clone()
-            .map(|levels| wave_canvas(levels, lane.gain_db, lane.muted, c));
+        let wave = lane.levels.clone().map(|levels| {
+            div()
+                .id(ElementId::Name(format!("wave-{number}").into()))
+                .role(Role::Image)
+                .aria_label(SharedString::from(format!("{name} waveform")))
+                .absolute()
+                .size_full()
+                .child(wave_canvas(levels, lane.gain_db, lane.muted, c).size_full())
+        });
         div()
             .id(ElementId::Name(format!("lane-{number}").into()))
             .role(Role::Group)
@@ -3602,26 +3917,29 @@ impl RowsView {
                         .h(px(size::LINE))
                         .bg(c.stroke),
                 )
-                .children(wave.map(|wave| wave.absolute().size_full())),
+                .children(wave),
             )
     }
 
     /// The marks over the rows (`.tl-over`): the highlights, the dropped ranges, the kept parts,
     /// the selection with its handles and their times, the splits, the tags of the removed
     /// parts, the speed bands and the range of Quick cut.
-    #[allow(clippy::too_many_arguments)]
     fn over(
         &self,
         edits: &ClipEdits,
         marks: &[fn8_types::highlight::HighlightMark],
-        duration: f64,
-        frame: f64,
-        top: f32,
+        span: Span,
         lanes_shown: bool,
         quick_cut: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let Span {
+            duration,
+            frame: _,
+            top,
+            video,
+        } = span;
         let c = theme(cx).colors;
         let at = |ms: f64| relative(share(ms, duration));
         let width = |ms: f64| relative(share(ms, duration));
@@ -3637,7 +3955,7 @@ impl RowsView {
                 div()
                     .absolute()
                     .top(px(size::RULER_HEIGHT))
-                    .h(px(top - size::RULER_HEIGHT + size::FILMSTRIP_HEIGHT))
+                    .h(px(top - size::RULER_HEIGHT + video))
                     .left(at(f64::from(mark.at_ms)))
                     .w(px(size::LINE))
                     .bg(c.handle)
@@ -3668,7 +3986,7 @@ impl RowsView {
                 .w(width(f64::from(end - start)))
                 .flex()
                 .flex_col()
-                .child(div().h(px(size::FILMSTRIP_HEIGHT)).bg(c.scrim));
+                .child(div().h(px(video)).bg(c.scrim));
             if lanes_shown {
                 drop = drop.child(div().flex_1().bg(c.lane_dim));
             }
@@ -3679,7 +3997,7 @@ impl RowsView {
                 div()
                     .absolute()
                     .top(px(top))
-                    .h(px(size::FILMSTRIP_HEIGHT))
+                    .h(px(video))
                     .left(at(f64::from(segment.start_ms)))
                     .w(width(f64::from(segment.end_ms - segment.start_ms)))
                     .border_t(px(size::LINE_STRONG))
@@ -3687,7 +4005,7 @@ impl RowsView {
                     .border_color(c.handle),
             );
         }
-        over = over.child(self.selection(edits, duration, frame, top, window, cx));
+        over = over.child(self.selection(edits, span, window, cx));
         for (index, split) in splits_of(edits).into_iter().enumerate() {
             over = over.child(self.split(index, split, duration, cx));
         }
@@ -3759,16 +4077,15 @@ impl RowsView {
                     )),
             );
         }
-        // The whole-second ranges of Quick cut, where they differ from the kept parts.
-        if quick_cut && edits.is_cuts_only() {
-            let kept: Vec<(u32, u32)> = edits
-                .kept_segments()
-                .iter()
-                .map(|s| (s.start_ms, s.end_ms))
-                .collect();
-            let ghosts = snap_whole_seconds(&kept, duration as u32);
-            if ghosts != kept {
-                for (start, end) in ghosts {
+        // The whole-second ranges of Quick cut, where they differ from the kept parts
+        // (`copySegments` of `Editor.svelte`: the cuts-only rule of the export edits).
+        if quick_cut && for_export(edits).is_cuts_only() {
+            let kept = edits.kept_segments();
+            let ghosts =
+                fn8_view::budget::snap_segments(&kept, &[], duration as u32);
+            let range = |s: &fn8_types::edit::KeptSegment| (s.start_ms, s.end_ms);
+            if !ghosts.iter().map(range).eq(kept.iter().map(range)) {
+                for (start, end) in ghosts.iter().map(range) {
                     over = over.child(
                         div()
                             .id(ElementId::Name(format!("ghost-{start}").into()))
@@ -3794,12 +4111,16 @@ impl RowsView {
     fn selection(
         &self,
         edits: &ClipEdits,
-        duration: f64,
-        frame: f64,
-        top: f32,
+        span: Span,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let Span {
+            duration,
+            frame,
+            top,
+            video,
+        } = span;
         let c = theme(cx).colors;
         let handle = |start: bool, window: &mut Window, cx: &mut App| {
             let id = ElementId::Name(if start { "handle-start" } else { "handle-end" }.into());
@@ -3827,7 +4148,7 @@ impl RowsView {
                 .items_center()
                 .justify_center()
                 .w(px(size::HANDLE_WIDTH))
-                .h(px(size::FILMSTRIP_HEIGHT))
+                .h(px(video))
                 .border(px(size::LINE))
                 .border_color(c.on_handle)
                 .bg(c.handle)
@@ -3884,7 +4205,7 @@ impl RowsView {
         let line = |start: bool| {
             div()
                 .absolute()
-                .top(px(size::FILMSTRIP_HEIGHT))
+                .top(px(video))
                 .bottom_0()
                 .w(px(size::LINE))
                 .when(start, |el| el.left(px(-size::LINE)))
@@ -3935,21 +4256,27 @@ impl RowsView {
 /// The keys of the undo steps of a drag of a lane volume.
 const GAIN_KEYS: [&str; 4] = ["gain-0", "gain-1", "gain-2", "gain-3"];
 
-/// CCR 9: the whole-second ranges of Quick cut are `fn8_export::snap_segments` with the
-/// key frames of fn8 clips (1 each second); `fn8-app` cannot use `fn8_export`, so this is the
-/// same rule until the view logic gives it. Each start goes back to its whole second, each end
-/// on to the next one (at most the length), and ranges that then touch become 1.
-fn snap_whole_seconds(kept: &[(u32, u32)], duration: u32) -> Vec<(u32, u32)> {
-    let mut snapped: Vec<(u32, u32)> = Vec::with_capacity(kept.len());
-    for &(start, end) in kept {
-        let start = start / 1000 * 1000;
-        let end = (end.div_ceil(1000) * 1000).min(duration);
-        match snapped.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => snapped.push((start, end)),
-        }
-    }
-    snapped
+/// The keys of the undo steps of a drag of a text bar (`text-time-<index>`): drags of 2 bars
+/// are 2 steps.
+const TEXT_TIME_KEYS: [&str; 8] = [
+    "text-time-0",
+    "text-time-1",
+    "text-time-2",
+    "text-time-3",
+    "text-time-4",
+    "text-time-5",
+    "text-time-6",
+    "text-time-7+",
+];
+
+/// The time axis of the rows and the heights of the marks over them: the top of the video row
+/// and its height.
+#[derive(Clone, Copy)]
+struct Span {
+    duration: f64,
+    frame: f64,
+    top: f32,
+    video: f32,
 }
 
 /// Move a handle to `ms` (`setStart`, `setEnd`): the selection stays 1 s long or longer, and the
@@ -4059,8 +4386,11 @@ impl gpui::RenderOnce for SplitPin {
                 state.commit(next, None, cx);
             });
         };
-        let hovered = geometry.hover.get() == Some(at) || focus.is_focused(window);
+        let hovered = geometry.hover.get() == Some(at)
+            || geometry.hover_remove.get() == Some(at)
+            || focus.is_focused(window);
         let hover = Rc::clone(&geometry);
+        let hover_cross = Rc::clone(&geometry);
         let rows = self.rows;
         div()
             .id(id.clone())
@@ -4151,6 +4481,7 @@ impl gpui::RenderOnce for SplitPin {
                         .id(ElementId::Name(
                             format!("split-remove-{}", self.index).into(),
                         ))
+                        .debug_selector(|| format!("split-remove-{}", self.index))
                         .absolute()
                         .top(px(-9.0))
                         .left(px(-3.0))
@@ -4162,6 +4493,18 @@ impl gpui::RenderOnce for SplitPin {
                         .border_color(c.on_handle)
                         .bg(c.handle)
                         .cursor_pointer()
+                        .on_hover(move |on, _, cx| {
+                            let now = hover_cross.hover_remove.get();
+                            let next = if *on {
+                                Some(at)
+                            } else {
+                                now.filter(|split| *split != at)
+                            };
+                            if next != now {
+                                hover_cross.hover_remove.set(next);
+                                cx.notify(rows);
+                            }
+                        })
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             join(&remove_state, cx);
@@ -4185,6 +4528,8 @@ struct SubtitleBars {
     duration: f64,
     /// The speaker of a speaker lane and its hidden state; `None`: the one subtitle lane.
     speaker: Option<(u8, bool)>,
+    /// The speaker lane is unfolded: the bars keep their height at the top.
+    unfolded: bool,
 }
 
 impl gpui::RenderOnce for SubtitleBars {
@@ -4222,6 +4567,8 @@ impl gpui::RenderOnce for SubtitleBars {
                 self.slots.get(index).copied(),
                 self.selected == Some(*index),
                 tab_stop,
+                self.speaker.is_some(),
+                self.unfolded,
                 self.duration,
                 window,
                 cx,
@@ -4240,6 +4587,7 @@ impl gpui::RenderOnce for SubtitleBars {
                 geometry,
                 selected,
                 &self.edits,
+                self.unfolded,
                 self.duration,
                 window,
                 cx,

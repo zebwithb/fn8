@@ -16,10 +16,11 @@
 //! [`state::EditorOrder`].
 //!
 //! Each piece of the layout is a view of its own, and only the picture, the time of the
-//! transport and the playhead observe the playhead. GPUI 0.3 draws each view again whose
-//! descendant changed, and each view inside it (a cached view lays out with the box of its
-//! style only, so a row of unknown height is not cached): a frame of the player draws the
-//! editor once, and an idle editor draws nothing.
+//! transport and the playhead observe the playhead. The shell draws the editor with no cache
+//! around it ([`ScreenEntry::own_cache`]), and the editor draws each heavy part as a cached
+//! view with a fixed box: the header, the tabs and the tab of the right panel, the tools row
+//! and the rows of the timeline. A frame of the player then draws the picture, the transport,
+//! the playhead and the glue of the layout only, and an idle editor draws nothing.
 //!
 //! The base code of this file opens the clip (the card, the hold of a clip of the list
 //! Highlights, the stored edits, the transcript) and leaves it (the store of the edits, the
@@ -60,7 +61,7 @@ use gpui::{
 
 use crate::icons::IconName;
 use crate::kit::{
-    Button, IconButton, InputLook, KindTag, ListTabs, Mark, MarkKind, MenuButton, MenuItem,
+    Button, IconButton, InputLook, KindTag, Mark, MarkKind, MenuButton, MenuItem,
     SizeBadge, StyleExt as _, TextInput, TextInputEvent, data, focus_ring, picture_area, text,
     use_focus,
 };
@@ -71,7 +72,8 @@ use timeline::TimelinePart;
 
 /// The entry of the editor in [`crate::shell::SCREENS`]: no tab.
 pub const ENTRY: ScreenEntry =
-    ScreenEntry::of::<EditorView>(ScreenId::Editor, None, None, "Editor", &EDITOR_KEYS);
+    ScreenEntry::of::<EditorView>(ScreenId::Editor, None, None, "Editor", &EDITOR_KEYS)
+        .own_cache();
 
 /// The name of the key context of the editor.
 const NAME: &str = "Editor";
@@ -229,6 +231,7 @@ pub struct EditorView {
     state: Entity<EditorState>,
     parts: EditorParts,
     timeline: Entity<TimelinePart>,
+    video_texts: Entity<video_texts::VideoTextsPart>,
     header: Entity<HeaderView>,
     tabs: Entity<TabsView>,
     /// The clip has no file or no card (`missing` of `Editor.svelte`): the screen shows its
@@ -257,9 +260,13 @@ impl Screen for EditorView {
             let (model, app, state) = (model.clone(), app.clone(), state.clone());
             cx.new(|cx| TimelinePart::new(model, app, state, window, cx))
         };
+        let video_texts = {
+            let (model, app, state) = (model.clone(), app.clone(), state.clone());
+            cx.new(|cx| video_texts::VideoTextsPart::new(model, app, state, window, cx))
+        };
         let parts = EditorParts {
             timeline: timeline.clone().into(),
-            video_texts: part::<video_texts::VideoTextsPart>(&model, &app, &state, window, cx),
+            video_texts: video_texts.clone().into(),
             video_subs: part::<video_subs::VideoSubsPart>(&model, &app, &state, window, cx),
             save: part::<save::SavePart>(&model, &app, &state, window, cx),
             panel: part::<panel::PanelPart>(&model, &app, &state, window, cx),
@@ -269,7 +276,8 @@ impl Screen for EditorView {
         let header = {
             let (model, app, state) = (model.clone(), app.clone(), state.clone());
             let save = parts.save.clone();
-            cx.new(|cx| HeaderView::new(model, app, state, save, window, cx))
+            let editor = cx.entity().downgrade();
+            cx.new(|cx| HeaderView::new(model, app, state, save, editor, window, cx))
         };
         let tabs = cx.new(|cx| TabsView::new(state.clone(), cx));
         // The layout follows the open tab and the workspace; a kept clip moves the hold, the
@@ -296,6 +304,7 @@ impl Screen for EditorView {
             state,
             parts,
             timeline,
+            video_texts,
             header,
             tabs,
             missing: false,
@@ -306,7 +315,7 @@ impl Screen for EditorView {
         }
     }
 
-    fn open(&mut self, route: &Route, _window: &mut Window, cx: &mut Context<Self>) {
+    fn open(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         let Route::Editor { path } = route else {
             return;
         };
@@ -320,9 +329,16 @@ impl Screen for EditorView {
             // The same route while the editor shows: nothing to read.
             return;
         }
+        if self.shown {
+            // Another clip while the editor shows (Prev, Next, the queue, the Library): the
+            // rename of the title and the typing of a text item end on the clip that shows
+            // (`stepClip`), so their text never lands on the next clip.
+            self.end_typing(window, cx);
+        }
         // Each open reads the clip again, also the clip that was open last (Svelte builds a
         // new editor at each open): a rename, `Original` or a delete in the Library shows.
         self.shown = true;
+        self.timeline.update(cx, |timeline, _| timeline.show());
         self.missing = false;
         self.release(cx);
         self.opens += 1;
@@ -361,21 +377,22 @@ impl Screen for EditorView {
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The player stops, the edits are stored now, and the hold ends.
         self.shown = false;
+        // A reply of an open that is still in flight shows nothing now (`opened`).
+        self.opens += 1;
         self.model
             .update(cx, |model, _| model.set_editor_clip(None));
+        // A rename of the title ends with its text (the `onblur` of the field), and a typed text
+        // item ends (an empty one goes): a second open must not find the typing.
+        self.end_typing(window, cx);
         self.state.update(cx, |state, cx| {
             state.set_playing(false, cx);
-            // A typed text item ends here; a second open must not find the typing.
-            state.set_editing(false, cx);
             state.flush(cx).detach();
         });
-        // A rename of the title ends with its text (the `onblur` of the field).
-        self.header.update(cx, |header, cx| {
-            header.finish_rename(true, false, window, cx)
-        });
-        // The player, its sound, its pictures and the timers of the timeline go.
+        // The player, its sound, its pictures, the timers of the timeline and a drag in work go.
         self.timeline
             .update(cx, |timeline, cx| timeline.left(window, cx));
+        self.video_texts
+            .update(cx, |part, _| part.left(window));
         self.release(cx);
     }
 
@@ -387,26 +404,41 @@ impl Screen for EditorView {
             screen_key(",", FrameBack, NAME),
             screen_key(".", FrameForward, NAME),
             screen_key("i", MarkIn, NAME),
+            screen_key("shift-i", MarkIn, NAME),
             screen_key("o", MarkOut, NAME),
+            screen_key("shift-o", MarkOut, NAME),
             screen_key("s", SplitAt, NAME),
+            screen_key("shift-s", SplitAt, NAME),
             screen_key("x", RemoveTool, NAME),
+            screen_key("shift-x", RemoveTool, NAME),
             screen_key("[", SpeedDown, NAME),
             screen_key("]", SpeedUp, NAME),
             screen_key("c", ToggleCrop, NAME),
+            screen_key("shift-c", ToggleCrop, NAME),
             screen_key("t", AddText, NAME),
+            screen_key("shift-t", AddText, NAME),
             screen_key("u", ToggleTab, NAME),
+            screen_key("shift-u", ToggleTab, NAME),
             screen_key("up", LineUp, NAME),
             screen_key("down", LineDown, NAME),
             screen_key("enter", EditLine, NAME),
             screen_key("shift-enter", SplitLine, NAME),
             screen_key("j", JoinLine, NAME),
+            screen_key("shift-j", JoinLine, NAME),
+            // Shift+1 to Shift+3: Windows sends the shifted character of the key with no Shift
+            // (`!`, `@`, `#` on a US layout), and the test platform sends `shift-1`.
             screen_key("shift-1", MuteLane1, NAME),
+            screen_key("!", MuteLane1, NAME),
             screen_key("shift-2", MuteLane2, NAME),
+            screen_key("@", MuteLane2, NAME),
             screen_key("shift-3", MuteLane3, NAME),
+            screen_key("#", MuteLane3, NAME),
             screen_key("m", MutePlayer, NAME),
+            screen_key("shift-m", MutePlayer, NAME),
             screen_key("n", NextMark, NAME),
             screen_key("shift-n", PrevMark, NAME),
             screen_key("k", Keep, NAME),
+            screen_key("shift-k", Keep, NAME),
             screen_key("ctrl-z", Undo, NAME),
             screen_key("ctrl-y", Redo, NAME),
             screen_key("ctrl-shift-z", Redo, NAME),
@@ -425,6 +457,7 @@ impl Screen for EditorView {
             screen_key("pagedown", NextClip, NAME),
             screen_key("escape", Back, NAME),
             screen_key("f", Favorite, NAME),
+            screen_key("shift-f", Favorite, NAME),
             screen_key("f2", Rename, NAME),
             screen_key("delete", Delete, NAME),
             screen_key("h", HideSpeaker, NAME),
@@ -464,6 +497,11 @@ impl EditorView {
         &self.timeline
     }
 
+    /// The header of the editor.
+    pub fn header(&self) -> &Entity<HeaderView> {
+        &self.header
+    }
+
     /// The clip has no file or no card: the screen shows its empty state.
     pub fn missing(&self) -> bool {
         self.missing
@@ -479,8 +517,11 @@ impl EditorView {
         read: fn8_ui::AppResult<Opened>,
         cx: &mut Context<Self>,
     ) {
-        let open =
-            open_id == self.opens && self.state.read(cx).path().map(PathBuf::as_path) == Some(path);
+        // Only the newest open of the editor that still shows takes the reply: a reply after a
+        // leave starts no player, no filmstrip and no waveform read for a hidden editor.
+        let open = open_id == self.opens
+            && self.shown
+            && self.state.read(cx).path().map(PathBuf::as_path) == Some(path);
         let Ok(Some((card, held, edits, transcript))) = read else {
             if open {
                 self.missing = true;
@@ -644,6 +685,16 @@ impl EditorView {
         }
     }
 
+    /// The rename of the title and the typing of a text item or a line end (`finishRename`,
+    /// `endTyping`, `endTypingLine`): a typed title is stored, and a text item with no text
+    /// goes.
+    fn end_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.header.update(cx, |header, cx| {
+            header.finish_rename(true, false, window, cx)
+        });
+        video_texts::end_typing(&self.state, cx);
+    }
+
     /// Prev or Next (Page Up, Page Down, the buttons): the typing ends, then the neighbor clip
     /// of the order of the Library opens (spec section 24).
     fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -651,11 +702,7 @@ impl EditorView {
         if neighbor_path(&library.editor_order, library.editor_index, step).is_none() {
             return;
         }
-        self.header.update(cx, |header, cx| {
-            header.finish_rename(true, false, window, cx)
-        });
-        self.state
-            .update(cx, |state, cx| state.set_editing(false, cx));
+        self.end_typing(window, cx);
         let Some(path) = self.model.update(cx, |model, cx| model.step_clip(step, cx)) else {
             return;
         };
@@ -664,14 +711,20 @@ impl EditorView {
         });
     }
 
-    /// Esc (`onWindowKey`): end the typing, then clear the selection (a text item, a line, a
-    /// speaker), then back to the Library.
+    /// Esc (`onWindowKey`): a drag of a bar to another speaker lane ends with the bar at its
+    /// place (`onkeydown` of `Timeline.svelte`); else end the typing, then clear the selection
+    /// (a text item, a line, a speaker), then back to the Library.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .timeline
+            .update(cx, |timeline, cx| timeline.cancel_move(window, cx))
+        {
+            return;
+        }
         let state = self.state.read(cx);
         if state.clip().is_some() {
             if state.editing() {
-                self.state
-                    .update(cx, |state, cx| state.set_editing(false, cx));
+                video_texts::end_typing(&self.state, cx);
                 return;
             }
             if state.selection() != Selection::None {
@@ -809,16 +862,22 @@ impl EditorView {
         }
     }
 
-    /// U (`toggleTab`): the other tab of the right panel; the typing of a line ends.
+    /// U (`toggleTab`): the other tab of the right panel; the typing of a line ends. From
+    /// `Export`, a clip with no subtitles also starts them ([`EditorOrder::StartSubtitles`],
+    /// run by WP-GP8 with its own conditions).
     fn toggle_tab(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             if state.workspace() == Workspace::Subtitles {
                 state.set_editing(false, cx);
                 state.set_workspace(Workspace::Export, cx);
             } else {
-                // CCR 7: from `Export`, U also starts the subtitles of a clip with none
-                // (`startSubtitles`, the work of WP-GP8); the state has no order for it.
                 state.set_workspace(Workspace::Subtitles, cx);
+                let none = state
+                    .edits()
+                    .is_some_and(|edits| edits.subtitles.is_none());
+                if none {
+                    state.order(EditorOrder::StartSubtitles, cx);
+                }
             }
         });
     }
@@ -841,6 +900,7 @@ impl EditorView {
 /// Select subtitle line `index` (`selectLine`, spec section 18.9): the playhead moves to its
 /// start when it is outside the line. A line that the filter of the list does not show sets
 /// the filter to `All` (spec section 22.12 rule 5).
+// CCR 12: a copy of `speakers::select_line` of WP-GP8; the integrator keeps 1 copy at the join.
 pub fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
     state.update(cx, |state, cx| {
         let Some(subtitles) = state.edits().and_then(|edits| edits.subtitles.as_ref()) else {
@@ -986,56 +1046,10 @@ fn delete_clip(
     .detach();
 }
 
-/// CCR 1: the local time of the clip. The model has the offset of the local time from UTC
-/// (`model::local_offset_min`), but it is private and a screen may not name
-/// `fn8_ui::pc_facts`; until the model gives it, the offset comes from the name of the file,
-/// which the recorder writes in the local time (`<Game> YYYY-MM-DD HH-MM-SS`). A name of
-/// another form gives 0.
-fn local_offset(meta: &ClipMeta) -> i32 {
-    let name = meta
-        .path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let Some(stamp) = name.get(name.len().saturating_sub(19)..) else {
-        return 0;
-    };
-    let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        number(0..4),
-        number(5..7),
-        number(8..10),
-        number(11..13),
-        number(14..16),
-        number(17..19),
-    ) else {
-        return 0;
-    };
-    // Days from the civil date (the algorithm of Howard Hinnant).
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * m + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let local_s = days * 86_400 + hour * 3600 + minute * 60 + second;
-    let offset_min = (local_s - meta.created_unix_ms.div_euclid(1000)) as f64 / 60.0;
-    let rounded = (offset_min / 15.0).round() as i64 * 15;
-    if rounded.abs() <= 14 * 60 {
-        rounded as i32
-    } else {
-        0
-    }
-}
-
 /// The facts of the clip under the title: the game, the day and the time, the length and the
-/// format (`.editor-meta`).
-pub fn meta_text(clip: &ClipMeta, now_ms: i64) -> String {
-    let offset = local_offset(clip);
+/// format (`.editor-meta`). `now_ms` and `offset_min` are the time now and the offset of the
+/// local time ([`crate::model::local_now`]).
+pub fn meta_text(clip: &ClipMeta, now_ms: i64, offset: i32) -> String {
     format!(
         "{} · {}, {} · {} · {}",
         clip.game,
@@ -1117,6 +1131,8 @@ impl Render for EditorView {
         let (picture_view, transport, tools) =
             (timeline.picture(), timeline.transport(), timeline.tools());
         let full = || StyleRefinement::default().size_full();
+        // The cached parts with a fixed box: a frame of the player draws none of them.
+        let row = |height: f32| StyleRefinement::default().flex_none().w_full().h(px(height));
         let (measure_state, measure_model) = (self.state.clone(), self.model.clone());
         let player = div()
             .id("player")
@@ -1208,11 +1224,14 @@ impl Render for EditorView {
             .py(px(size::SPACE_3))
             .child(player)
             .child(transport)
-            .child(if workspace {
-                self.parts.speakers.clone()
-            } else {
-                tools
-            })
+            .child(
+                if workspace {
+                    self.parts.speakers.clone()
+                } else {
+                    tools
+                }
+                .cached(row(size::CONTROL_HEIGHT)),
+            )
             .child(self.parts.timeline.clone());
         let panel = div()
             .id("editor-panel")
@@ -1226,20 +1245,30 @@ impl Render for EditorView {
             .border_l(px(size::LINE))
             .border_color(c.stroke)
             .bg(c.surface)
-            .child(self.tabs.clone())
+            .child(AnyView::from(self.tabs.clone()).cached(row(size::CONTROL_HEIGHT)))
             .child(
+                // `.panel`: 12 px above and below the tab and 16 px at each side; the tabs sit
+                // in the padding above (`margin` of `.panel-tabs`).
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(size::SPACE_3))
                     .px(px(size::SPACE_4))
                     .py(px(size::SPACE_3))
-                    .child(div().flex().flex_col().flex_1().min_h_0().child(tab)),
+                    .child(
+                        div()
+                            .id("panel-content")
+                            .debug_selector(|| "panel-content".into())
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(tab.cached(full())),
+                    ),
             );
         with_keys(root, cx)
-            .child(self.header.clone())
+            .child(AnyView::from(self.header.clone()).cached(row(size::TOOLBAR_HEIGHT)))
             .child(div().flex().flex_1().min_h_0().child(main).child(panel))
     }
 }
@@ -1479,10 +1508,14 @@ pub struct HeaderView {
     model: Entity<AppModel>,
     app: Entity<AppView>,
     state: Entity<EditorState>,
+    /// The editor, for Prev and Next: they end the typing as the keys do (`stepClip`).
+    editor: gpui::WeakEntity<EditorView>,
     save: AnyView,
     input: Entity<TextInput>,
     renaming: bool,
     title_focus: Option<FocusHandle>,
+    /// The draws of the header so far: a frame of the player draws none.
+    renders: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1492,6 +1525,7 @@ impl HeaderView {
         app: Entity<AppView>,
         state: Entity<EditorState>,
         save: AnyView,
+        editor: gpui::WeakEntity<EditorView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1524,12 +1558,19 @@ impl HeaderView {
             model,
             app,
             state,
+            editor,
             save,
             input,
             renaming: false,
             title_focus: None,
+            renders: 0,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The draws of the header so far.
+    pub fn draws(&self) -> u64 {
+        self.renders
     }
 
     /// The user types the title now.
@@ -1590,6 +1631,7 @@ impl HeaderView {
 
 impl Render for HeaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         let c = theme(cx).colors;
         let state = self.state.read(cx);
         let header = div()
@@ -1598,6 +1640,7 @@ impl Render for HeaderView {
             .flex_none()
             .items_center()
             .gap(px(size::SPACE_2))
+            .w_full()
             .h(px(size::TOOLBAR_HEIGHT))
             .px(px(size::SPACE_4))
             .border_b(px(size::LINE))
@@ -1609,18 +1652,14 @@ impl Render for HeaderView {
         let library = self.model.read(cx).library(cx);
         let prev = neighbor_path(&library.editor_order, library.editor_index, Step::Prev).is_some();
         let next = neighbor_path(&library.editor_order, library.editor_index, Step::Next).is_some();
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64);
+        let (now_ms, offset) = crate::model::local_now();
         let shown_title: SharedString = clip
             .title
             .clone()
             .unwrap_or_else(|| clip.game.clone())
             .into();
         let back_app = self.app.clone();
-        let step_app = self.app.clone();
-        let (prev_model, next_model) = (self.model.clone(), self.model.clone());
-        let next_app = self.app.clone();
+        let (prev_editor, next_editor) = (self.editor.clone(), self.editor.clone());
         let heading = if self.renaming {
             div()
                 .flex()
@@ -1750,13 +1789,9 @@ impl Render for HeaderView {
                     .title("Previous clip (PageUp)")
                     .disabled(!prev)
                     .on_click(move |_, window, cx| {
-                        let path =
-                            prev_model.update(cx, |model, cx| model.step_clip(Step::Prev, cx));
-                        if let Some(path) = path {
-                            step_app.update(cx, |app, cx| {
-                                app.navigate(Route::Editor { path }, window, cx);
-                            });
-                        }
+                        prev_editor
+                            .update(cx, |editor, cx| editor.step(Step::Prev, window, cx))
+                            .ok();
                     }),
             )
             .child(
@@ -1765,13 +1800,9 @@ impl Render for HeaderView {
                     .title("Next clip (PageDown)")
                     .disabled(!next)
                     .on_click(move |_, window, cx| {
-                        let path =
-                            next_model.update(cx, |model, cx| model.step_clip(Step::Next, cx));
-                        if let Some(path) = path {
-                            next_app.update(cx, |app, cx| {
-                                app.navigate(Route::Editor { path }, window, cx);
-                            });
-                        }
+                        next_editor
+                            .update(cx, |editor, cx| editor.step(Step::Next, window, cx))
+                            .ok();
                     }),
             )
             .child(
@@ -1790,7 +1821,7 @@ impl Render for HeaderView {
                             .overflow_hidden()
                             .text_color(c.text_secondary)
                             .type_style(font::CAPTION)
-                            .child(data("editor-meta", meta_text(&clip, now_ms))),
+                            .child(data("editor-meta", meta_text(&clip, now_ms, offset))),
                     ),
             )
             .children(tag.map(|tag| KindTag::new("editor-tag", tag)))
@@ -1802,7 +1833,9 @@ impl Render for HeaderView {
 
 // ---------- The tabs of the right panel ----------
 
-/// The 2 tabs of the right panel (`.panel-tabs`): `Export` and `Subtitles`.
+/// The 2 tabs of the right panel (`.panel-tabs`, `Editor.svelte` lines 2064 to 2066): `Export`
+/// and `Subtitles`, 28 px high with no count, in the group `Panel`. Each tab is a button with
+/// its own Tab stop and the tip of its key; Left and Right reach the screen (they seek).
 pub struct TabsView {
     state: Entity<EditorState>,
     _subscription: Subscription,
@@ -1823,28 +1856,86 @@ impl TabsView {
 }
 
 impl Render for TabsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme(cx).colors;
         let workspace = self.state.read(cx).workspace();
-        let state = self.state.clone();
-        // CCR 8: the tabs of the panel are the list tabs of the kit with no count; the kit has
-        // no small tabs of 28 px and no name for the group (`Panel`).
-        div().w_full().child(
-            ListTabs::new(
-                "panel-tabs",
-                vec![
-                    (Workspace::Export, "Export".into(), SharedString::default()),
-                    (
-                        Workspace::Subtitles,
-                        "Subtitles".into(),
-                        SharedString::default(),
-                    ),
-                ],
-                workspace,
-            )
-            .on_select(move |tab, _, cx| {
-                let tab = *tab;
-                state.update(cx, |state, cx| state.set_workspace(tab, cx));
-            }),
-        )
+        // CCR 8: the kit has no panel tabs (28 px, no count, the group name `Panel`, a tip for
+        // each tab); this is the local control until the kit has one.
+        let tabs = [
+            (Workspace::Export, "Export", "Export (U)"),
+            (Workspace::Subtitles, "Subtitles", "Subtitles (U)"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (tab, name, tip))| {
+            let id = ElementId::Name(format!("panel-tabs-tab-{index}").into());
+            let selector = id.to_string();
+            let focus = use_focus(&id, window, cx);
+            let ring = focus_ring(&focus, 0.0, crate::kit::Look::Rest, window, cx);
+            let selected = tab == workspace;
+            let (click_state, key_state) = (self.state.clone(), self.state.clone());
+            div()
+                .id(id)
+                .debug_selector(move || selector)
+                .role(Role::Tab)
+                .aria_label(name)
+                .aria_selected(selected)
+                .track_focus(&focus.tab_stop(true))
+                .key_context(crate::kit::PRESS)
+                .relative()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .min_w_0()
+                .when(index > 0, |el| el.border_l(px(size::LINE)))
+                .border_color(c.stroke)
+                .type_style(font::BODY)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .when(!selected, |el| {
+                    el.text_color(c.text_secondary)
+                        .hover(|s| s.bg(c.surface_hover).text_color(c.text))
+                })
+                .when(selected, |el| {
+                    el.text_color(c.text).font_weight(gpui::FontWeight::BOLD)
+                })
+                .tooltip(move |_, cx| crate::kit::tip_view(tip.into(), cx))
+                .on_click(move |_, _, cx| {
+                    click_state.update(cx, |state, cx| state.set_workspace(tab, cx));
+                })
+                .on_key_down(move |event, _, cx| {
+                    if matches!(crate::kit::key(event), Some("enter" | "space")) {
+                        cx.stop_propagation();
+                        key_state.update(cx, |state, cx| state.set_workspace(tab, cx));
+                    }
+                })
+                .child(text(
+                    ElementId::Name(format!("panel-tabs-name-{index}").into()),
+                    name,
+                ))
+                .child(
+                    // The line under the selected tab, in the text color.
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(size::LINE_STRONG))
+                        .when(selected, |el| el.bg(c.text)),
+                )
+                .children(ring)
+        });
+        div()
+            .id("panel-tabs")
+            .role(Role::TabList)
+            .aria_label("Panel")
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(px(size::CONTROL_HEIGHT))
+            .border_b(px(size::LINE))
+            .border_color(c.stroke)
+            .children(tabs)
     }
 }
