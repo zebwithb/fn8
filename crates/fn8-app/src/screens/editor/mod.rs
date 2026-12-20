@@ -365,8 +365,15 @@ impl Screen for EditorView {
             .update(cx, |model, _| model.set_editor_clip(None));
         self.state.update(cx, |state, cx| {
             state.set_playing(false, cx);
+            // A typed text item ends here; a second open must not find the typing.
+            state.set_editing(false, cx);
             state.flush(cx).detach();
         });
+        // A rename of the title ends with its text (the `onblur` of the field).
+        self.header.update(cx, |header, cx| {
+            header.finish_rename(true, false, window, cx)
+        });
+        // The player, its sound, its pictures and the timers of the timeline go.
         self.timeline
             .update(cx, |timeline, cx| timeline.left(window, cx));
         self.release(cx);
@@ -912,7 +919,7 @@ fn delete_clip(
     model: &Entity<AppModel>,
     app: &Entity<AppView>,
     state: &Entity<EditorState>,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) {
     let Some(gone) = state.read(cx).clip().map(|clip| clip.path.clone()) else {
@@ -921,7 +928,7 @@ fn delete_clip(
     let delete = gone.clone();
     let task = model.read(cx).call(cx, move |app| app.delete_clip(&delete));
     let (model, app) = (model.clone(), app.clone());
-    let window = cx.active_window();
+    let window = window.window_handle();
     cx.spawn(async move |cx| {
         let deleted = task.await;
         cx.update(|cx| {
@@ -931,9 +938,6 @@ fn delete_clip(
                 });
                 return;
             }
-            let Some(window) = window else {
-                return;
-            };
             let undo_model = model.clone();
             let undo_app = app.clone();
             let restore = gone.clone();
@@ -958,11 +962,17 @@ fn delete_clip(
                 })
                 .detach();
             });
-            window
-                .update(cx, |_, window, cx| {
-                    app.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
-                })
-                .ok();
+            // The Library opens only while the editor still shows the deleted clip: a reply
+            // after a leave or after another clip opened moves no screen (the clip is gone, so
+            // the snackbar with `Undo` still shows).
+            let shown = app.read(cx).route() == &Route::Editor { path: gone.clone() };
+            if shown {
+                window
+                    .update(cx, |_, window, cx| {
+                        app.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
+                    })
+                    .ok();
+            }
             model.update(cx, |model, cx| {
                 let mut snack = Snack::new(None, "Deleted");
                 snack.undo = true;

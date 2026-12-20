@@ -763,6 +763,168 @@ fn a_fast_part_plays_its_stretched_sound_in_less_time(_cx: &mut TestAppContext) 
     assert!(body.iter().any(|s| *s != 0.0), "the stretched part plays");
 }
 
+// ---------- The kept view after a leave, and the late replies ----------
+
+/// A video file of the repository (a clip of the mock has none): the sample of the mock of the
+/// web page, 135 KB.
+fn sample_video() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/mock-public/sample.webm")
+}
+
+#[gpui::test]
+fn leaving_while_a_clip_plays_stops_the_player_and_no_event_wakes_it(cx: &mut TestAppContext) {
+    use fn8_ui::{AppEvent, UiEvent};
+    let EditorApp {
+        model,
+        state,
+        view,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let file = sample_video();
+    // The decoder thread of the player wakes a task of the window: real threads in this test.
+    cx.executor().allow_parking();
+    cx.update(|window, cx| part.update(cx, |part, cx| part.open_player(&file, window, cx)));
+    cx.run_until_parked();
+    let player = part
+        .read_with(cx, |part, cx| part.media().read(cx).player().cloned())
+        .expect("the player of the sample video");
+    cx.update(|_, cx| part.update(cx, |part, cx| part.toggle_play(cx)));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(
+        player.read_with(cx, |player, _| player.is_playing()),
+        "the clip plays"
+    );
+
+    // The user leaves for the Library: the shell keeps the editor view.
+    cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(Route::Library, window, cx)));
+    cx.run_until_parked();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    cx.run_until_parked();
+    let decoded = player.read_with(cx, |player, _| player.stats().decoded);
+    let seeks = state.read_with(cx, |state, _| state.seeks());
+
+    // A status event and a jobs event of the app reach the kept view.
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(AppEvent::Ui(UiEvent::Status { status: None }), cx);
+            model.handle_event(AppEvent::Ui(UiEvent::Exports { jobs: Vec::new() }), cx);
+        });
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+
+    assert!(
+        !player.read_with(cx, |player, _| player.is_playing()),
+        "the player plays"
+    );
+    assert_eq!(
+        player.read_with(cx, |player, _| player.stats().decoded),
+        decoded,
+        "a hidden editor decoded frames"
+    );
+    assert_eq!(
+        state.read_with(cx, |state, _| state.seeks()),
+        seeks,
+        "a seek after the leave"
+    );
+    assert!(!state.read_with(cx, |state, _| state.playing()));
+    assert!(
+        part.read_with(cx, |part, cx| part.media().read(cx).player().is_none()),
+        "the editor keeps the player after the leave"
+    );
+    assert!(
+        !part.read_with(cx, |part, _| part.has_sound()),
+        "a sound after the leave"
+    );
+    let editor_focus = view
+        .read_with(cx, |view, _| view.screen_focus(ScreenId::Editor).cloned())
+        .expect("the focus of the editor");
+    assert!(
+        !cx.update(|window, cx| editor_focus.contains_focused(window, cx)),
+        "the focus is in the hidden editor"
+    );
+}
+
+#[gpui::test]
+fn a_late_reply_of_clip_a_changes_nothing_of_clip_b(cx: &mut TestAppContext) {
+    use fn8_ui::Backend as _;
+    let EditorApp {
+        mock,
+        model,
+        state,
+        view,
+        path,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let other = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")[1]
+        .meta
+        .path
+        .clone();
+    // Del on clip A: its reply comes after clip B opened.
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(fn8_app::screens::editor::Delete), cx);
+        view.update(cx, |app, cx| {
+            app.navigate(
+                Route::Editor {
+                    path: other.clone(),
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Editor {
+            path: other.clone()
+        },
+        "the reply of the delete of clip A moved the screen of clip B"
+    );
+    assert_eq!(
+        state.read_with(cx, |state, _| state.path().cloned()),
+        Some(other)
+    );
+    assert!(
+        state.read_with(cx, |state, _| state.clip().is_some()),
+        "clip B shows"
+    );
+    // The delete of clip A ran, and its snackbar with Undo shows.
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips");
+    assert!(
+        clips.iter().all(|clip| clip.meta.path != path),
+        "clip A is deleted"
+    );
+    let snack = model.read_with(cx, |model, cx| {
+        model.snack(cx).map(|snack| snack.text.clone())
+    });
+    assert_eq!(snack.as_deref(), Some("Deleted"));
+}
+
+#[gpui::test]
+fn delete_moves_the_clip_away_and_opens_the_library(cx: &mut TestAppContext) {
+    let EditorApp {
+        model, view, cx, ..
+    } = common::editor_app(cx);
+    keys(cx, "delete");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    let snack = model.read_with(cx, |model, cx| {
+        model.snack(cx).map(|snack| snack.text.clone())
+    });
+    assert_eq!(snack.as_deref(), Some("Deleted"));
+}
+
 // ---------- The GPU: pictures and the numbers of play (hidden windows, `--ignored`) ----------
 
 /// The longest GPU run: under the 60 s of the GPU rule of the owner.
@@ -780,7 +942,10 @@ fn scratch() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/gpui")
 }
 
-/// The options of a hidden window of `width` x `height` device pixels (no show, no focus).
+/// The options of a hidden window of `width` x `height` device pixels (no show, no focus). A
+/// hidden window is never active, and GPUI 0.3 draws an inactive window at most about 30 times
+/// each second (`inactive_frame_interval`): the run turns that limit off, so it measures the
+/// editor in an active window, as the owner uses it.
 fn hidden(width: u32, height: u32) -> gpui::WindowOptions {
     gpui::WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
@@ -790,6 +955,7 @@ fn hidden(width: u32, height: u32) -> gpui::WindowOptions {
         show: false,
         titlebar: None,
         focus: false,
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }
@@ -1080,13 +1246,17 @@ struct PlaySecond {
     shown: u64,
     dropped: u64,
     window_frames: u64,
+    paints: u64,
     cpu_ms: f64,
 }
 
 /// Play the test clip in the editor at `width` x `height` (acceptance 7): the frames shown and
-/// dropped, the frames of the window and the CPU time of each second, after a warm-up. A paint
-/// message each 8 ms, as Windows sends them to a visible window at 120 Hz. No sound: the run
-/// sets `playing` itself, so the tracks are never decoded and no output opens.
+/// dropped, the frames of the window, the paint messages and the CPU time of each second, after
+/// a warm-up. A hidden window gets no paint message from Windows, so the run sends them itself
+/// at `FN8_EDITOR_PAINT_HZ` (240 by default, the display of the owner), paced with
+/// `std::thread::sleep` (an async timer of Windows steps by about 15.6 ms), and lets the tasks
+/// of the window run after each 60. No sound: the run sets `playing` itself, so the tracks are
+/// never decoded and no output opens.
 async fn play(
     width: u32,
     height: u32,
@@ -1122,13 +1292,24 @@ async fn play(
     let mut seconds = Vec::new();
     let (mut before, mut frames) = stats(cx)?;
     let mut cpu = cpu_ms();
+    let hz: u64 = std::env::var("FN8_EDITOR_PAINT_HZ")
+        .ok()
+        .and_then(|hz| hz.parse().ok())
+        .unwrap_or(240);
+    let period = std::time::Duration::from_micros(1_000_000 / hz.max(1));
     for second in 0..PLAY_WARM_UP + PLAY_SECONDS {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        while std::time::Instant::now() < end {
+        let start = std::time::Instant::now();
+        let mut paints: u64 = 0;
+        while start.elapsed() < std::time::Duration::from_secs(1) {
             fn8_app::shell::paint_hidden_windows();
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(8))
-                .await;
+            paints += 1;
+            if paints.is_multiple_of(60) {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1))
+                    .await;
+            }
+            let next = start + period * u32::try_from(paints).unwrap_or(u32::MAX);
+            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
         }
         let (now, drawn) = stats(cx)?;
         let cpu_now = cpu_ms();
@@ -1137,6 +1318,7 @@ async fn play(
                 shown: now.shown - before.shown,
                 dropped: now.dropped - before.dropped,
                 window_frames: drawn - frames,
+                paints,
                 cpu_ms: cpu_now - cpu,
             });
         }
@@ -1188,14 +1370,15 @@ fn gpu_editor() {
                     for (width, height) in [(1280, 800), (2560, 1440)] {
                         match play(width, height, clip.clone(), cx).await {
                             Ok(seconds) => {
-                                println!("play {width}x{height}: second, shown, dropped, window frames, CPU ms");
+                                println!("play {width}x{height}: second, shown, dropped, window frames, paints, CPU ms");
                                 for (index, s) in seconds.iter().enumerate() {
                                     println!(
-                                        "  {}: {} {} {} {:.0}",
+                                        "  {}: {} {} {} {} {:.0}",
                                         index + 1,
                                         s.shown,
                                         s.dropped,
                                         s.window_frames,
+                                        s.paints,
                                         s.cpu_ms
                                     );
                                 }
@@ -1209,9 +1392,8 @@ fn gpu_editor() {
                                     dropped as f64 / n,
                                     cpu / n
                                 );
-                                if shown == 0 {
-                                    all.push(format!("play {width}x{height}: no frame shown"));
-                                }
+                                let drawn: u64 = seconds.iter().map(|s| s.window_frames).sum();
+                                all.extend(play_failures(width, height, n, shown, dropped, drawn));
                             }
                             Err(error) => all.push(format!("play {width}x{height}: {error:#}")),
                         }
@@ -1250,4 +1432,33 @@ fn gpu_editor() {
         });
     let failures = failures.lock().expect("the failures");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The limits of a play run of the 60 fps test clip in an active window: at least 58 pictures
+/// shown each second, at most 1 % of the frames dropped, and at most 1.1 window frames for each
+/// shown picture (the playhead moves in the draw of the picture).
+fn play_failures(
+    width: u32,
+    height: u32,
+    seconds: f64,
+    shown: u64,
+    dropped: u64,
+    drawn: u64,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    let name = format!("play {width}x{height}");
+    if (shown as f64) < 58.0 * seconds {
+        failures.push(format!(
+            "{name}: {shown} shown in {seconds} s, limit 58 each second"
+        ));
+    }
+    if dropped as f64 > 0.01 * (shown + dropped) as f64 {
+        failures.push(format!("{name}: {dropped} dropped of {}", shown + dropped));
+    }
+    if drawn as f64 > 1.1 * shown as f64 {
+        failures.push(format!(
+            "{name}: {drawn} window frames for {shown} pictures"
+        ));
+    }
+    failures
 }

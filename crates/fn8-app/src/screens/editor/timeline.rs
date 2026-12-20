@@ -491,8 +491,12 @@ pub struct TimelinePart {
     /// The tracks of the sound with the gain of their saved mix in dB.
     files: Vec<(TrackId, f64)>,
     player_changed: Option<Subscription>,
+    /// Raised at each close of the media (a leave, another clip): a reply of an older call
+    /// changes nothing.
+    generation: u64,
     decoding: bool,
     following: bool,
+    /// The index of the frame of the last playhead that the player wrote (NaN: none).
     emitted: f64,
     levels: Option<Task<()>>,
     filmstrip: Option<Task<()>>,
@@ -547,6 +551,7 @@ impl EditorPart for TimelinePart {
             sound: None,
             files: Vec::new(),
             player_changed: None,
+            generation: 0,
             decoding: false,
             following: false,
             emitted: f64::NAN,
@@ -571,6 +576,11 @@ impl TimelinePart {
     /// The tools row `Edit`.
     pub fn tools(&self) -> AnyView {
         self.tools.clone().into()
+    }
+
+    /// The sound of the player is set (the decoded tracks): the output opens at the next play.
+    pub fn has_sound(&self) -> bool {
+        self.sound.is_some()
     }
 
     /// The media of the clip (the player, the volume, the waveforms, the filmstrip).
@@ -653,8 +663,18 @@ impl TimelinePart {
         }
     }
 
-    /// The player and its media go (another clip, or the editor was left).
+    /// The player and its media go (another clip, or the editor was left). Each reply of a call
+    /// that started before is dropped (`generation`).
     fn close_media(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.generation += 1;
+        // The player stops here: the frame callback of its element keeps the entity alive, so
+        // a player dropped while it plays would go on decoding for a hidden editor.
+        if let Some(player) = self.media.read(cx).player.clone() {
+            player.update(cx, |player, cx| {
+                player.pause(cx);
+                player.clear_sound(cx);
+            });
+        }
         let frames = self.media.update(cx, |media, cx| {
             media.player = None;
             media.file = None;
@@ -668,6 +688,7 @@ impl TimelinePart {
             }
         }
         self.sound = None;
+        self.player_changed = None;
         self.decoding = false;
         self.following = false;
         self.filmstrip = None;
@@ -795,13 +816,19 @@ impl TimelinePart {
         }
     }
 
-    /// The playhead moves to `ms` (no seek): at most once for each frame of the clip.
+    /// The playhead moves to `ms` (no seek): once for each frame of the clip, when the player
+    /// shows that frame (a frame is due half a frame before its time, the rule of the player),
+    /// so the picture and the playhead change in the same draw of the window.
     fn emit(&mut self, ms: f64, cx: &mut Context<Self>) {
-        let frame = frame_ms(self.state.read(cx));
-        if (ms - self.emitted).abs() < frame * 0.9 && !self.emitted.is_nan() {
+        let frame = match self.media.read(cx).player() {
+            Some(player) => player.read(cx).info().frame_seconds() * 1000.0,
+            None => frame_ms(self.state.read(cx)),
+        };
+        let index = (ms / frame.max(1.0)).round();
+        if index == self.emitted {
             return;
         }
-        self.emitted = ms;
+        self.emitted = index;
         self.state
             .update(cx, |state, cx| state.set_playhead(ms, cx));
     }
@@ -871,7 +898,10 @@ impl TimelinePart {
     /// The tracks of the clip for the sound (`startTrackDecode`): once, on the first play. Not
     /// in `--demo`: the sound output never opens there.
     fn decode_tracks(&mut self, cx: &mut Context<Self>) {
-        if self.decoding || self.app.read(cx).demo() {
+        // CCR 10: the model has no public mark of a quiet model (a test, a picture, `--demo`);
+        // a quiet model keeps no file of the marks, so that is the mark here. A quiet model
+        // never opens the sound output.
+        if self.decoding || self.app.read(cx).demo() || self.model.read(cx).marks_file().is_none() {
             return;
         }
         let state = self.state.read(cx);
@@ -890,11 +920,20 @@ impl TimelinePart {
                 .map(|id| app.decode_track(&path, *id).map(|audio| (*id, audio)))
                 .collect::<fn8_ui::AppResult<Vec<_>>>()
         });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let decoded = task.await;
-            this.update(cx, |this, cx| match decoded {
-                Ok(tracks) => this.set_sound(tracks, cx),
-                Err(error) => tracing::warn!("cannot decode the tracks for the player: {error}"),
+            this.update(cx, |this, cx| {
+                // The editor was left, or another clip opened, while the tracks decoded.
+                if this.generation != generation {
+                    return;
+                }
+                match decoded {
+                    Ok(tracks) => this.set_sound(tracks, cx),
+                    Err(error) => {
+                        tracing::warn!("cannot decode the tracks for the player: {error}")
+                    }
+                }
             })
             .ok();
         })
