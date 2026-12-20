@@ -458,6 +458,10 @@ impl Render for VideoSubsPart {
         let root = div()
             .id("video-subs")
             .relative()
+            // The picture box keeps its size in any layout, and a block never paints outside
+            // it: each pixel with a hue stays in the declared picture area.
+            .flex_none()
+            .overflow_hidden()
             .w(size.width)
             .h(size.height);
         let (Some(subtitles), Some(measured)) = (

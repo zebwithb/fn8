@@ -743,9 +743,12 @@ fn the_wheel_sets_a_color_and_the_look_has_no_hue_outside_its_areas(cx: &mut Tes
     cx.update(fn8_app::kit::record_picture_areas);
     let app = subtitled(cx);
     let state = app.state.clone();
-    app.cx.simulate_resize(size(px(1280.0), px(800.0)));
+    // The base layout of the editor stacks its parts in 1 column (WP-GP6 places them): a
+    // small picture keeps the color control of the tab inside the window.
+    app.cx.simulate_resize(size(px(1280.0), px(1000.0)));
     app.cx.update(|_, cx| {
         state.update(cx, |state, cx| {
+            state.set_picture_size(size(px(320.0), px(180.0)), cx);
             state.select(Selection::Line(1), cx);
             state.set_playhead(3_100.0, cx);
         });

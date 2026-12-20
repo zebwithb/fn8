@@ -56,8 +56,10 @@ const PREVIEW: f32 = 48.0;
 const SWATCH_W: f32 = 16.0;
 /// The height of a swatch and of the button `Wheel`.
 const SWATCH_H: f32 = 20.0;
-/// The width of the hex field (`.sub-hex`).
-const HEX_W: f32 = 64.0;
+/// The width of the hex field (`.sub-hex` has 64 px with the caption type; the text input of
+/// the kit draws the body type, so `#RRGGBB` needs 80 px to show whole).
+// CCR 4: an input look of the caption type for the hex field (`.sub-hex`) would keep 64 px.
+const HEX_W: f32 = 80.0;
 /// The radius of the white middle and the width of a ring, as parts of the wheel radius (the
 /// shapes of `fn8_view::wheel::cell_shape`).
 const MIDDLE: f64 = 0.16;
