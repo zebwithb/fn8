@@ -1,5 +1,5 @@
-//! The tests of the Library (WP-GP5) on the test platform of GPUI: no GPU, no window on the
-//! screen. Each app comes from `model::quiet_app` with the mock backend.
+//! The tests of the Library (WP-GP5, WP-GP23) on the test platform of GPUI: no GPU, no window
+//! on the screen. Each app comes from `model::quiet_app` with the mock backend.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -8,17 +8,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fn8_app::model::AppModel;
-use fn8_app::screens::library::{CardPlayer, LibraryView, keys_of};
+use fn8_app::screens::library::{LibraryView, keys_of};
 use fn8_app::shell::{AppView, Route, ScreenId};
+use fn8_player::Player;
 use fn8_ui::{
     AppEvent, Backend, ClipFilter, ClipList, EditedVersion, ExportOutput, ExportState,
     ExportTarget, FileFacts, HighlightsUsage, JobKind, LibraryClip, MockBackend, QueuedExport,
     UiEvent,
 };
 use gpui::{
-    AppContext as _, Entity, IntoElement as _, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Point, ScrollDelta, ScrollEvent, ScrollSource, Styled as _,
-    TestAppContext, TouchPhase, VisualTestContext, WindowVisibility, point, px, size,
+    AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
+    ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext,
+    WeakEntity, WindowVisibility, point, px, size,
 };
 
 use crate::common;
@@ -290,8 +291,11 @@ fn sample_copies(test: &str, names: &[&str]) -> (PathBuf, Vec<PathBuf>) {
     (folder, files)
 }
 
-/// The window may play a preview: motion on (as for the owner) and the window in focus.
+/// The window may play a preview: motion on (as for the owner) and the window in focus. The
+/// decoder thread of a player wakes the window from its own thread: the scheduler of the
+/// test allows it.
 fn allow_preview(cx: &mut VisualTestContext) {
+    cx.executor().allow_parking();
     cx.update(|window, cx| {
         cx.set_reduce_motion(false);
         window.activate_window();
@@ -309,18 +313,35 @@ fn rest_on(cx: &mut VisualTestContext, card: &'static str) {
     cx.run_until_parked();
 }
 
-/// The player of the preview that plays now.
+/// The player of the preview that plays now. The test holds it weakly: it keeps no player
+/// alive.
 fn playing(
     cx: &mut VisualTestContext,
     library: &Entity<LibraryView>,
-) -> Option<Entity<CardPlayer>> {
-    library.read_with(cx, |library, _| library.preview_player().cloned())
+) -> Option<WeakEntity<Player>> {
+    library.read_with(cx, |library, _| {
+        library.preview_player().map(Entity::downgrade)
+    })
+}
+
+/// The clip of the card that plays its preview.
+fn playing_clip(cx: &mut VisualTestContext, library: &Entity<LibraryView>) -> Option<PathBuf> {
+    library.read_with(cx, |library, _| {
+        library.preview_clip().map(|(path, _)| path.to_path_buf())
+    })
+}
+
+/// The count of the pictures that `player` showed.
+fn shown_pictures(cx: &mut VisualTestContext, player: &WeakEntity<Player>) -> u64 {
+    player.upgrade().map_or(0, |player| {
+        player.read_with(cx, |player, _| player.stats().shown)
+    })
 }
 
 /// Wait (real time: the decoder is a thread of its own) until `player` drew a picture.
-fn wait_for_picture(cx: &mut VisualTestContext, player: &Entity<CardPlayer>) {
+fn wait_for_picture(cx: &mut VisualTestContext, player: &WeakEntity<Player>) {
     for _ in 0..300 {
-        if player.read_with(cx, |player, _| player.pictures()) > 0 {
+        if shown_pictures(cx, player) > 0 {
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -330,32 +351,34 @@ fn wait_for_picture(cx: &mut VisualTestContext, player: &Entity<CardPlayer>) {
     panic!("the preview drew no picture");
 }
 
-/// A player that stopped: its clip is closed, each of its pictures left the atlas, and it
-/// decodes and draws no more frame (real time and frames of the window go on).
-fn assert_stopped(cx: &mut VisualTestContext, player: &Entity<CardPlayer>, after: &str) {
-    let (open, pictures, decoded, frames) = player.read_with(cx, |player, _| {
-        (
-            player.is_open(),
-            player.pictures(),
-            player.decoded(),
-            player.frames(),
-        )
-    });
-    assert!(!open, "{after}: the player still has its clip open");
-    assert_eq!(
-        pictures, 0,
-        "{after}: pictures of the preview stay on the GPU"
-    );
-    std::thread::sleep(Duration::from_millis(60));
-    cx.update(|window, _| window.refresh());
+/// A player that stopped: the screen holds no player, and the player dropped (its clip is
+/// closed, its decoder thread ended, and GPUI freed its pictures) once the next frame of the
+/// window came.
+fn assert_stopped(
+    cx: &mut VisualTestContext,
+    library: &Entity<LibraryView>,
+    player: &WeakEntity<Player>,
+    after: &str,
+) {
     cx.run_until_parked();
-    let (decoded_now, frames_now) =
-        player.read_with(cx, |player, _| (player.decoded(), player.frames()));
-    assert_eq!(
-        decoded_now, decoded,
-        "{after}: frames decoded after the stop"
+    assert!(
+        library.read_with(cx, |library, _| library.preview_player().is_none()),
+        "{after}: the screen still plays a preview"
     );
-    assert_eq!(frames_now, frames, "{after}: frames drawn after the stop");
+    assert_stopped_player(cx, player, after);
+}
+
+/// `player` dropped: its clip is closed (the screen may play another one).
+fn assert_stopped_player(cx: &mut VisualTestContext, player: &WeakEntity<Player>, after: &str) {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.simulate_next_frame(cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        player.upgrade().is_none(),
+        "{after}: the player still has its clip open"
+    );
 }
 
 /// The first 2 clips of the mock play `files`, with no thumbnail; the grid shows them.
@@ -375,7 +398,7 @@ fn show_playable(
 }
 
 #[gpui::test]
-fn the_preview_waits_400_ms_plays_1_card_and_its_pictures_leave_the_gpu(cx: &mut TestAppContext) {
+fn the_preview_waits_400_ms_plays_1_card_and_its_player_closes(cx: &mut TestAppContext) {
     let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
     let (folder, files) = sample_copies("preview", &["a.webm", "b.webm"]);
     show_playable(cx, &library, &mock, &files);
@@ -392,32 +415,26 @@ fn the_preview_waits_400_ms_plays_1_card_and_its_pictures_leave_the_gpu(cx: &mut
     cx.executor().advance_clock(Duration::from_millis(150));
     cx.run_until_parked();
     let first = playing(cx, &library).expect("the preview of the card plays");
-    assert_eq!(
-        first.read_with(cx, |player, _| player.path().to_path_buf()),
-        files[0]
-    );
+    assert_eq!(playing_clip(cx, &library), Some(files[0].clone()));
     wait_for_picture(cx, &first);
     // 2. Another card: the first stops at once, the second plays after the delay.
     let at = common::center(cx, "card-1");
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.run_until_parked();
     assert!(playing(cx, &library).is_none(), "2 previews at once");
-    assert_stopped(cx, &first, "a move to another card");
+    assert_stopped(cx, &library, &first, "a move to another card");
     cx.executor().advance_clock(Duration::from_millis(
         fn8_view::card_preview::PREVIEW_DELAY_MS,
     ));
     cx.run_until_parked();
     let second = playing(cx, &library).expect("the second card plays");
-    assert_eq!(
-        second.read_with(cx, |player, _| player.path().to_path_buf()),
-        files[1]
-    );
+    assert_eq!(playing_clip(cx, &library), Some(files[1].clone()));
     wait_for_picture(cx, &second);
     // 3. The pointer leaves the grid: no preview stays and none comes back.
     let away = common::center(cx, "games");
     cx.simulate_mouse_move(away, None, Modifiers::none());
     cx.run_until_parked();
-    assert_stopped(cx, &second, "the leave of the grid");
+    assert_stopped(cx, &library, &second, "the leave of the grid");
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     assert!(playing(cx, &library).is_none(), "a preview came back");
@@ -436,8 +453,7 @@ fn a_blur_a_hidden_window_motion_off_and_preview_off_stop_the_preview(cx: &mut T
     let player = playing(cx, &library).expect("the preview plays");
     cx.deactivate_window();
     cx.run_until_parked();
-    assert!(playing(cx, &library).is_none());
-    assert_stopped(cx, &player, "a blur");
+    assert_stopped(cx, &library, &player, "a blur");
     // The window hides (minimized, the tray) and keeps the focus.
     allow_preview(cx);
     cx.simulate_mouse_move(away, None, Modifiers::none());
@@ -445,8 +461,7 @@ fn a_blur_a_hidden_window_motion_off_and_preview_off_stop_the_preview(cx: &mut T
     let player = playing(cx, &library).expect("the preview plays again");
     cx.simulate_visibility_change(WindowVisibility::Hidden);
     cx.run_until_parked();
-    assert!(playing(cx, &library).is_none());
-    assert_stopped(cx, &player, "a hidden window");
+    assert_stopped(cx, &library, &player, "a hidden window");
     cx.simulate_visibility_change(WindowVisibility::Visible);
     // Motion off, then `Preview` off: the preview stops, and no hover starts one.
     for change in [
@@ -471,8 +486,7 @@ fn a_blur_a_hidden_window_motion_off_and_preview_off_stop_the_preview(cx: &mut T
         let player = playing(cx, &library).expect("the preview plays");
         cx.update(|_, cx| model.update(cx, |model, cx| model.update_config(change, cx)));
         cx.run_until_parked();
-        assert!(playing(cx, &library).is_none());
-        assert_stopped(cx, &player, "motion or Preview off");
+        assert_stopped(cx, &library, &player, "motion or Preview off");
         cx.simulate_mouse_move(away, None, Modifiers::none());
         rest_on(cx, "card-0");
         assert!(playing(cx, &library).is_none(), "a hover started a preview");
@@ -489,16 +503,6 @@ fn a_preview_ends_when_its_card_scrolls_away_also_in_its_delay(cx: &mut TestAppC
     clips[0].meta.path = files[0].clone();
     show(cx, &library, &mock, clips);
     allow_preview(cx);
-    let wheel = |cx: &mut VisualTestContext, dy: f32| {
-        let at = common::center(cx, "grid");
-        cx.simulate_event(ScrollEvent {
-            position: at,
-            delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
-            modifiers: Modifiers::none(),
-            touch_phase: TouchPhase::Moved,
-            source: ScrollSource::Pointer,
-        });
-    };
     rest_on(cx, "card-0");
     let player = playing(cx, &library).expect("the preview plays");
     wait_for_picture(cx, &player);
@@ -506,14 +510,7 @@ fn a_preview_ends_when_its_card_scrolls_away_also_in_its_delay(cx: &mut TestAppC
     // no other frame).
     wheel(cx, -3000.0);
     cx.run_until_parked();
-    assert!(
-        playing(cx, &library).is_none(),
-        "the card out of view still plays"
-    );
-    assert!(
-        !player.read_with(cx, |player, _| player.is_open()),
-        "the player of the card out of view still has its clip open"
-    );
+    assert_stopped(cx, &library, &player, "the card out of view");
     // Back at the top, the pointer rests on the card, and the wheel takes the card away in the
     // delay: no preview starts.
     wheel(cx, 3000.0);
@@ -565,34 +562,8 @@ fn the_leave_of_the_library_stops_its_preview_and_a_hidden_library_starts_none(
         playing(cx, &library).is_none(),
         "a hidden Library plays a preview"
     );
-    assert_stopped(cx, &player, "the leave of the Library");
+    assert_stopped(cx, &library, &player, "the leave of the Library");
     std::fs::remove_dir_all(&folder).ok();
-}
-
-#[gpui::test]
-fn a_stopped_player_draws_and_decodes_nothing_when_its_element_paints(cx: &mut TestAppContext) {
-    let player = cx.update(|cx| {
-        CardPlayer::open(
-            Path::new("card.mp4"),
-            &sample_video(),
-            "card.mp4|1".to_owned(),
-            (320, 180),
-            cx,
-        )
-        .expect("the sample plays")
-    });
-    let drawn = player.clone();
-    let cx = common::open(cx, move |window, _| {
-        let view = window.current_view();
-        gpui::div()
-            .size(px(320.0))
-            .child(fn8_app::screens::library::preview_video(&drawn, view))
-            .into_any_element()
-    });
-    wait_for_picture(cx, &player);
-    cx.update(|window, cx| player.update(cx, |player, cx| player.stop(window, cx)));
-    // The element stays in the window and paints again: the stopped player starts no loop.
-    assert_stopped(cx, &player, "a stop with the element in the window");
 }
 
 #[gpui::test]
@@ -612,15 +583,159 @@ fn the_preview_follows_the_file_version_of_its_clip(cx: &mut TestAppContext) {
     });
     clips[0].meta.bytes += 1;
     show(cx, &library, &mock, clips);
-    let now = playing(cx, &library).expect("the preview plays the new file");
+    let version = library.read_with(cx, |library, _| {
+        library
+            .preview_clip()
+            .map(|(_, version)| version.to_owned())
+    });
     assert!(
-        now.read_with(cx, |player, _| player.version().contains("a.edit.webm")),
+        version.is_some_and(|version| version.contains("a.edit.webm")),
         "the preview plays the edited version"
     );
+    assert_stopped_player(cx, &first, "the old file");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// WP-GP23 O4: the clip of a preview opens on the background executor, so an open can land
+/// after the pointer left the card: it plays nothing, and its playback drops off the thread
+/// of the window.
+#[gpui::test]
+fn a_preview_open_that_lands_after_the_pointer_left_plays_nothing(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let (folder, files) = sample_copies("late-open", &["a.webm", "a.edit.webm"]);
+    let mut clips = show_playable(cx, &library, &mock, &files[..1]);
+    allow_preview(cx);
+    rest_on(cx, "card-0");
+    assert!(playing(cx, &library).is_some(), "the preview plays");
+    // A new file of the clip starts a new open (the version follows), and the pointer leaves
+    // the card in the same turn, before the open lands.
+    clips[0].edited = Some(EditedVersion {
+        path: files[1].clone(),
+        up_to_date: true,
+        original: FileFacts::of(&clips[0].meta),
+        target: Some(ExportTarget::Fit20Mb),
+    });
+    clips[0].meta.bytes += 1;
+    let storage = mock.storage_usage().expect("the storage");
+    library.update_in(cx, |library, window, cx| {
+        library.apply(
+            clips.clone(),
+            clips,
+            None,
+            storage,
+            ClipList::Clips,
+            Vec::new(),
+            window,
+            cx,
+        );
+        library.stop_preview(window, cx);
+    });
+    cx.run_until_parked();
     assert!(
-        !first.read_with(cx, |player, _| player.is_open()),
-        "the old file stays open"
+        playing(cx, &library).is_none(),
+        "an open that landed after the leave plays"
     );
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// WP-GP23 item 3: each picture of the preview draws its card only; the other cards of the
+/// grid keep their frame.
+#[gpui::test]
+fn the_pictures_of_a_preview_draw_its_card_and_no_other_card(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let (folder, files) = sample_copies("cost", &["a.webm"]);
+    let clips = show_playable(cx, &library, &mock, &files);
+    allow_preview(cx);
+    rest_on(cx, "card-0");
+    let player = playing(cx, &library).expect("the preview plays");
+    wait_for_picture(cx, &player);
+    let others: Vec<PathBuf> = cards_in_view(cx, &library)
+        .into_iter()
+        .filter(|path| *path != clips[0].path)
+        .collect();
+    assert!(others.len() >= 5, "cards in view: {}", others.len());
+    let draws = |cx: &mut VisualTestContext| -> Vec<u64> {
+        library.read_with(cx, |library, cx| {
+            others
+                .iter()
+                .map(|path| library.card_draws(path, cx).expect("a card in view"))
+                .collect()
+        })
+    };
+    let before = draws(cx);
+    let drawn = library.read_with(cx, |library, cx| library.card_draws(&clips[0].path, cx));
+    let pictures = shown_pictures(cx, &player);
+    // The frames of the window while the clip plays (real time: the decoder is a thread).
+    for _ in 0..600 {
+        if shown_pictures(cx, &player) >= pictures + 60 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    assert!(
+        shown_pictures(cx, &player) >= pictures + 60,
+        "60 pictures of the preview"
+    );
+    assert_eq!(
+        draws(cx),
+        before,
+        "a picture of the preview drew another card"
+    );
+    assert!(
+        library.read_with(cx, |library, cx| library.card_draws(&clips[0].path, cx)) > drawn,
+        "the card of the preview drew its pictures"
+    );
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// The paths of the cards in view (each has its card view).
+fn cards_in_view(cx: &mut VisualTestContext, library: &Entity<LibraryView>) -> Vec<PathBuf> {
+    library.read_with(cx, |library, cx| {
+        library
+            .shown()
+            .iter()
+            .filter(|clip| library.card_draws(&clip.path, cx).is_some())
+            .map(|clip| clip.path.clone())
+            .collect()
+    })
+}
+
+/// OPEN-library: the player opens its clip with delete sharing (WP-GP16), so a delete, an
+/// `Original` or a keep of another card leaves the preview playing (each stopped it before).
+#[gpui::test]
+fn a_delete_an_original_or_a_keep_of_another_card_keeps_the_preview(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let (folder, files) = sample_copies("keeps", &["a.webm"]);
+    let clips = show_playable(cx, &library, &mock, &files);
+    allow_preview(cx);
+    rest_on(cx, "card-0");
+    assert!(playing(cx, &library).is_some(), "the preview plays");
+    // The checks come before the replies land: a reply reads the clips of the mock again,
+    // which have no video file.
+    library.update_in(cx, |library, window, cx| {
+        library.remove(vec![clips[3].clone()], window, cx)
+    });
+    assert!(
+        playing(cx, &library).is_some(),
+        "a delete stopped the preview"
+    );
+    library.update_in(cx, |library, window, cx| {
+        library.revert(clips[4].clone(), window, cx)
+    });
+    assert!(
+        playing(cx, &library).is_some(),
+        "Original stopped the preview"
+    );
+    library.update_in(cx, |library, window, cx| {
+        library.keep(vec![clips[5].clone()], window, cx)
+    });
+    assert!(
+        playing(cx, &library).is_some(),
+        "a keep stopped the preview"
+    );
+    cx.run_until_parked();
     std::fs::remove_dir_all(&folder).ok();
 }
 
@@ -631,18 +746,18 @@ fn a_card_with_no_thumbnail_shows_its_frame_at_1_s_or_broken(cx: &mut TestAppCon
     let garbage = folder.join("garbage.mp4");
     std::fs::write(&garbage, b"not a video").expect("a file that does not play");
     let clips = show_playable(cx, &library, &mock, &[files[0].clone(), garbage]);
-    // The frames load on the background executor and in real time.
-    for _ in 0..300 {
-        if library.read_with(cx, |library, _| library.still(&clips[0]).is_some()) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-        cx.run_until_parked();
-    }
+    // OPEN-library: no frame loads while the window is not active (the window of a test is
+    // not active until it is activated).
+    std::thread::sleep(Duration::from_millis(100));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     assert!(
-        library.read_with(cx, |library, _| library.still(&clips[0]).is_some()),
-        "the card of a clip with no thumbnail shows the frame at 1 s"
+        library.read_with(cx, |library, _| library.still(&clips[0]).is_none()),
+        "a frame at 1 s loaded in a window that is not active"
     );
+    cx.update(|window, _| window.activate_window());
+    // The frames load on the background executor and in real time.
+    wait_for_still(cx, &library, &clips[0]);
     // A file that does not play: `Broken` with no hover. The clips of the mock have no file:
     // no mark in a quiet model.
     let names = cards(cx);
@@ -655,9 +770,39 @@ fn a_card_with_no_thumbnail_shows_its_frame_at_1_s_or_broken(cx: &mut TestAppCon
     std::fs::remove_dir_all(&folder).ok();
 }
 
+/// Wait (real time) until the card of `clip` shows its frame at 1 s.
+fn wait_for_still(cx: &mut VisualTestContext, library: &Entity<LibraryView>, clip: &LibraryClip) {
+    for _ in 0..300 {
+        if library.read_with(cx, |library, _| library.still(clip).is_some()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    panic!("the card shows no frame at 1 s");
+}
+
+/// WP-GP23 O7: a thumbnail file that does not load (a deleted file) gives way to the frame at
+/// 1 s of the clip (`onerror` of `Thumb.svelte`).
 #[gpui::test]
-fn a_card_whose_video_does_not_play_shows_broken_after_the_hover(cx: &mut TestAppContext) {
+fn a_card_whose_thumbnail_does_not_load_shows_its_frame_at_1_s(cx: &mut TestAppContext) {
     let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let (folder, files) = sample_copies("thumb-gone", &["a.webm"]);
+    let mut clips = mock_clips(&mock);
+    clips[0].meta.path = files[0].clone();
+    clips[0].thumb = Some(folder.join("gone.jpg"));
+    show(cx, &library, &mock, clips.clone());
+    cx.update(|window, _| window.activate_window());
+    wait_for_still(cx, &library, &clips[0]);
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[gpui::test]
+fn a_card_whose_video_does_not_play_shows_broken_after_the_hover_until_the_next_open(
+    cx: &mut TestAppContext,
+) {
+    let (mock, _, view, library, cx) = open(cx, Arc::new(MockBackend::new()));
     // The preview plays only with motion on (as for the owner) and the window in focus.
     cx.update(|window, cx| {
         cx.set_reduce_motion(false);
@@ -687,6 +832,19 @@ fn a_card_whose_video_does_not_play_shows_broken_after_the_hover(cx: &mut TestAp
                 && name.ends_with("broken, the file is missing or does not play")
         ),
         "the card names its mark: {names:?}"
+    );
+    // WP-GP23 O7: `Broken` holds for 1 open of the screen (`Thumb.svelte` keeps it per
+    // mount): the next open tries the file again.
+    for route in [Route::settings(None), Route::Library] {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.navigate(route, window, cx)));
+        cx.run_until_parked();
+    }
+    let marks = labels(cx, "Status");
+    assert!(
+        !marks
+            .iter()
+            .any(|label| label == "broken, the file is missing or does not play"),
+        "Broken stayed after a new open: {marks:?}"
     );
 }
 
@@ -1512,8 +1670,8 @@ fn expires_next_shows_the_whole_list_when_no_clip_expires_any_more(cx: &mut Test
     let mock = Arc::new(MockBackend::new());
     let listed = mock.add_listed_clip();
     let (mock, model, _, library, cx) = open(cx, mock);
-    library.update(cx, |library, cx| {
-        library.show_list(ClipList::Highlights, cx)
+    library.update_in(cx, |library, window, cx| {
+        library.show_list(ClipList::Highlights, window, cx)
     });
     cx.run_until_parked();
     let highlights = mock
@@ -1643,6 +1801,638 @@ fn a_scroll_during_a_rename_keeps_the_rename_and_the_place(cx: &mut TestAppConte
     wheel(cx, 3000.0);
     cx.run_until_parked();
     assert_eq!(common::focused_name(cx).as_deref(), Some("Clip title"));
+}
+
+/// Send `event` of the backend to the model, and run until the work ends.
+fn send(cx: &mut VisualTestContext, model: &Entity<AppModel>, event: UiEvent) {
+    cx.update(|_, cx| model.update(cx, |model, cx| model.handle_event(AppEvent::Ui(event), cx)));
+    cx.run_until_parked();
+}
+
+/// Go to Settings and back to the Library.
+fn away_and_back(cx: &mut VisualTestContext, view: &Entity<AppView>) {
+    for route in [Route::settings(None), Route::Library] {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.navigate(route, window, cx)));
+        cx.run_until_parked();
+    }
+}
+
+/// A status of the recorder in the state `error`.
+fn error_status() -> fn8_types::ipc::Status {
+    let mut status = fn8_ui::backend::sample_status();
+    status.state = fn8_types::events::RecorderState::Error;
+    status.error = Some("Encoder stopped".to_owned());
+    status
+}
+
+/// OPEN-library (the leave test of WP-GP5F missed them): the leave clears `Over 20 MB`,
+/// `Export failed` and the open details of a recorder error.
+#[gpui::test]
+fn the_leave_clears_over_export_failed_and_the_open_details(cx: &mut TestAppContext) {
+    let (mock, model, view, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let over = over_clip(&mock);
+    // `Over 20 MB` of a saved clip.
+    send(
+        cx,
+        &model,
+        UiEvent::ClipSaved {
+            path: over.path.clone(),
+            bytes: over.bytes,
+        },
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("Over 20 MB")), 1);
+    away_and_back(cx, &view);
+    assert_eq!(
+        common::count_nodes(cx, "Alert", Some("Over 20 MB")),
+        0,
+        "Over 20 MB stayed after the leave"
+    );
+    // `Export failed` of a Fit.
+    library.update(cx, |library, cx| library.fit(vec![over.clone()], cx));
+    cx.run_until_parked();
+    let id = export_jobs(cx, &model)
+        .into_iter()
+        .find(|job| job.clip_path == over.path)
+        .expect("the job of the Fit")
+        .id;
+    send(
+        cx,
+        &model,
+        UiEvent::Exports {
+            jobs: vec![job(
+                id,
+                &over.path,
+                ExportState::Failed {
+                    error: "encoder".into(),
+                },
+            )],
+        },
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("Export failed")), 1);
+    away_and_back(cx, &view);
+    assert_eq!(
+        common::count_nodes(cx, "Alert", Some("Export failed")),
+        0,
+        "Export failed stayed after the leave"
+    );
+    // The details of a recorder error.
+    let status = error_status();
+    let encoder = format!("\"{}\"", status.encoder);
+    send(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(status),
+        },
+    );
+    common::click(cx, "details");
+    assert!(common::tree(cx).contains(&encoder), "the details show");
+    away_and_back(cx, &view);
+    assert!(
+        !common::tree(cx).contains(&encoder),
+        "the details stayed open after the leave"
+    );
+}
+
+/// OPEN-library: a reply that lands after the leave (a read with a saved clip over its limit,
+/// a copy) shows no notice and starts no `Copied` when the user comes back.
+#[gpui::test]
+fn a_reply_after_the_leave_shows_no_over_bar_and_no_copied(cx: &mut TestAppContext) {
+    let (mock, model, view, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let over = over_clip(&mock);
+    let fits = mock_clips(&mock)
+        .into_iter()
+        .find(|clip| !clip.limit_bytes.is_some_and(|limit| clip.bytes > limit))
+        .expect("a clip that fits");
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(
+                AppEvent::Ui(UiEvent::ClipSaved {
+                    path: over.path.clone(),
+                    bytes: over.bytes,
+                }),
+                cx,
+            )
+        });
+        library.update(cx, |library, cx| library.copy(vec![fits.path.clone()], cx));
+        view.update(cx, |view, cx| {
+            view.navigate(Route::settings(None), window, cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| view.update(cx, |view, cx| view.navigate(Route::Library, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        common::count_nodes(cx, "Alert", Some("Over 20 MB")),
+        0,
+        "a read after the leave set Over 20 MB"
+    );
+    assert_eq!(
+        common::count_nodes(cx, "Button", Some("Copied")),
+        0,
+        "a copy after the leave set Copied"
+    );
+}
+
+/// The selectors of the cards of the mock in the grid (`common::click` takes a static text).
+const CARD_SELECTORS: [&str; 24] = [
+    "card-0", "card-1", "card-2", "card-3", "card-4", "card-5", "card-6", "card-7", "card-8",
+    "card-9", "card-10", "card-11", "card-12", "card-13", "card-14", "card-15", "card-16",
+    "card-17", "card-18", "card-19", "card-20", "card-21", "card-22", "card-23",
+];
+
+/// A rename of card 0 with a typed title whose card the wheel took out of view, in a small
+/// window.
+fn rename_out_of_view(cx: &mut VisualTestContext, library: &Entity<LibraryView>, clip: &Path) {
+    cx.simulate_resize(size(px(900.0), px(420.0)));
+    cx.run_until_parked();
+    // Only an active window sends the blur of the input that leaves the frame.
+    cx.update(|window, _| window.activate_window());
+    focus(cx, library, clip);
+    common::keys(cx, "f2");
+    cx.simulate_input("Typed");
+    wheel(cx, -3000.0);
+    cx.run_until_parked();
+    assert!(
+        !cards_in_view(cx, library).iter().any(|path| path == clip),
+        "the card of the rename is out of view"
+    );
+    assert_eq!(
+        library.read_with(cx, |library, _| library.renaming().map(Path::to_path_buf)),
+        Some(clip.to_path_buf()),
+        "the scroll ended the rename"
+    );
+}
+
+/// The rename of `clip` ended with a save of the typed title.
+fn assert_renamed(
+    cx: &mut VisualTestContext,
+    library: &Entity<LibraryView>,
+    mock: &MockBackend,
+    clip: &Path,
+    after: &str,
+) {
+    assert!(
+        library.read_with(cx, |library, _| library.renaming().is_none()),
+        "{after}: the rename stays and each card key is dead"
+    );
+    let title = mock_clips(mock)
+        .into_iter()
+        .find(|found| found.path == clip)
+        .and_then(|found| found.meta.title);
+    assert_eq!(title.as_deref(), Some("Typed"), "{after}: the title");
+}
+
+/// WP-GP23 O2: a rename whose card left the view ends with a save when the user goes on: H,
+/// a click on a game, `/`, or a click on another card.
+#[gpui::test]
+fn a_rename_out_of_view_ends_with_a_save_at_h_a_game_the_search_or_another_card(
+    cx: &mut TestAppContext,
+) {
+    for case in ["h", "game", "/", "card"] {
+        let mock = Arc::new(MockBackend::new());
+        mock.add_listed_clip();
+        let (mock, _, view, library, cx) = open(cx, mock);
+        let clip = mock_clips(&mock).remove(0).meta.path;
+        rename_out_of_view(cx, &library, &clip);
+        match case {
+            "game" => common::click(cx, "game-1"),
+            "card" => {
+                let other = cards_in_view(cx, &library)[0].clone();
+                let index = library.read_with(cx, |library, _| {
+                    library
+                        .shown()
+                        .iter()
+                        .position(|shown| shown.path == other)
+                        .expect("a card in view")
+                });
+                let selector = CARD_SELECTORS[index];
+                common::click(cx, selector);
+                assert_eq!(
+                    view.read_with(cx, |view, _| view.route().clone()),
+                    Route::Editor { path: other },
+                    "the click opens the editor"
+                );
+            }
+            key => common::keys(cx, key),
+        }
+        assert_renamed(cx, &library, &mock, &clip, case);
+    }
+}
+
+/// WP-GP23 O3: a press that gives the focus to a card moves the ring with it: a right press,
+/// a press that ends off the card, and a click on the select box. Enter then acts on that card.
+#[gpui::test]
+fn a_press_on_a_card_moves_the_ring_to_it(cx: &mut TestAppContext) {
+    let (mock, model, view, _, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    let ring = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, cx| model.library(cx).focus_path.clone())
+    };
+    assert_eq!(ring(cx), Some(clips[0].path.clone()));
+    // A right press.
+    let at = common::center(cx, "card-1");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(ring(cx), Some(clips[1].path.clone()), "a right press");
+    // A left press that ends off the card (no click).
+    let at = common::center(cx, "card-2");
+    let away = common::center(cx, "games");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(away, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ring(cx),
+        Some(clips[2].path.clone()),
+        "a press off the card"
+    );
+    // A click on the select box of card 3.
+    let at = common::center(cx, "card-3");
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    common::click(cx, "card-3-select");
+    assert_eq!(ring(cx), Some(clips[3].path.clone()), "the select box");
+    common::keys(cx, "escape");
+    // A right press on card 4, then Enter: Enter acts on the card of the ring.
+    let at = common::center(cx, "card-4");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    common::keys(cx, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Editor {
+            path: clips[4].path.clone()
+        }
+    );
+}
+
+/// WP-GP23 O5: each card shows the time of the local time zone at its own date (summer or
+/// winter time), not the offset of now.
+#[gpui::test]
+fn each_card_shows_the_time_of_its_own_date(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let mut clip = mock_clips(&mock).remove(0);
+    // 15 Jul 2026, 12:00 UTC: summer time in most zones with a summer time.
+    clip.meta.created_unix_ms = 1_784_116_800_000;
+    clip.meta.title = None;
+    show(cx, &library, &mock, vec![clip.clone()]);
+    let at = clip.created_unix_ms;
+    let own = fn8_view::format::time_of_day(at, fn8_app::model::local_offset_min_at(at));
+    let tree = common::tree(cx);
+    assert!(tree.contains(&format!("\"{own}\"")), "the time {own}");
+    let now = fn8_view::format::time_of_day(at, fn8_app::model::local_offset_min());
+    if now != own {
+        assert!(
+            !tree.contains(&format!("\"{now}\"")),
+            "the card shows the offset of now: {now}"
+        );
+    }
+}
+
+/// WP-GP23 O6: a newer read of the clips keeps the new card and the `Over 20 MB` of an older
+/// read that did not land.
+#[gpui::test]
+fn a_newer_read_keeps_the_over_bar_of_an_older_one(cx: &mut TestAppContext) {
+    let (mock, model, _, _, cx) = open(cx, Arc::new(MockBackend::new()));
+    let over = over_clip(&mock);
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(
+                AppEvent::Ui(UiEvent::ClipSaved {
+                    path: over.path.clone(),
+                    bytes: over.bytes,
+                }),
+                cx,
+            );
+            model.handle_event(AppEvent::Ui(UiEvent::LibraryChanged), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        common::count_nodes(cx, "Alert", Some("Over 20 MB")),
+        1,
+        "the newer read dropped Over 20 MB"
+    );
+}
+
+/// WP-GP23 O8: a held Del (its repeats before and after the reply of the delete) deletes 1
+/// batch, not card after card; after its release, the next press deletes again.
+#[gpui::test]
+fn a_held_del_deletes_1_batch(cx: &mut TestAppContext) {
+    let (mock, model, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    focus(cx, &library, &clips[0].path);
+    // The press, and 2 repeats before the reply.
+    cx.simulate_keystrokes("delete delete delete");
+    cx.run_until_parked();
+    assert_eq!(mock_clips(&mock).len(), clips.len() - 1, "1 clip went");
+    assert_eq!(snack(cx, &model).as_deref(), Some("Deleted"));
+    let name = common::focused_name(cx).expect("a focused card");
+    assert!(
+        name.starts_with(&name_of(&clips[1])),
+        "the next card: {name}"
+    );
+    // More repeats after the reply, with the focus on the next card.
+    cx.simulate_keystrokes("delete delete");
+    cx.run_until_parked();
+    assert_eq!(
+        mock_clips(&mock).len(),
+        clips.len() - 1,
+        "a repeat of the held key deleted the next card"
+    );
+    // The release; a new press deletes the next card.
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("delete").expect("a key"),
+    });
+    common::keys(cx, "delete");
+    assert_eq!(mock_clips(&mock).len(), clips.len() - 2, "a new press");
+}
+
+/// WP-GP23 item 3 (a): the Library draws only for a value that it shows: not for a status
+/// that changes only the last F8, not for a job of a clip that is not in the grid, not for a
+/// download step that keeps its text. And no card draws for them.
+#[gpui::test]
+fn a_status_a_job_of_another_clip_and_a_download_step_draw_no_library(cx: &mut TestAppContext) {
+    let (mock, model, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    let found = fn8_ui::UpdateInfo {
+        version: "0.1.999".into(),
+        sha: "abcdef0".into(),
+        built_at: "2026-12-20T10:00:00Z".into(),
+        notes: Vec::new(),
+        package: None,
+    };
+    let download = |done_bytes: u64| fn8_app::model::shared::UpdateState {
+        found: Some(found.clone()),
+        download: Some(fn8_view::update_check::DownloadState {
+            done_bytes,
+            total_bytes: 31_800_000,
+        }),
+        ..Default::default()
+    };
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.set_sample_update(download(12_310_000), cx)
+        })
+    });
+    cx.run_until_parked();
+    let notified = Rc::new(std::cell::Cell::new(0u32));
+    let count = Rc::clone(&notified);
+    let _watch = cx.update(|_, cx| cx.observe(&library, move |_, _| count.set(count.get() + 1)));
+    let draws = |cx: &mut VisualTestContext| -> Vec<Option<u64>> {
+        library.read_with(cx, |library, cx| {
+            clips
+                .iter()
+                .map(|clip| library.card_draws(&clip.path, cx))
+                .collect()
+        })
+    };
+    let before = draws(cx);
+    // A press of F8: the status changes, and the Library shows nothing of it.
+    let mut status = fn8_ui::backend::sample_status();
+    status.last_press = Some(fn8_types::ipc::KeyPress {
+        key: "F8".into(),
+        at_ms: 1_784_116_800_000,
+        buffer_on: true,
+        result: fn8_types::ipc::PressResult::Saving,
+    });
+    send(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(status),
+        },
+    );
+    assert_eq!(notified.get(), 0, "the Library drew for the last F8");
+    // A job of a clip that is not in the grid.
+    let elsewhere = PathBuf::from(r"C:\Users\Sam\Videos\fn8\Other\clip.mp4");
+    send(
+        cx,
+        &model,
+        UiEvent::Exports {
+            jobs: vec![job(
+                77,
+                &elsewhere,
+                ExportState::Running {
+                    done_ms: 1_000,
+                    total_ms: 30_000,
+                    step: None,
+                },
+            )],
+        },
+    );
+    assert_eq!(
+        notified.get(),
+        0,
+        "the Library drew for a job of another clip"
+    );
+    // A download step that keeps the text `12.4/31.8 MB`.
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.set_sample_update(download(12_390_000), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        notified.get(),
+        0,
+        "the Library drew for a value that it does not show"
+    );
+    assert_eq!(draws(cx), before, "a card drew");
+    // The check sees a value that the Library shows: a recorder error.
+    send(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(error_status()),
+        },
+    );
+    assert!(notified.get() > 0, "the Library did not draw its error bar");
+}
+
+/// The second review (part E, point 4): the info bars of the recorder follow the status that
+/// the screen keeps: `No frames`; `No video` with `Retry` (it asks for `On` after `Off`) and
+/// `PC check`; another error with `Details`.
+#[gpui::test]
+fn the_error_bars_of_the_recorder_follow_the_status(cx: &mut TestAppContext) {
+    use fn8_types::config::BufferMode;
+    use fn8_types::ipc::BufferHealth;
+    let (mock, model, _, _, cx) = open(cx, Arc::new(MockBackend::new()));
+    let with = |error: &str, health: BufferHealth, mode: BufferMode| {
+        let mut status = error_status();
+        status.error = Some(error.to_owned());
+        status.health = health;
+        status.buffer_mode = mode;
+        UiEvent::Status {
+            status: Some(status),
+        }
+    };
+    send(
+        cx,
+        &model,
+        with("No frames from the game", BufferHealth::Ok, BufferMode::On),
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No frames")), 1);
+    send(
+        cx,
+        &model,
+        with(
+            "No video",
+            BufferHealth::Failed {
+                reason: "no packet for 5 s".into(),
+            },
+            BufferMode::Off,
+        ),
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No video")), 1);
+    assert_eq!(common::count_nodes(cx, "Button", Some("PC check")), 1);
+    common::click(cx, "retry");
+    assert_eq!(
+        mock.status()
+            .expect("the status")
+            .map(|status| status.buffer_mode),
+        Some(BufferMode::On),
+        "Retry asks for On after Off"
+    );
+    send(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(error_status()),
+        },
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("Encoder stopped")), 1);
+    assert_eq!(common::count_nodes(cx, "Button", Some("Details")), 1);
+}
+
+/// WP-GP23 item 3 (c): after Ctrl+A on 500 clips, a wheel step copies no clip: each card in
+/// view draws the clip of the list of the screen.
+#[gpui::test]
+fn after_ctrl_a_on_500_clips_a_wheel_step_copies_no_clip(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let base = mock_clips(&mock).remove(0);
+    show(cx, &library, &mock, many_clips(&base, 500));
+    // The selection toolbar counts the 500 clips in place.
+    common::keys(cx, "ctrl-a");
+    assert_eq!(
+        library.read_with(cx, |library, _| library.selection().len()),
+        500
+    );
+    wheel(cx, -1200.0);
+    cx.run_until_parked();
+    let shared = library.read_with(cx, |library, cx| {
+        let mut count = 0;
+        for clip in library.shown() {
+            if let Some(card) = library.card_clip(&clip.path, cx) {
+                assert!(Rc::ptr_eq(&card, clip), "a card copied its clip");
+                count += 1;
+            }
+        }
+        count
+    });
+    assert!(shared > 0, "cards in view after the wheel step");
+}
+
+/// WP-GP23 item 4: Shift+F10 and the ContextMenu key open the `...` menu (`Clip`) of the card
+/// with the ring, also with the focus on the root of the screen; Esc gives the focus back to
+/// the card.
+#[gpui::test]
+fn shift_f10_and_the_menu_key_open_the_menu_of_the_ring_card(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    // After the open: the root has the focus, the ring is on card 0.
+    common::keys(cx, "shift-f10");
+    assert_eq!(
+        common::count_nodes(cx, "Menu", Some("Clip")),
+        1,
+        "Shift+F10 opens the menu"
+    );
+    assert_eq!(labels(cx, "MenuItem")[0], "Copy");
+    common::keys(cx, "escape");
+    assert_eq!(common::count_nodes(cx, "Menu", Some("Clip")), 0);
+    let name = common::focused_name(cx).expect("a focus");
+    assert!(name.starts_with(&name_of(&clips[0])), "the card: {name}");
+    // The ContextMenu key on the focused card 1.
+    focus(cx, &library, &clips[1].path);
+    common::keys(cx, "menu");
+    assert_eq!(
+        common::count_nodes(cx, "Menu", Some("Clip")),
+        1,
+        "the ContextMenu key opens the menu"
+    );
+    common::keys(cx, "escape");
+    let name = common::focused_name(cx).expect("a focus");
+    assert!(name.starts_with(&name_of(&clips[1])), "the card: {name}");
+}
+
+/// OPEN-library (CCR 7 of WP-GP5): Esc in the menu of a card that is not the ring card gives
+/// the focus and the ring to that card.
+#[gpui::test]
+fn esc_in_the_menu_of_another_card_moves_the_ring_to_it(cx: &mut TestAppContext) {
+    let (mock, model, _, _, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    let card = common::center(cx, "card-1");
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    common::click(cx, "card-1-more-button");
+    assert_eq!(common::count_nodes(cx, "Menu", Some("Clip")), 1);
+    common::keys(cx, "escape");
+    let name = common::focused_name(cx).expect("a focus");
+    assert!(name.starts_with(&name_of(&clips[1])), "the card: {name}");
+    assert_eq!(
+        model.read_with(cx, |model, cx| model.library(cx).focus_path.clone()),
+        Some(clips[1].path.clone()),
+        "the ring stayed on another card"
+    );
+}
+
+/// OPEN-library: a mouse click on the star, the select box and the main button of a card acts
+/// (each cell takes its own press); the foot button is 24 px high (`Button::compact`).
+#[gpui::test]
+fn a_click_on_the_star_the_select_box_and_the_foot_button_acts(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    // The star of card 0 (the ring card shows its cells): a favorite stops being one.
+    assert!(clips[0].favorite);
+    common::click(cx, "card-0-fav");
+    assert!(
+        mock_clips(&mock)
+            .iter()
+            .any(|clip| clip.path == clips[0].path && !clip.favorite),
+        "the star"
+    );
+    // The select box of card 2.
+    let at = common::center(cx, "card-2");
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    common::click(cx, "card-2-select");
+    assert_eq!(
+        selected(cx, &library),
+        [clips[2].path.clone()],
+        "the select box"
+    );
+    common::keys(cx, "escape");
+    // `Copy` of card 1.
+    let bounds = cx.debug_bounds("card-1-copy").expect("the Copy button");
+    assert_eq!(bounds.size.height, px(24.0), "the foot button is 24 px");
+    common::click(cx, "card-1-copy");
+    assert_eq!(mock.clipboard(), Some(vec![clips[1].path.clone()]));
 }
 
 #[gpui::test]
@@ -1934,9 +2724,9 @@ fn states() -> Vec<State> {
             library.update(cx, |library, cx| library.start_rename(&second, window, cx));
         }),
         ("empty", empty_mock, |_, _, _, _| {}),
-        ("highlights", highlights_mock, |library, _, _, cx| {
+        ("highlights", highlights_mock, |library, _, window, cx| {
             library.update(cx, |library, cx| {
-                library.show_list(ClipList::Highlights, cx)
+                library.show_list(ClipList::Highlights, window, cx)
             });
         }),
         ("marks", MockBackend::new, |library, mock, window, cx| {
@@ -2062,4 +2852,164 @@ fn gpu_library_pictures() {
         });
     let failures = failures.lock().expect("the failures");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The CPU time of the draw of 1 wheel step over 500 clips, all selected (Ctrl+A), at 2560 x
+/// 1440 in a hidden window (`docs/workplan/WP-GP23.md` item 3): 30 steps down, then the
+/// median and the worst draw, printed. A hidden window only, under 60 s; after the run, read
+/// the System log for `nvlddmkm` events before any other GPU run.
+///
+/// `scripts/low.cmd cargo test -p fn8-app --test screens gpu_library_wheel -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn gpu_library_wheel_step_draw_time() {
+    let times = Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
+    let found = Arc::clone(&times);
+    gpui_platform::application()
+        .with_assets(fn8_app::icons::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            fn8_app::kit::init(cx);
+            fn8_app::shell::init(cx);
+            let names = cx.text_system().all_font_names();
+            fn8_app::theme::Theme::set_font(fn8_app::theme::pick_font(&names), cx);
+            cx.spawn(async move |cx| {
+                let result = wheel_steps(cx).await;
+                match result {
+                    Ok(steps) => found.lock().expect("the times").extend(steps),
+                    Err(error) => println!("the run failed: {error:#}"),
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    let mut times = times.lock().expect("the times").clone();
+    assert_eq!(times.len(), 30, "30 wheel steps drew");
+    times.sort_by(f64::total_cmp);
+    println!(
+        "wheel step at 2560 x 1440, 500 clips selected: median {:.2} ms, worst {:.2} ms",
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+}
+
+/// The 30 wheel steps of [`gpu_library_wheel_step_draw_time`]: the draw time of each, in ms.
+async fn wheel_steps(cx: &mut gpui::AsyncApp) -> gpui::Result<Vec<f64>> {
+    let (width, height) = (2560, 1440);
+    cx.update(|cx| fn8_app::theme::Theme::set(true, cx));
+    let mock = Arc::new(MockBackend::new());
+    let backend = Arc::clone(&mock);
+    let window: gpui::WindowHandle<AppView> = cx
+        .update(|cx| {
+            let model = cx.new(|cx| {
+                AppModel::new(
+                    fn8_app::model::quiet_app(backend),
+                    fn8_app::model::Startup::Quiet,
+                    cx,
+                )
+            });
+            cx.open_window(hidden(width, height), move |window, cx| {
+                cx.new(|cx| AppView::new(model, Route::Library, false, window, cx))
+            })
+        })
+        .await?;
+    fn8_app::shell::size_hidden_windows(width, height);
+    let any: gpui::AnyWindowHandle = window.into();
+    for _ in 0..100 {
+        let ready = window.update(cx, |view, _, cx| {
+            view.screen_view(ScreenId::Library)
+                .cloned()
+                .and_then(|view| view.downcast::<LibraryView>().ok())
+                .is_some_and(|library| library.read(cx).loaded())
+        })?;
+        if ready {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(30))
+            .await;
+    }
+    let library = window.update(cx, |view, _, _| {
+        view.screen_view(ScreenId::Library)
+            .cloned()
+            .and_then(|view| view.downcast::<LibraryView>().ok())
+            .expect("the library")
+    })?;
+    let base = mock_clips(&mock).remove(0);
+    let clips = many_clips(&base, 500);
+    let storage = mock.storage_usage().expect("the storage");
+    any.update(cx, |_, window, cx| {
+        library.update(cx, |library, cx| {
+            library.apply(
+                clips.clone(),
+                clips,
+                None,
+                storage,
+                ClipList::Clips,
+                Vec::new(),
+                window,
+                cx,
+            );
+            library.select_all(cx);
+        });
+    })?;
+    settled_picture(any, cx).await?;
+    // The pointer rests over the grid: the wheel moves the grid.
+    any.update(cx, |_, window, cx| {
+        let size = window.viewport_size();
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(size.width * 0.6, size.height * 0.6),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    })?;
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        let ms = any.update(cx, |_, window, cx| {
+            let size = window.viewport_size();
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(ScrollEvent {
+                    position: point(size.width * 0.6, size.height * 0.6),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    modifiers: Modifiers::none(),
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }),
+                cx,
+            );
+            let draws = card_draws_now(&library, cx);
+            let start = std::time::Instant::now();
+            window.draw(cx).clear(cx);
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            let (cards, drawn) = (
+                library.read(cx).grid().visible_cards(),
+                card_draws_now(&library, cx),
+            );
+            println!(
+                "wheel step: {ms:.2} ms, {cards} cards in view, {} card draws",
+                drawn.saturating_sub(draws)
+            );
+            ms
+        })?;
+        times.push(ms);
+        cx.background_executor()
+            .timer(Duration::from_millis(16))
+            .await;
+    }
+    any.update(cx, |_, window, _| window.remove_window())?;
+    Ok(times)
+}
+
+/// The sum of the draws of the cards in view now.
+fn card_draws_now(library: &Entity<LibraryView>, cx: &gpui::App) -> u64 {
+    let library = library.read(cx);
+    library
+        .shown()
+        .iter()
+        .filter_map(|clip| library.card_draws(&clip.path, cx))
+        .sum()
 }
