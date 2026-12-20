@@ -1474,17 +1474,22 @@ fn status_draws<S: 'static>(cx: &mut TestAppContext, slug: &str, name: &str) -> 
 fn games_highlights_and_app_draw_only_for_the_status_values_that_they_show(
     cx: &mut TestAppContext,
 ) {
-    for (name, (hidden, shown)) in [
+    let draws = [
         ("Games", status_draws::<GamesSection>(cx, "games", "Games")),
         (
             "Highlights",
             status_draws::<HighlightsSection>(cx, "highlights", "Highlights"),
         ),
         ("App", status_draws::<AppSection>(cx, "app", "App")),
-    ] {
-        assert_eq!(hidden, 0, "{name} drew for 10 values that it does not show");
-        assert!(shown > 0, "{name} drew nothing for a value that it shows");
-    }
+    ];
+    let faults: Vec<String> = draws
+        .iter()
+        .filter(|(_, (hidden, shown))| *hidden > 0 || *shown == 0)
+        .map(|(name, (hidden, shown))| {
+            format!("{name}: {hidden} draws for 10 values that it does not show, {shown} for 1 that it shows")
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
 }
 
 /// The data item of Settings in the status bar is `fn8 <version>` of `app_info` (`version.json`

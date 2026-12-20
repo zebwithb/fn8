@@ -966,18 +966,16 @@ fn a_folder_check_that_ends_after_the_leave_moves_no_focus(cx: &mut TestAppConte
     });
     let games = section_of::<GamesSection>(cx, &view, "Games");
     go(cx, &view, Route::Library);
-    let before = focused_name(cx);
-    cx.update(|window, cx| {
+    // The focus right after the reply, in the same update: the next frame of the shell gives a
+    // focus on an element that does not draw back to the screen, which would hide the move.
+    let kept = cx.update(|window, cx| {
+        let before = window.focused(cx);
         games.update(cx, |games, cx| {
             games.folder_picked(PathBuf::from(r"d:\games\"), true, window, cx)
-        })
+        });
+        window.focused(cx) == before
     });
-    cx.run_until_parked();
-    assert_eq!(
-        focused_name(cx),
-        before,
-        "the focus moved into a hidden section"
-    );
+    assert!(kept, "the focus moved into a hidden section");
 }
 
 #[gpui::test]
