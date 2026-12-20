@@ -26,9 +26,9 @@ use fn8_view::wheel::{
 use gpui::{
     Anchor, AnchoredPositionMode, App, AppContext as _, Bounds, Context, ElementId, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Rgba, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
+    ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Rgba, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window, anchored, canvas,
+    deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 
 use super::menu::{
@@ -36,8 +36,8 @@ use super::menu::{
     toggle_menu,
 };
 use super::{
-    Button, ButtonSize, IconButton, KEY_CAPTURE, PRESS, StyleExt as _, TextInput,
-    TextInputEvent, child_id, data, focus_ring, key, picture_area, tip_view, use_focus,
+    Button, ButtonSize, IconButton, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent,
+    child_id, data, focus_ring, key, picture_area, tip_view, use_focus,
 };
 use crate::icons::IconName;
 use crate::theme::{font, size, theme};
@@ -263,7 +263,12 @@ impl ColorControl {
         cell_of(&self.value).unwrap_or_else(|| nearest_cell(&self.value))
     }
 
-    fn face_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn face_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let arrow = match key(event) {
             Some("escape" | "enter") => {
                 cx.stop_propagation();
@@ -277,7 +282,11 @@ impl ColorControl {
             _ => return,
         };
         cx.stop_propagation();
-        let steps = if event.keystroke.modifiers.shift { 3 } else { 1 };
+        let steps = if event.keystroke.modifiers.shift {
+            3
+        } else {
+            1
+        };
         if let Some(next) = move_cell(self.focus_cell(), arrow, steps) {
             let key = format!("wheel-{}", self.name);
             self.change(cell_color(next), Some(key), cx);
@@ -297,7 +306,8 @@ impl ColorControl {
                 let title: SharedString = format!("{name} · {hex}").into();
                 let pick = hex.to_string();
                 let press = hex.to_string();
-                let id: ElementId = SharedString::from(format!("{}-swatch-{index}", self.id)).into();
+                let id: ElementId =
+                    SharedString::from(format!("{}-swatch-{index}", self.id)).into();
                 let swatch_focus = use_focus(&id, window, cx);
                 div()
                     .id(id)
@@ -559,16 +569,20 @@ impl Render for ColorControl {
         let open = self.open && !self.disabled;
         let anchor_id = SharedString::from(format!("{}-wheel-anchor", self.id));
         let button_id = SharedString::from(format!("{}-wheel", self.id));
-        let press = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, _: &mut Window, _: &mut Context<Self>| {
-            this.opener_down = this.open;
-        });
-        let toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
-            if this.open {
-                this.close(false, window, cx);
-            } else {
-                this.open(window, cx);
-            }
-        });
+        let press = cx.listener(
+            |this: &mut Self, _: &gpui::MouseDownEvent, _: &mut Window, _: &mut Context<Self>| {
+                this.opener_down = this.open;
+            },
+        );
+        let toggle = cx.listener(
+            |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                if this.open {
+                    this.close(false, window, cx);
+                } else {
+                    this.open(window, cx);
+                }
+            },
+        );
         let button = Button::new(button_id, "Wheel")
             .size(ButtonSize::Small)
             .title("Any color on a wheel")
@@ -658,8 +672,9 @@ impl RenderOnce for OpenMenu {
         let state = window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
             MenuState::default()
         });
-        let shown_gen =
-            window.use_keyed_state(child_id(&self.id, "menu-shown"), cx, |_, _| Shown::default());
+        let shown_gen = window.use_keyed_state(child_id(&self.id, "menu-shown"), cx, |_, _| {
+            Shown::default()
+        });
         let button_id = child_id(&self.id, "button");
         let opener = use_focus(&button_id, window, cx);
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);

@@ -24,8 +24,7 @@ use fn8_view::speakers::{
     speaker_swatches,
 };
 use fn8_view::subtitles::{
-    PALETTE, SUBTITLES_FAILED, download_percent, failed_tip, model_bytes, set_words,
-    voices_of,
+    PALETTE, SUBTITLES_FAILED, download_percent, failed_tip, model_bytes, set_words, voices_of,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
@@ -53,7 +52,8 @@ use crate::shell::AppView;
 use crate::theme::{font, size, theme};
 
 /// The help of the style.
-pub const TIP_STYLE: &str = "Line shows 1 or 2 rows of text, and Word pop shows 1 to 3 large words.";
+pub const TIP_STYLE: &str =
+    "Line shows 1 or 2 rows of text, and Word pop shows 1 to 3 large words.";
 /// The help of the position.
 pub const TIP_POSITION: &str =
     "Drag the subtitles on the picture, or use the arrow keys for steps of 1%.";
@@ -258,7 +258,11 @@ impl EditorPart for SubtitlesPart {
             AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
             cx.subscribe_in(&name, window, Self::on_name),
             cx.subscribe(&highlight, |this, _, change: &ColorChange, cx| {
-                this.change_style(|style| style.highlight = change.hex.clone(), change.key.clone(), cx);
+                this.change_style(
+                    |style| style.highlight = change.hex.clone(),
+                    change.key.clone(),
+                    cx,
+                );
             }),
             cx.subscribe(&color, |this, _, change: &ColorChange, cx| {
                 let Some(speaker) = current_speaker(this.state.read(cx)) else {
@@ -356,11 +360,15 @@ impl SubtitlesPart {
                 control.set_disabled(line, window, cx);
             });
         }
-        let Some(speaker) = current.and_then(|n| subtitles.as_ref()?.speaker(n)).cloned() else {
+        let Some(speaker) = current
+            .and_then(|n| subtitles.as_ref()?.speaker(n))
+            .cloned()
+        else {
             return;
         };
         let name = speaker.label(&own);
-        let typing = rename.is_some_and(|r| r.place == RenamePlace::Panel && r.speaker == speaker.number);
+        let typing =
+            rename.is_some_and(|r| r.place == RenamePlace::Panel && r.speaker == speaker.number);
         self.color.update(cx, |control, cx| {
             control.set_value(&speaker.color, window, cx);
             control.set_hex_name(format!("Color of {name}"), cx);
@@ -399,7 +407,14 @@ impl SubtitlesPart {
                 lines::end_rename(&self.model, &self.state, number, name, None, cx);
             }
             SpeakerNameEvent::Take(voice) => {
-                lines::end_rename(&self.model, &self.state, number, None, Some(voice.clone()), cx);
+                lines::end_rename(
+                    &self.model,
+                    &self.state,
+                    number,
+                    None,
+                    Some(voice.clone()),
+                    cx,
+                );
             }
         }
     }
@@ -413,18 +428,16 @@ impl SubtitlesPart {
         if !self.fonts_read {
             self.fonts_read = true;
             let task = self.model.read(cx).call(cx, |app| app.font_families());
-            cx.spawn(async move |this, cx| {
-                match task.await {
-                    Ok(fonts) => {
-                        let names = fonts.into_iter().map(|f| f.name).collect();
-                        this.update(cx, |this, cx| {
-                            this.fonts = names;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                    Err(error) => tracing::warn!("cannot read the fonts: {error}"),
+            cx.spawn(async move |this, cx| match task.await {
+                Ok(fonts) => {
+                    let names = fonts.into_iter().map(|f| f.name).collect();
+                    this.update(cx, |this, cx| {
+                        this.fonts = names;
+                        cx.notify();
+                    })
+                    .ok();
                 }
+                Err(error) => tracing::warn!("cannot read the fonts: {error}"),
             })
             .detach();
         }
@@ -439,7 +452,9 @@ impl SubtitlesPart {
         let state = self.state.read(cx);
         let editing = state.editing();
         let line = selected_line(state);
-        let words = line.and_then(|i| subtitles_of(state)?.lines.get(i)).map(|l| l.text());
+        let words = line
+            .and_then(|i| subtitles_of(state)?.lines.get(i))
+            .map(|l| l.text());
         match (editing, line, words) {
             (true, Some(line), Some(words)) => {
                 if self.typing.as_ref().is_some_and(|t| t.line == line) {
@@ -456,7 +471,8 @@ impl SubtitlesPart {
                 let Some(typing) = self.typing.take() else {
                     return;
                 };
-                self.state.update(cx, |state, cx| state.set_caret_word(None, cx));
+                self.state
+                    .update(cx, |state, cx| state.set_caret_word(None, cx));
                 if typing.draft.trim().is_empty() {
                     self.state.update(cx, |state, cx| {
                         let next = state
@@ -480,7 +496,13 @@ impl SubtitlesPart {
     }
 
     /// Show a field with the words of line `line`, with the focus and the caret at the end.
-    fn start_typing(&mut self, line: usize, words: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_typing(
+        &mut self,
+        line: usize,
+        words: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(format!("Words of line {}", line + 1), cx);
             input.set_look(InputLook::Line, cx);
@@ -493,7 +515,8 @@ impl SubtitlesPart {
                 TextInputEvent::Submitted(_)
                 | TextInputEvent::Cancelled
                 | TextInputEvent::Blurred(_) => {
-                    this.state.update(cx, |state, cx| state.set_editing(false, cx));
+                    this.state
+                        .update(cx, |state, cx| state.set_editing(false, cx));
                 }
             }),
             // The caret moves: the place of `Split` follows (`oncaret`).
@@ -546,7 +569,8 @@ impl SubtitlesPart {
                 cx.stop_propagation();
                 if let Some(next) = self.step(if arrow == "down" { 1 } else { -1 }, cx) {
                     lines::select_line(&self.state, next, cx);
-                    self.state.update(cx, |state, cx| state.set_editing(true, cx));
+                    self.state
+                        .update(cx, |state, cx| state.set_editing(true, cx));
                 }
             }
             _ => {}
@@ -621,7 +645,8 @@ impl SubtitlesPart {
             }
             Some("enter") if selected_line(self.state.read(cx)).is_some() => {
                 cx.stop_propagation();
-                self.state.update(cx, |state, cx| state.set_editing(true, cx));
+                self.state
+                    .update(cx, |state, cx| state.set_editing(true, cx));
             }
             _ => {}
         }
@@ -740,7 +765,11 @@ impl SubtitlesPart {
 
     /// The voice tracks of the clip.
     fn voices(&self, cx: &App) -> Vec<VoiceTrack> {
-        self.state.read(cx).clip().map(voices_of).unwrap_or_default()
+        self.state
+            .read(cx)
+            .clip()
+            .map(voices_of)
+            .unwrap_or_default()
     }
 
     /// `Start` (U, spec section 18.4): the lines of the stored transcript at once, or a job of
@@ -796,7 +825,10 @@ impl SubtitlesPart {
 
     /// `Download` of the tab: the model, then the job of this clip with no second click.
     fn download(&mut self, cx: &mut Context<Self>) {
-        let task = self.model.read(cx).call(cx, |app| app.download_subtitle_model());
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, |app| app.download_subtitle_model());
         cx.spawn(async move |this, cx| {
             let model = task.await;
             this.update(cx, |this, cx| {
@@ -815,7 +847,10 @@ impl SubtitlesPart {
 
     /// `Download` of the info bar `Voice model`: the model, then the voice split.
     fn download_voice(&mut self, cx: &mut Context<Self>) {
-        let task = self.model.read(cx).call(cx, |app| app.download_voice_model());
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, |app| app.download_voice_model());
         cx.spawn(async move |this, cx| {
             let model = task.await;
             this.update(cx, |this, cx| {
@@ -907,7 +942,11 @@ impl SubtitlesPart {
     ) -> AnyElement {
         let c = theme(cx).colors;
         let figure = format!("{}{percent}%", if estimate { "~" } else { "" });
-        let mut bar = ProgressBar::new("sub-progress", SharedString::from(aria.to_owned()), percent as f64);
+        let mut bar = ProgressBar::new(
+            "sub-progress",
+            SharedString::from(aria.to_owned()),
+            percent as f64,
+        );
         bar = bar.my(px(size::SPACE_1));
         div()
             .id("sub-job")
@@ -958,7 +997,12 @@ impl SubtitlesPart {
             .into_any_element()
     }
 
-    fn cancel_button(&self, id: &'static str, cx: &mut Context<Self>, run: fn(&mut Self, &mut Context<Self>)) -> Button {
+    fn cancel_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+        run: fn(&mut Self, &mut Context<Self>),
+    ) -> Button {
         Button::new(id, "Cancel").on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
     }
 
@@ -1046,12 +1090,18 @@ impl SubtitlesPart {
                             .into_any_element(),
                     );
                 }
-                out.push(self.actions(
-                    Button::new("sub-download", "Download")
-                        .kind(ButtonKind::Primary)
-                        .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
-                    Some(Help::new("sub-download-help", "Download", TIP_DOWNLOAD).end().up()),
-                ));
+                out.push(
+                    self.actions(
+                        Button::new("sub-download", "Download")
+                            .kind(ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
+                        Some(
+                            Help::new("sub-download-help", "Download", TIP_DOWNLOAD)
+                                .end()
+                                .up(),
+                        ),
+                    ),
+                );
             }
             TabState::Download => {
                 let speech = models.speech.unwrap_or(ModelState::None {
@@ -1102,19 +1152,20 @@ impl SubtitlesPart {
                     };
                     let tenth = |ms: u32| format!("{:.1}", f64::from(ms) / 1000.0);
                     let element = match step {
-                        Some(part) if part.step == fn8_subtitles::JobStep::Splitting => self.job_box(
-                            "Splitting voices",
-                            percent,
-                            format!(
-                                "~{}/{} s · {}",
-                                tenth(part.done_ms),
-                                tenth(part.total_ms),
-                                track_name(part.track)
+                        Some(part) if part.step == fn8_subtitles::JobStep::Splitting => self
+                            .job_box(
+                                "Splitting voices",
+                                percent,
+                                format!(
+                                    "~{}/{} s · {}",
+                                    tenth(part.done_ms),
+                                    tenth(part.total_ms),
+                                    track_name(part.track)
+                                ),
+                                "Subtitles progress",
+                                true,
+                                cx,
                             ),
-                            "Subtitles progress",
-                            true,
-                            cx,
-                        ),
                         Some(part) => self.job_box(
                             "Transcribing",
                             percent,
@@ -1146,7 +1197,10 @@ impl SubtitlesPart {
                             .into_any_element(),
                     );
                 }
-                out.push(self.actions(self.cancel_button("sub-cancel-job", cx, Self::cancel_job), None));
+                out.push(self.actions(
+                    self.cancel_button("sub-cancel-job", cx, Self::cancel_job),
+                    None,
+                ));
             }
             TabState::Queued => {
                 out.push(
@@ -1169,26 +1223,30 @@ impl SubtitlesPart {
                         )
                         .into_any_element(),
                 );
-                out.push(self.actions(self.cancel_button("sub-cancel-job", cx, Self::cancel_job), None));
+                out.push(self.actions(
+                    self.cancel_button("sub-cancel-job", cx, Self::cancel_job),
+                    None,
+                ));
             }
             _ => {
                 let bar = match tab {
                     TabState::NoVoice => {
                         InfoBar::new("sub-info", MarkKind::Info, "No voice track").tip(TIP_NO_VOICE)
                     }
-                    TabState::Failed => InfoBar::new("sub-info", MarkKind::Error, "Subtitles failed")
-                        .tip(SUBTITLES_FAILED)
-                        .action(
-                            Button::new("sub-retry", "Retry")
-                                .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                        ),
-                    TabState::NoSpeech => InfoBar::new("sub-info", MarkKind::Info, "No speech").tip(
-                        if old_clip {
+                    TabState::Failed => {
+                        InfoBar::new("sub-info", MarkKind::Error, "Subtitles failed")
+                            .tip(SUBTITLES_FAILED)
+                            .action(
+                                Button::new("sub-retry", "Retry")
+                                    .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                            )
+                    }
+                    TabState::NoSpeech => InfoBar::new("sub-info", MarkKind::Info, "No speech")
+                        .tip(if old_clip {
                             "fn8 found no speech in the mixed sound of this clip."
                         } else {
                             "fn8 found no speech in the Mic and Discord tracks of this clip."
-                        },
-                    ),
+                        }),
                     _ => InfoBar::new("sub-info", MarkKind::Info, "No subtitles"),
                 };
                 out.push(bar.into_any_element());
@@ -1197,14 +1255,16 @@ impl SubtitlesPart {
                 } else {
                     "Start makes subtitles from the Mic and Discord tracks on this PC, and no sound leaves it."
                 };
-                out.push(self.actions(
-                    Button::new("sub-start", "Start")
-                        .kind(ButtonKind::Primary)
-                        .hint("U")
-                        .disabled(tab == TabState::NoVoice)
-                        .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                    Some(Help::new("sub-start-help", "Start", tip).end().up()),
-                ));
+                out.push(
+                    self.actions(
+                        Button::new("sub-start", "Start")
+                            .kind(ButtonKind::Primary)
+                            .hint("U")
+                            .disabled(tab == TabState::NoVoice)
+                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                        Some(Help::new("sub-start-help", "Start", tip).end().up()),
+                    ),
+                );
             }
         }
         out
@@ -1283,7 +1343,9 @@ impl SubtitlesPart {
             let this = this.clone();
             move |kind, _, cx| {
                 let kind = *kind;
-                this.update(cx, |this, cx| this.change_style(|s| s.kind = kind, None, cx));
+                this.update(cx, |this, cx| {
+                    this.change_style(|s| s.kind = kind, None, cx)
+                });
             }
         });
         let size_control = Segmented::new(
@@ -1300,7 +1362,9 @@ impl SubtitlesPart {
             let this = this.clone();
             move |size, _, cx| {
                 let size = *size;
-                this.update(cx, |this, cx| this.change_style(|s| s.size = size, None, cx));
+                this.update(cx, |this, cx| {
+                    this.change_style(|s| s.size = size, None, cx)
+                });
             }
         });
         let state = self.state.clone();
@@ -1315,7 +1379,9 @@ impl SubtitlesPart {
                 let this = this.clone();
                 move |font, _, cx| {
                     let font = font.clone();
-                    this.update(cx, |this, cx| this.change_style(|s| s.font = font, None, cx));
+                    this.update(cx, |this, cx| {
+                        this.change_style(|s| s.font = font, None, cx)
+                    });
                 }
             });
         let c = theme(cx).colors;
@@ -1339,10 +1405,17 @@ impl SubtitlesPart {
         };
         let rows: Vec<(gpui::Div, gpui::Div)> = vec![
             (
-                name_cell("sub-style-name", "Style", Some(Help::new("sub-style-help", "Style", TIP_STYLE).end())),
+                name_cell(
+                    "sub-style-name",
+                    "Style",
+                    Some(Help::new("sub-style-help", "Style", TIP_STYLE).end()),
+                ),
                 control(kind.into_any_element()),
             ),
-            (name_cell("sub-size-name", "Size", None), control(size_control.into_any_element())),
+            (
+                name_cell("sub-size-name", "Size", None),
+                control(size_control.into_any_element()),
+            ),
             (
                 name_cell("sub-font-name", "Font", None),
                 control(fonts.into_any_element()).when(missing, |el| {
@@ -1385,7 +1458,12 @@ impl SubtitlesPart {
             ),
         ];
         let mut names = div().flex().flex_col().gap(px(size::SPACE_2));
-        let mut controls = div().flex().flex_col().flex_1().min_w_0().gap(px(size::SPACE_2));
+        let mut controls = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(size::SPACE_2));
         for (name, control) in rows {
             // Each row is as high as its control: the name centers on it.
             names = names.child(name.min_h(px(size::CONTROL_HEIGHT)));
@@ -1448,9 +1526,12 @@ impl SubtitlesPart {
                     .hint("Enter"),
                 ),
                 Some(
-                    MenuItem::new(if speaker.hidden { "Show" } else { "Hide" }, move |_, cx| {
-                        lines::hide_speaker(&hide.0, &hide.1, false, Some(number), cx);
-                    })
+                    MenuItem::new(
+                        if speaker.hidden { "Show" } else { "Hide" },
+                        move |_, cx| {
+                            lines::hide_speaker(&hide.0, &hide.1, false, Some(number), cx);
+                        },
+                    )
                     .hint("H"),
                 ),
                 Some(
@@ -1467,7 +1548,8 @@ impl SubtitlesPart {
                             this.update(cx, |this, cx| {
                                 this.merge_open = true;
                                 this.menu_generation += 1;
-                                this.state.update(cx, |state, cx| state.set_speaker_menu(true, cx));
+                                this.state
+                                    .update(cx, |state, cx| state.set_speaker_menu(true, cx));
                                 cx.notify();
                             });
                         }
@@ -1488,14 +1570,21 @@ impl SubtitlesPart {
         };
         let toggle_state = self.state.clone();
         let toggle_this = this.clone();
-        let more = OpenMenu::new("speaker-more", "More", menu_aria, items, open, move |opening, _, cx| {
-            toggle_this.update(cx, |this, _| {
-                if !opening {
-                    this.merge_open = false;
-                }
-            });
-            toggle_state.update(cx, |state, cx| state.set_speaker_menu(opening, cx));
-        });
+        let more = OpenMenu::new(
+            "speaker-more",
+            "More",
+            menu_aria,
+            items,
+            open,
+            move |opening, _, cx| {
+                toggle_this.update(cx, |this, _| {
+                    if !opening {
+                        this.merge_open = false;
+                    }
+                });
+                toggle_state.update(cx, |state, cx| state.set_speaker_menu(opening, cx));
+            },
+        );
         // In the open list of `Merge into`, the number of a speaker takes it, as in the tools
         // row (`SubtitlesPanel.svelte` line 445).
         let merge_keys = {
@@ -1520,8 +1609,14 @@ impl SubtitlesPart {
         let not_voice = {
             let (model, state) = (model.clone(), state.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                lines::change_speakers(&model, &state, SpeakerChange::NotVoice { speaker: number }, None, cx)
-                    .detach();
+                lines::change_speakers(
+                    &model,
+                    &state,
+                    SpeakerChange::NotVoice { speaker: number },
+                    None,
+                    cx,
+                )
+                .detach();
             }
         };
         let color_title: SharedString = format!("The color of the lines of {name}").into();
@@ -1564,7 +1659,11 @@ impl SubtitlesPart {
                         .items_start()
                         .gap(px(size::SPACE_2))
                         .tooltip(move |_, cx| crate::kit::tip_view(color_title.clone(), cx))
-                        .child(div().h(px(20.0)).flex().items_center().child(label("spk-color-label", "Color", cx)))
+                        .child(div().h(px(20.0)).flex().items_center().child(label(
+                            "spk-color-label",
+                            "Color",
+                            cx,
+                        )))
                         .child(div().ml_auto().child(self.color.clone())),
                 )
                 .when(speaker.recognized, |el| {
@@ -1580,7 +1679,9 @@ impl SubtitlesPart {
                                     .id("spk-voice-mark")
                                     .role(Role::Image)
                                     .aria_label("Recognized")
-                                    .tooltip(move |_, cx| crate::kit::tip_view(recognized_title.clone(), cx))
+                                    .tooltip(move |_, cx| {
+                                        crate::kit::tip_view(recognized_title.clone(), cx)
+                                    })
                                     .child(Icon::new(IconName::Voice, c.text_secondary)),
                             )
                             .child(text("spk-recognized", "Recognized"))
@@ -1598,12 +1699,17 @@ impl SubtitlesPart {
     }
 
     /// The info bars of the voice split (spec section 22.11).
-    fn draw_split_bars(&mut self, subtitles: &Subtitles, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn draw_split_bars(
+        &mut self,
+        subtitles: &Subtitles,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.state.read(cx);
         let transcript = state.transcript();
         let voices = self.voices(cx);
         let old_clip = self.old_clip(cx);
-        let split_track = voices.contains(&VoiceTrack::Discord) || voices.contains(&VoiceTrack::Mix);
+        let split_track =
+            voices.contains(&VoiceTrack::Discord) || voices.contains(&VoiceTrack::Mix);
         let not_split = split_track
             && transcript.is_none_or(|t| t.split.is_none())
             && subtitles.lines.iter().any(|l| l.track != VoiceTrack::Mic);
@@ -1688,7 +1794,12 @@ impl SubtitlesPart {
 
     /// The head of the list (`.sub-head`): the label, the count, `Mix`, the help, the filter
     /// and `More`.
-    fn draw_head(&mut self, subtitles: &Subtitles, own: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_head(
+        &mut self,
+        subtitles: &Subtitles,
+        own: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = theme(cx).colors;
         let state = self.state.read(cx);
         let filter = state.line_filter();
@@ -1884,7 +1995,10 @@ impl SubtitlesPart {
                         .flex_1()
                         .min_w_0()
                         .when(off, |el| el.text_color(c.text_tertiary).line_through())
-                        .child(data(SharedString::from(format!("sub-text-{index}")), line.text()))
+                        .child(data(
+                            SharedString::from(format!("sub-text-{index}")),
+                            line.text(),
+                        ))
                         .into_any_element(),
                 };
                 let state = self.state.clone();
@@ -1930,13 +2044,19 @@ impl SubtitlesPart {
                             .flex_none()
                             .text_color(c.text_tertiary)
                             .font_weight(FontWeight::NORMAL)
-                            .child(data(SharedString::from(format!("sub-time-{index}")), clock(line.start_ms))),
+                            .child(data(
+                                SharedString::from(format!("sub-time-{index}")),
+                                clock(line.start_ms),
+                            )),
                     )
                     .child(
                         div().mt(px(2.0)).child(
-                            SpeakerCell::new(SharedString::from(format!("sub-cell-{index}")), u32::from(number))
-                                .unsure(doubt)
-                                .hidden(off),
+                            SpeakerCell::new(
+                                SharedString::from(format!("sub-cell-{index}")),
+                                u32::from(number),
+                            )
+                            .unsure(doubt)
+                            .hidden(off),
                         ),
                     )
                     .child(words)
@@ -1957,7 +2077,11 @@ impl SubtitlesPart {
             .border(px(size::LINE))
             .border_color(if ring { c.focus } else { c.stroke })
             .on_key_down(cx.listener(Self::list_key))
-            .child(ScrollArea::new("sub-scroll").track(&self.scroll).children(rows))
+            .child(
+                ScrollArea::new("sub-scroll")
+                    .track(&self.scroll)
+                    .children(rows),
+            )
             .into_any_element()
     }
 }
@@ -2004,7 +2128,10 @@ mod tests {
         let ready = Some(ModelState::Ready { disk_bytes: 1 });
         assert_eq!(tab_state(true, None, None, &[], None), TabState::Done);
         assert_eq!(tab_state(false, None, ready, &[], None), TabState::NoVoice);
-        assert_eq!(tab_state(false, None, ready, &mic, Some(0)), TabState::NoSpeech);
+        assert_eq!(
+            tab_state(false, None, ready, &mic, Some(0)),
+            TabState::NoSpeech
+        );
         assert_eq!(tab_state(false, None, ready, &mic, None), TabState::Empty);
         let none = Some(ModelState::None {
             download_bytes: 1,

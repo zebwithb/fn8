@@ -85,7 +85,10 @@ pub fn label_of(subtitles: Option<&Subtitles>, number: u8, own_name: &str) -> St
 /// filter to `All` (spec section 22.12 rule 5). The chosen speaker ends.
 pub fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
     state.update(cx, |state, cx| {
-        let Some(line) = subtitles_of(state).and_then(|s| s.lines.get(index)).cloned() else {
+        let Some(line) = subtitles_of(state)
+            .and_then(|s| s.lines.get(index))
+            .cloned()
+        else {
             return;
         };
         state.select(Selection::Line(index), cx);
@@ -377,13 +380,7 @@ pub fn merge_speakers(
             label_of(subtitles, into, &own)
         )
     };
-    let task = change_speakers(
-        model,
-        state,
-        SpeakerChange::Merge { from, into },
-        None,
-        cx,
-    );
+    let task = change_speakers(model, state, SpeakerChange::Merge { from, into }, None, cx);
     let (model, state) = (model.clone(), state.clone());
     cx.spawn(async move |cx| {
         if task.await.is_none() {
@@ -437,8 +434,7 @@ pub fn end_rename(
             false,
         ),
         (None, Some(name)) => {
-            let Some(speaker) = subtitles_of(state.read(cx)).and_then(|s| s.speaker(number))
-            else {
+            let Some(speaker) = subtitles_of(state.read(cx)).and_then(|s| s.speaker(number)) else {
                 return;
             };
             if name.trim() == speaker.label(&own) {

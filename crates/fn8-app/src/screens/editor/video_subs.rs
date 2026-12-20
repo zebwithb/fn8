@@ -424,7 +424,8 @@ impl VideoSubsPart {
                             let Some(drag) = this.drag else {
                                 return;
                             };
-                            let dx = f64::from(f32::from(event.position.x - drag.from.x) / export_w);
+                            let dx =
+                                f64::from(f32::from(event.position.x - drag.from.x) / export_w);
                             let dy = f64::from(f32::from(event.position.y - drag.from.y) / height);
                             this.move_to(drag.start.x + dx, drag.start.y + dy, cx);
                         });
@@ -494,7 +495,9 @@ impl Render for VideoSubsPart {
                     .map(|(_, w)| w.as_slice())
                     .unwrap_or_default();
                 let row_w = |row: &[usize]| -> f32 {
-                    row.iter().map(|&w| widths.get(w).copied().unwrap_or(0.0)).sum::<f32>()
+                    row.iter()
+                        .map(|&w| widths.get(w).copied().unwrap_or(0.0))
+                        .sum::<f32>()
                         + space * row.len().saturating_sub(1) as f32
                 };
                 let text_w = block
@@ -570,7 +573,11 @@ impl Render for VideoSubsPart {
                     .w(px(block_w))
                     .h(px(block_h))
                     .border(px(1.0))
-                    .border_color(if dragging { c.handle } else { crate::kit::transparent() })
+                    .border_color(if dragging {
+                        c.handle
+                    } else {
+                        crate::kit::transparent()
+                    })
                     .hover(|s| s.border_color(c.handle))
                     .cursor(gpui::CursorStyle::ClosedHand)
                     .font(font.clone())
