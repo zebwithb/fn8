@@ -42,6 +42,10 @@
 //!     to track `id`; a file without the key of a track gives it 0 dB.
 //!   - `track_levels(path, track_id, columns) -> Result<Vec<(peak_db, rms_db)>, MediaError>`:
 //!     the waveform columns of one track in one decode pass.
+//! - WP-GP24, the mixed sound of a clip file itself (for a clip with no tracks file):
+//!   `decode_mix(path) -> Result<DecodedMix { sample_rate, channels, start, samples }, MediaError>`,
+//!   the default audio stream in the form of `decode_track`. It opens the clip with a handle
+//!   that lets other programs rename and delete it. No audio stream: `MediaError::NoAudio`.
 //! - The limiter of the export (moved from `fn8-export` in WP-A8, output unchanged):
 //!   `limit(samples: &mut [f32], channels, sample_rate, ceiling)` with `LIMIT_CEILING`
 //!   (-1 dBFS), `LIMIT_LOOKAHEAD_MS` and `LIMIT_RELEASE_SECONDS`, and
@@ -70,6 +74,7 @@ mod balance;
 mod error;
 mod limiter;
 mod loudness;
+mod mix;
 mod mux;
 mod tracks;
 
@@ -86,6 +91,7 @@ pub use loudness::{
     DEFAULT_PEAK_CEILING_DBFS, DEFAULT_TARGET_LUFS, LoudnessReport, LoudnessTarget,
     measure_loudness, normalize_audio,
 };
+pub use mix::{DecodedMix, decode_mix};
 pub use mux::{MAX_GOPS_DROPPED, MuxStats, SaveOutcome, mux_clip, save_within_limit};
 pub use tracks::{
     ClipTracks, DecodedTrack, TrackGains, TrackPcm, TrackRing, TracksFileInfo, TracksWritten,

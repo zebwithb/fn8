@@ -921,39 +921,80 @@ pub fn decode_track(path: &Path, id: TrackId) -> Result<DecodedTrack, MediaError
             path: path.to_path_buf(),
             track: id,
         })?;
-    let st = file.streams()[index];
-    // SAFETY: `st` is a valid stream of the open file; its codec parameters are valid.
-    let (time_base, stream_info) = unsafe {
-        let par = (*st).codecpar;
-        let extradata = if (*par).extradata.is_null() || (*par).extradata_size <= 0 {
-            Bytes::new()
-        } else {
-            Bytes::copy_from_slice(std::slice::from_raw_parts(
-                (*par).extradata,
-                (*par).extradata_size as usize,
-            ))
-        };
-        let tb = (*st).time_base;
-        (
-            tb,
-            AudioStreamInfo {
-                codec: AudioCodec::AacLc,
-                sample_rate: (*par).sample_rate.max(0) as u32,
-                channels: info.channels,
-                time_base: Rational::new(tb.num, tb.den),
-                extradata,
-                bitrate: (*par).bit_rate.clamp(0, i64::from(u32::MAX)) as u32,
-            },
-        )
+    // SAFETY: `file.ctx` is open and owned by `file`; nothing else uses it during the call.
+    let ctx = unsafe { &mut *file.ctx };
+    let (time_base, stream_info) = aac_stream_info(stream(ctx, index), info.channels, || {
+        format!("track {} of {}", id.title(), path.display())
+    })?;
+    let decoded = decode_stream(ctx, index, time_base, &stream_info)?;
+    Ok(DecodedTrack {
+        info,
+        sample_rate: stream_info.sample_rate,
+        start: Ticks(decoded.start.0.max(0)),
+        samples: decoded.samples,
+    })
+}
+
+/// Stream `index` of the open input `ctx`.
+pub(crate) fn stream(ctx: &ffi::AVFormatContext, index: usize) -> &ffi::AVStream {
+    // SAFETY: `ctx` is open; `streams` holds `nb_streams` valid stream pointers, and the
+    // callers give an index below `nb_streams`.
+    unsafe { &**ctx.streams.add(index) }
+}
+
+/// The facts of the AAC stream `st` with `channels` channels for [`decode_aac_packets`], and
+/// its time base. `what` names the stream in the error of a stream with no sample rate or
+/// time base.
+pub(crate) fn aac_stream_info(
+    st: &ffi::AVStream,
+    channels: u16,
+    what: impl FnOnce() -> String,
+) -> Result<(ffi::AVRational, AudioStreamInfo), MediaError> {
+    // SAFETY: `st` is a valid stream of an open input; its codec parameters are valid.
+    let par = unsafe { &*st.codecpar };
+    let extradata = if par.extradata.is_null() || par.extradata_size <= 0 {
+        Bytes::new()
+    } else {
+        // SAFETY: `extradata` holds `extradata_size` bytes.
+        Bytes::copy_from_slice(unsafe {
+            std::slice::from_raw_parts(par.extradata, par.extradata_size as usize)
+        })
     };
-    if stream_info.sample_rate == 0 || time_base.num <= 0 || time_base.den <= 0 {
+    let tb = st.time_base;
+    let info = AudioStreamInfo {
+        codec: AudioCodec::AacLc,
+        sample_rate: par.sample_rate.max(0) as u32,
+        channels,
+        time_base: Rational::new(tb.num, tb.den),
+        extradata,
+        bitrate: par.bit_rate.clamp(0, i64::from(u32::MAX)) as u32,
+    };
+    if info.sample_rate == 0 || tb.num <= 0 || tb.den <= 0 {
         return Err(MediaError::InvalidConfig(format!(
-            "track {} of {} has no sample rate or time base",
-            id.title(),
-            path.display()
+            "{} has no sample rate or time base",
+            what()
         )));
     }
+    Ok((tb, info))
+}
 
+/// The decoded sound of one AAC stream, from [`decode_stream`].
+pub(crate) struct DecodedStream {
+    /// The stream time of the first packet in ticks: below zero for sound before the time
+    /// zero of the file (an AAC priming frame of an edit list).
+    pub(crate) start: Ticks,
+    /// Interleaved float samples with the channels of the stream.
+    pub(crate) samples: Vec<f32>,
+}
+
+/// Reads every packet of the AAC stream `index` of the open input `ctx` in one pass and
+/// decodes them. `time_base` and `info` come from [`aac_stream_info`].
+pub(crate) fn decode_stream(
+    ctx: &mut ffi::AVFormatContext,
+    index: usize,
+    time_base: ffi::AVRational,
+    info: &AudioStreamInfo,
+) -> Result<DecodedStream, MediaError> {
     // SAFETY: Allocates an empty packet, freed below on every path.
     let mut pkt = unsafe { ffi::av_packet_alloc() };
     if pkt.is_null() {
@@ -964,8 +1005,8 @@ pub fn decode_track(path: &Path, id: TrackId) -> Result<DecodedTrack, MediaError
     let mut packets = Vec::new();
     let mut first_pts = None;
     let read_result = loop {
-        // SAFETY: `file.ctx` is open and `pkt` is a valid packet.
-        let ret = unsafe { ffi::av_read_frame(file.ctx, pkt) };
+        // SAFETY: `ctx` is open and `pkt` is a valid packet.
+        let ret = unsafe { ffi::av_read_frame(ctx, pkt) };
         if ret == ffi::AVERROR_EOF {
             break Ok(());
         }
@@ -1009,16 +1050,18 @@ pub fn decode_track(path: &Path, id: TrackId) -> Result<DecodedTrack, MediaError
     let samples = if packets.is_empty() {
         Vec::new()
     } else {
-        decode_aac_packets(&stream_info, &packets)?.samples
+        decode_aac_packets(info, &packets)?.samples
     };
-    // SAFETY: Pure rational rescale.
-    let start = unsafe { ffi::av_rescale_q(first_pts.unwrap_or(0).max(0), time_base, TICKS_TB) };
-    Ok(DecodedTrack {
-        info,
-        sample_rate: stream_info.sample_rate,
-        start: Ticks(start),
+    Ok(DecodedStream {
+        start: Ticks(rescale_to_ticks(first_pts.unwrap_or(0), time_base)),
         samples,
     })
+}
+
+/// `value` in units of `time_base` as ticks.
+pub(crate) fn rescale_to_ticks(value: i64, time_base: ffi::AVRational) -> i64 {
+    // SAFETY: Pure rational rescale.
+    unsafe { ffi::av_rescale_q(value, time_base, TICKS_TB) }
 }
 
 /// The level of track `id` of the tracks file `path` in `columns` equal parts of the file
