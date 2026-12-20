@@ -1917,6 +1917,18 @@ mod tests {
             })
         });
         cx.run_until_parked();
+        let (snack, folders) = section.read_with(cx, |section, cx| {
+            let snack = section.model.read(cx).snack(cx).map(|snack| {
+                format!(
+                    "{} {}",
+                    snack.text,
+                    snack.detail.clone().unwrap_or_default()
+                )
+            });
+            (snack, section.games(cx).expect("a config").folders)
+        });
+        assert_eq!(snack.as_deref(), Some("Folder added 1 game"));
+        assert!(folders.contains(&PathBuf::from(r"E:\Itch")));
         let framed = section.read_with(cx, |section, _| section.new_keys.clone());
         assert!(
             framed.contains(r"game:folder:e:\itch\celeste 64"),

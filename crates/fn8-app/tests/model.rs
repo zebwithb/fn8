@@ -2850,7 +2850,6 @@ fn a_quiet_model_shows_the_pc_check_and_the_update_that_a_test_sets(cx: &mut Tes
         read: true,
         check: Some(older.clone()),
         running: true,
-        error: None,
     };
     cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_pc(running.clone(), cx)));
     let pc = model.read_with(cx, |m, cx| m.pc(cx).clone());

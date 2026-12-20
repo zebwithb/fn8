@@ -1078,7 +1078,6 @@ impl AppModel {
                     |pc| {
                         pc.read = true;
                         pc.running = false;
-                        pc.error = None;
                         pc.check = Some(check);
                     },
                     cx,

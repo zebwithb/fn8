@@ -56,8 +56,6 @@ pub struct PcState {
     pub check: Option<PcCheck>,
     /// A run of `Run` or `Retry` runs.
     pub running: bool,
-    /// The error of the last run that failed.
-    pub error: Option<String>,
 }
 
 /// The names of the clips of the queue (`app.clipNames`, `app.revertedThrough`): the queue and

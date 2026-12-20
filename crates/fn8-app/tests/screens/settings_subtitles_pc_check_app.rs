@@ -777,7 +777,6 @@ fn a_run_with_an_older_result_shows_running_with_the_older_findings(cx: &mut Tes
         read: true,
         check: Some(older.clone()),
         running: true,
-        ..PcState::default()
     };
     cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_pc(pc, cx)));
     cx.run_until_parked();
@@ -1166,7 +1165,6 @@ fn shots() -> Vec<Shot> {
                 read: true,
                 check: Some(three_levels()),
                 running: true,
-                ..PcState::default()
             }),
             ..shot("pc-check-older-running", "pc-check")
         },
