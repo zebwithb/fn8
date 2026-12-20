@@ -947,9 +947,10 @@ impl Shared {
     }
 
     /// Stores the result of `Split voices` (section 22.11 rule 3): the new split in the
-    /// transcript (its lines get the speakers of the new segments), and the lines of the edits
-    /// with their new speakers. The owner of the `Mic` track keeps its name, color and hidden
-    /// state; the words, the times and each other edit stay.
+    /// transcript (its lines get the speakers of the new segments), and the stored lines of the
+    /// edits at the end of the run, each with the speaker of the line of the run with the same
+    /// start, end and track: a line edit of the user during the run stays. The owner of the
+    /// `Mic` track keeps its name, color and hidden state; each other edit stays.
     fn store_split(
         &self,
         task: &SubtitlesTask,
@@ -969,6 +970,7 @@ impl Shared {
             .unwrap_or_else(|| ClipEdits::new(task.duration_ms));
         match edits.subtitles.as_mut() {
             Some(subtitles) => {
+                let lines = fn8_subtitles::speakers::split_speakers(&subtitles.lines, &lines);
                 fn8_subtitles::speakers::apply_split(subtitles, lines, transcript.speakers());
             }
             None => edits.subtitles = transcript.subtitles(task.style.clone()),
@@ -2741,6 +2743,10 @@ mod tests {
         recording_game: AtomicBool,
         sub_started: Mutex<Option<std::sync::mpsc::Sender<()>>>,
         sub_gate: AtomicBool,
+        /// The voice split of a job started: a test edits the stored lines now.
+        split_started: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        /// The voice split waits while this is `false`.
+        split_gate: AtomicBool,
     }
 
     impl SpyBackend {
@@ -2752,6 +2758,8 @@ mod tests {
                 recording_game: AtomicBool::new(true),
                 sub_started: Mutex::new(None),
                 sub_gate: AtomicBool::new(true),
+                split_started: Mutex::new(None),
+                split_gate: AtomicBool::new(true),
             })
         }
     }
@@ -2985,6 +2993,15 @@ mod tests {
             progress: &dyn Fn(JobProgress),
             cancel: &AtomicBool,
         ) -> Result<VoiceSplit, BackendError> {
+            if let Some(tx) = lock(&self.split_started).take() {
+                let _ = tx.send(());
+            }
+            while !self.split_gate.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(BackendError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
             self.inner
                 .run_split(task, lines, known, exclusions, progress, cancel)
         }
@@ -3089,5 +3106,101 @@ mod tests {
         let second_job = queue.list().into_iter().find(|j| j.id == second).unwrap();
         assert_eq!(second_job.state, ExportState::Queued);
         queue.shutdown();
+    }
+
+    /// The second review of the subtitles, O2 (section 22.11 rule 3): `Split voices` keeps
+    /// each line edit that the user made while the job ran, and each line takes the speaker of
+    /// the line of the run with the same start, end and track.
+    #[test]
+    fn split_voices_keeps_the_line_edits_made_while_it_runs() {
+        use fn8_types::edit::{Subtitles, VoiceTrack};
+
+        /// The stored subtitles after a `Split voices` run; `edit` changes the stored lines
+        /// while the split runs.
+        fn run(edit: bool) -> Subtitles {
+            let spy = SpyBackend::new();
+            spy.recording_game.store(false, Ordering::SeqCst);
+            let clip = spy.list_clips(&ClipFilter::default()).unwrap()[0]
+                .path
+                .clone();
+            let queue = ExportQueue::new(spy.clone());
+            let finished = |id: u64| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !queue
+                    .list()
+                    .iter()
+                    .any(|j| j.id == id && j.state.is_finished())
+                {
+                    assert!(Instant::now() < deadline, "job {id} did not finish");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            let SubtitlesStart::Queued { id } = queue
+                .start_subtitles(SubtitlesRequest {
+                    clip_path: clip.clone(),
+                })
+                .unwrap()
+            else {
+                panic!("no job");
+            };
+            finished(id);
+            // A wrong fix by hand: each Discord line to one speaker.
+            let mut edits = spy.clip_edits(&clip).unwrap().unwrap();
+            let subtitles = edits.subtitles.as_mut().unwrap();
+            let first = subtitles
+                .lines
+                .iter()
+                .find(|l| l.track == VoiceTrack::Discord)
+                .unwrap()
+                .speaker;
+            for line in &mut subtitles.lines {
+                if line.track == VoiceTrack::Discord {
+                    line.speaker = first;
+                }
+            }
+            spy.set_clip_edits(&clip, Some(&edits)).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *lock(&spy.split_started) = Some(tx);
+            spy.split_gate.store(false, Ordering::Relaxed);
+            let id = queue
+                .split_voices(SubtitlesRequest {
+                    clip_path: clip.clone(),
+                })
+                .unwrap();
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("the split started");
+            if edit {
+                // The user types in each line while the split runs; the editor stores it.
+                let mut edits = spy.clip_edits(&clip).unwrap().unwrap();
+                for line in &mut edits.subtitles.as_mut().unwrap().lines {
+                    line.words[0].text = "edited".into();
+                }
+                spy.set_clip_edits(&clip, Some(&edits)).unwrap();
+            }
+            spy.split_gate.store(true, Ordering::Relaxed);
+            finished(id);
+            queue.shutdown();
+            spy.clip_edits(&clip).unwrap().unwrap().subtitles.unwrap()
+        }
+
+        let plain = run(false);
+        let edited = run(true);
+        let discord: std::collections::BTreeSet<u8> = edited
+            .lines
+            .iter()
+            .filter(|l| l.track == VoiceTrack::Discord)
+            .map(|l| l.speaker)
+            .collect();
+        assert!(discord.len() >= 2, "the split gave its speakers");
+        assert_eq!(plain.lines.len(), edited.lines.len());
+        for (a, b) in plain.lines.iter().zip(&edited.lines) {
+            assert_eq!(b.words[0].text, "edited", "the edit of the user stays");
+            assert_eq!(
+                (a.start_ms, a.end_ms, a.track, a.speaker, a.unsure),
+                (b.start_ms, b.end_ms, b.track, b.speaker, b.unsure),
+                "the speaker of the split"
+            );
+        }
+        assert_eq!(plain.speakers, edited.speakers);
     }
 }

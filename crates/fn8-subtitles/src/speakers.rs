@@ -278,6 +278,35 @@ pub fn normalize(subtitles: &mut Subtitles) {
     sort_marked(subtitles, marked);
 }
 
+/// The lines of the edits at the end of a `Split voices` run (section 22.11 rule 3): each line
+/// of `current` (the stored lines now) takes the speaker, the doubt and the share of the line of
+/// `split` (the lines of the run, with their new speakers) with the same start, end and track.
+/// The user can edit the lines while the run works: each such edit stays. A line that the run
+/// did not have (a split or a join of the user) keeps its speaker.
+pub fn split_speakers(current: &[SubtitleLine], split: &[SubtitleLine]) -> Vec<SubtitleLine> {
+    let mut taken = vec![false; split.len()];
+    current
+        .iter()
+        .map(|line| {
+            let mut line = line.clone();
+            let found = split.iter().enumerate().position(|(i, job)| {
+                !taken[i]
+                    && job.start_ms == line.start_ms
+                    && job.end_ms == line.end_ms
+                    && job.track == line.track
+            });
+            if let Some(at) = found {
+                taken[at] = true;
+                let job = &split[at];
+                line.speaker = job.speaker;
+                line.unsure = job.unsure;
+                line.share = job.share;
+            }
+            line
+        })
+        .collect()
+}
+
 /// The result of `Split voices` in the edits (section 22.11 rule 3): `lines` (the lines of
 /// the edits with their new speakers) and `found` (the speakers of the new split,
 /// `Transcript::speakers`). The owner of the `Mic` track keeps its name, color and hidden
