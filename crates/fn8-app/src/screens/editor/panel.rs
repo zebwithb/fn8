@@ -1630,6 +1630,8 @@ impl Render for PanelPart {
                 .hint("Ctrl+S")
                 .disabled(!can_export)
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            // CCR 2: `.btn-state` puts the symbol next to the word at the left of a block
+            // button; the kit `Button::block` spreads the symbol, the word and the meter.
             SaveState::Saved => Button::new("save", "Saved")
                 .size(ButtonSize::Large)
                 .block()
@@ -1912,12 +1914,6 @@ impl PanelPart {
                         .child(control),
                 )
         };
-        let unit = |id: &'static str, word: &'static str| {
-            div()
-                .text_color(c.text_secondary)
-                .child(text(id, word))
-                .into_any_element()
-        };
         let mut fields = div()
             .flex()
             .flex_none()
@@ -1954,13 +1950,7 @@ impl PanelPart {
             CustomMode::Bitrate => field(
                 "field-bitrate",
                 "Bitrate",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(size::SPACE_2))
-                    .child(self.bitrate.clone())
-                    .child(unit("unit-mbps", "Mbps"))
-                    .into_any_element(),
+                self.bitrate.clone().into_any_element(),
             ),
             CustomMode::Quality => field(
                 "field-quality",
@@ -1984,13 +1974,7 @@ impl PanelPart {
             CustomMode::Limit => field(
                 "field-limit",
                 "Limit",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(size::SPACE_2))
-                    .child(self.limit.clone())
-                    .child(unit("unit-mb", "MB"))
-                    .into_any_element(),
+                self.limit.clone().into_any_element(),
             ),
         });
         let mut heights = vec![(0u32, SharedString::from("Auto"))];

@@ -1158,7 +1158,7 @@ mod gpu {
         // The reads, the prediction (at once for a new clip, 50 ms for a change) and the
         // search of the longest selection (200 ms) end.
         cx.background_executor()
-            .timer(Duration::from_millis(400))
+            .timer(Duration::from_millis(300))
             .await;
         Ok(())
     }
@@ -1229,6 +1229,10 @@ mod gpu {
                     .collect();
             println!("{picture}: {} quads, {} failures", quads.len(), found.len());
             failures.extend(found);
+            // A run of 1 state ends after its picture.
+            if only.is_some() {
+                break;
+            }
         }
         any.update(cx, |_, window, _| window.remove_window())?;
         Ok(failures)
