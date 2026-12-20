@@ -915,4 +915,29 @@ mod tests {
         assert!(ctrl_z(&section, cx), "Undo");
         assert!(!ctrl_z(&section, cx), "nothing more to undo");
     }
+
+    /// The list of an older call that ends after a newer one (a read of the open that ends
+    /// after a remove) puts no removed voice back (AREA review, part A2).
+    #[gpui::test]
+    fn an_older_list_of_voices_puts_no_removed_voice_back(cx: &mut TestAppContext) {
+        let (section, cx) = section(cx);
+        let mira = VoiceInfo {
+            id: "v1".into(),
+            name: "Mira".into(),
+            color: "#808080".into(),
+            own: false,
+            clips: 3,
+            last_unix_ms: 0,
+        };
+        let shown = cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                let read = section.next_voice_read();
+                let remove = section.next_voice_read();
+                section.set_voices(remove, Vec::new(), cx);
+                section.set_voices(read, vec![mira], cx);
+                section.voices.len()
+            })
+        });
+        assert_eq!(shown, 0, "the older list put the voice back");
+    }
 }

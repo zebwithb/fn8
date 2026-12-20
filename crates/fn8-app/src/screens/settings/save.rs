@@ -612,8 +612,10 @@ impl SaveSection {
             // The keycap says `Off` while no key is set, so `Off` shows only while one is set.
             if role != KeyRole::Save && key_on {
                 let this = cx.entity();
+                // `long-off`, `mark-off`: the prefix of `Test`.
+                let off_id = format!("{}-off", test_id.trim_end_matches("-test"));
                 control = control.child(
-                    Button::new(SharedString::from(format!("{id}-off")), "Off")
+                    Button::new(SharedString::from(off_id), "Off")
                         .aria(off_aria)
                         .on_click(move |_, _, cx| {
                             this.update(cx, |this, cx| this.key_off(role, cx));

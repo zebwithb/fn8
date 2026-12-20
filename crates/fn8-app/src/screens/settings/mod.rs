@@ -45,6 +45,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 
+pub use app::AppSection;
 pub use audio::AudioSection;
 pub use capture::CaptureSection;
 pub use clip::ClipSection;
@@ -130,8 +131,8 @@ pub trait Section: Render + Sized {
     }
 
     /// The state of the key rows that the sections share ([`KeyRowsState`]: 1 key test at a
-    /// time for the save key, the long key and push to talk, and the last notice of each
-    /// row), right after [`Self::new`]. The section keeps the entity and observes it. The
+    /// time for the save key, the long key, the mark key and push to talk, and the last notice
+    /// of each row), right after [`Self::new`]. The section keeps the entity and observes it. The
     /// default does nothing.
     fn key_rows(&mut self, rows: Entity<KeyRowsState>, cx: &mut Context<Self>) {
         let _ = (rows, cx);
@@ -327,8 +328,8 @@ pub fn fill_list(list: impl IntoElement) -> gpui::Div {
 }
 
 /// The state of the key rows of Save and Audio together (`testing` and `notices` of
-/// `Settings.svelte`): 1 key test at a time for the save key, the long key and push to talk,
-/// and the last notice of each row. Settings holds 1 entity and gives it to each section
+/// `Settings.svelte`): 1 key test at a time for the save key, the long key, the mark key and
+/// push to talk, and the last notice of each row. Settings holds 1 entity and gives it to each section
 /// ([`Section::key_rows`]). A leave of Settings clears the notices, and a test that ends after
 /// the leave shows no notice ([`KeyRowsState::visit`]). A test that runs stays `testing`
 /// until its end, also after a leave: 2 key tests never run at once.

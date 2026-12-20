@@ -11,7 +11,8 @@ use std::time::Duration;
 use fn8_app::kit::key_recorder::{key_vk, mods_of, mouse_button_vk, reserved_key_name};
 use fn8_app::model::{AppModel, Startup};
 use fn8_app::screens::settings::{
-    ClipSection, KeyRowsState, SaveSection, SectionOrder, SettingsView,
+    AppSection, ClipSection, GamesSection, HighlightsSection, KeyRowsState, SaveSection,
+    SectionOrder, SettingsView,
 };
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_types::budget::Resolution;
@@ -1365,6 +1366,146 @@ fn the_live_level_has_no_status_with_an_empty_name(cx: &mut TestAppContext) {
     );
 }
 
+// ---------- The second round (WP-GP19) ----------
+
+#[gpui::test]
+fn the_mark_key_row_sets_tests_and_clears_its_key(cx: &mut TestAppContext) {
+    let (mock, _, _, cx) = open(cx, MockBackend::new(), "save");
+    // Off at first: the keycap says `Off`, so no button `Off` and no test.
+    assert!(!shows(cx, "Mark key off"), "no Off with no key");
+    assert_eq!(
+        tip(cx, "Mark key"),
+        "This key marks the moment, and the editor shows a mark there. The game also receives it."
+    );
+    click(cx, "mark-test");
+    assert!(!shows(cx, "F8 works"), "Test with no mark key");
+    click(cx, "mark-key-recorder-change");
+    assert_eq!(
+        tip(cx, "Mark key"),
+        "Press a key, Ctrl and a key, or a mouse side button."
+    );
+    keys(cx, "ctrl-f9");
+    let hotkey = config(cx, &mock).hotkey;
+    assert_eq!((hotkey.bookmark_vk, hotkey.bookmark_mods), (0x78, MOD_CTRL));
+    assert!(!shows(cx, "Game key"), "a function key is no game key");
+    // The test of the backend for the mark key.
+    click(cx, "mark-test");
+    let label = KeyChord::new(0x78, MOD_CTRL).label();
+    assert!(
+        shows(cx, &format!("{label} works")),
+        "the test of the mark key"
+    );
+    // A letter alone: the warning of a game key, as for the save key.
+    click(cx, "mark-key-recorder-change");
+    keys(cx, "m");
+    assert!(shows(cx, "Game key"));
+    assert_eq!(config(cx, &mock).hotkey.bookmark_vk, 0x4D);
+    click(cx, "mark-off");
+    let hotkey = config(cx, &mock).hotkey;
+    assert_eq!((hotkey.bookmark_vk, hotkey.bookmark_mods), (0, 0));
+    assert!(!shows(cx, "Mark key off"));
+    assert!(!shows(cx, "Game key"), "Off clears the notice of the row");
+}
+
+#[gpui::test]
+fn each_of_the_4_key_rows_refuses_the_key_of_another_row(cx: &mut TestAppContext) {
+    let (mock, _, view, cx) = open(
+        cx,
+        mock_with(|c| {
+            c.hotkey.long_vk = 0x79;
+            c.hotkey.bookmark_vk = 0x78;
+            c.audio.push_to_talk_vk = 0x56;
+        }),
+        "save",
+    );
+    let same = |other: &str| format!("{other} already uses this key, so pick a different one.");
+    for (recorder, press, other) in [
+        ("save-key-change", "f9", "The mark key"),
+        ("long-key-recorder-change", "f9", "The mark key"),
+        ("mark-key-recorder-change", "f8", "The save key"),
+        ("mark-key-recorder-change", "f10", "The long key"),
+        // Push to talk clashes on its main key, whatever the modifiers.
+        ("mark-key-recorder-change", "ctrl-v", "Push to talk"),
+    ] {
+        click(cx, recorder);
+        keys(cx, press);
+        assert!(shows(cx, "Same key"), "{recorder} {press}");
+        assert_eq!(tip(cx, "Same key"), same(other), "{recorder} {press}");
+    }
+    let hotkey = config(cx, &mock).hotkey;
+    assert_eq!(
+        (hotkey.save_vk, hotkey.long_vk, hotkey.bookmark_vk),
+        (VK_F8, 0x79, 0x78),
+        "a refused key changed a row"
+    );
+    go(cx, &view, Route::settings(Some("audio")));
+    click(cx, "talk-key-change");
+    keys(cx, "shift-f9");
+    assert_eq!(tip(cx, "Same key"), same("The mark key"));
+    assert_eq!(config(cx, &mock).audio.push_to_talk_vk, 0x56);
+}
+
+/// Count the draws of the section `name` of type `S` for 10 status changes that it does not
+/// show (the buffer restarts, a press and a release of push to talk), then for 1 that it shows
+/// (the recorder stops).
+fn status_draws<S: 'static>(cx: &mut TestAppContext, slug: &str, name: &str) -> (u32, u32) {
+    let (_, model, view, cx) = open(cx, MockBackend::new(), slug);
+    let section = section_of::<S>(cx, &view, name).expect("the section");
+    let notifies = Rc::new(Cell::new(0u32));
+    let count = Rc::clone(&notifies);
+    let _observer = cx.update(|_, cx| cx.observe(&section, move |_, _| count.set(count.get() + 1)));
+    for restarts in 1..=10 {
+        let mut status = fn8_ui::backend::sample_status();
+        status.buffer_restarts = restarts;
+        status.mic_held = restarts % 2 == 1;
+        send_status(cx, &model, status);
+    }
+    let hidden = notifies.get();
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.handle_event(AppEvent::Ui(UiEvent::Status { status: None }), cx)
+        })
+    });
+    cx.run_until_parked();
+    (hidden, notifies.get() - hidden)
+}
+
+#[gpui::test]
+fn games_highlights_and_app_draw_only_for_the_status_values_that_they_show(
+    cx: &mut TestAppContext,
+) {
+    for (name, (hidden, shown)) in [
+        ("Games", status_draws::<GamesSection>(cx, "games", "Games")),
+        (
+            "Highlights",
+            status_draws::<HighlightsSection>(cx, "highlights", "Highlights"),
+        ),
+        ("App", status_draws::<AppSection>(cx, "app", "App")),
+    ] {
+        assert_eq!(hidden, 0, "{name} drew for 10 values that it does not show");
+        assert!(shown > 0, "{name} drew nothing for a value that it shows");
+    }
+}
+
+/// The data item of Settings in the status bar is `fn8 <version>` of `app_info` (`version.json`
+/// of an installed app; a test build has none, so the version of the development build).
+#[gpui::test]
+fn the_status_bar_shows_the_version_of_app_info(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = open(cx, MockBackend::new(), "clip");
+    let data = cx.update(|_, cx| {
+        model
+            .read(cx)
+            .screen_data(cx)
+            .data
+            .get(&ScreenId::Settings)
+            .cloned()
+    });
+    assert_eq!(
+        data.as_deref(),
+        Some(format!("fn8 {}", fn8_ui::DEV_VERSION).as_str())
+    );
+}
+
 // ---------- The map of the keys ----------
 
 #[test]
@@ -1452,7 +1593,7 @@ impl GpuApp {
 }
 
 /// The states of the pictures, in order (each step keeps what the steps before it changed).
-const STEPS: [Step; 12] = [
+const STEPS: [Step; 13] = [
     ("clip", |app, window, cx| {
         app.go(Route::settings(Some("clip")), window, cx)
     }),
@@ -1496,6 +1637,13 @@ const STEPS: [Step; 12] = [
     }),
     ("save", |app, window, cx| {
         app.go(Route::settings(Some("save")), window, cx)
+    }),
+    // The row `Mark key` with a key: `Off` and `Test` show (WP-GP19, spec section 26.1).
+    ("save-mark", |app, _, cx| {
+        app.config(cx, |c| {
+            c.hotkey.bookmark_vk = 0x78;
+            c.hotkey.bookmark_mods = MOD_CTRL;
+        })
     }),
     ("save-listening", |app, window, cx| {
         app.go(
