@@ -2184,6 +2184,8 @@ impl Shot {
             ),
             Shot::Lines => {
                 event(cx, UiEvent::Exports { jobs: Vec::new() });
+                // The snackbar of the failed job of the picture before goes.
+                model.update(cx, |model, cx| model.close_snack(cx));
                 state.update(cx, |state, cx| {
                     let mut next = state.edits().cloned().expect("the edits");
                     next.subtitles = Some(sample());
@@ -2456,14 +2458,16 @@ async fn shoot_editor(
     }
     any.update(cx, |_, window, _| window.remove_window())?;
     if width < 2000 {
+        // The list alone in a window of its size: the room of the right panel.
+        let (list_w, list_h) = (320, 320);
         let fonts: gpui::WindowHandle<Fonts> = cx
-            .update(|cx| cx.open_window(hidden(width, height), |_, cx| cx.new(|_| Fonts)))
+            .update(|cx| cx.open_window(hidden(list_w, list_h), |_, cx| cx.new(|_| Fonts)))
             .await?;
         let any: gpui::AnyWindowHandle = fonts.into();
-        fn8_app::shell::size_hidden_windows(width, height);
+        fn8_app::shell::size_hidden_windows(list_w, list_h);
         let picture = settled(any, cx).await?;
         failures.extend(checked(
-            &format!("subtitles-font-list-{width}x{height}-{theme_name}"),
+            &format!("subtitles-font-list-{list_w}x{list_h}-{theme_name}"),
             &picture,
         )?);
         any.update(cx, |_, window, _| window.remove_window())?;
