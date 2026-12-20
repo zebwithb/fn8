@@ -650,8 +650,9 @@ fn probe_beside_an_open_player_lets_the_clip_move() {
 }
 
 /// An open that fails frees its I/O context and closes the file: after a failed `probe` and
-/// a failed `Playback::open`, an open of the file that shares nothing succeeds. A file that is
-/// no clip fails in the open of FFmpeg, the first 4 KB of a clip fail later.
+/// a failed `Playback::open`, an open of the file that shares nothing succeeds. Both files
+/// fail inside the open of FFmpeg: a file that is no clip, and the first 4 KB of a clip (the
+/// test clip has its index at its end). A failure after that open has no test.
 #[cfg(windows)]
 #[test]
 fn a_failed_open_closes_the_file() {
@@ -747,8 +748,8 @@ fn release_pictures_leaves_no_picture_in_the_atlas() {
     cx.update(|window, cx| player.update(cx, |p, cx| p.release_pictures(window, cx)));
     let held = player.read_with(cx, |p, _| p.playback().held_pictures());
     assert_eq!(held, 0, "pictures held after release_pictures");
-    // GPUI removes the picture of the last frame when the window draws its next frame.
-    cx.update(|window, _| window.refresh());
+    // GPUI removes the picture of the last frame when the window draws its next frame: the
+    // call asked for that frame.
     cx.run_until_parked();
     let left = drawn.iter().filter(|image| in_atlas(image, cx)).count();
     assert_eq!(left, 0, "pictures of the player left in the atlas");

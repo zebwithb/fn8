@@ -156,29 +156,26 @@ impl Player {
         cx.notify();
     }
 
-    /// Gives each picture of this player back to GPUI: the image atlas of the GPU keeps none
-    /// of them. A screen calls it just before it drops the player, because a dropped player
-    /// cannot reach the atlas: each picture that it leaves there stays until the window
-    /// clears it, up to 5.8 MB of GPU memory for each opened clip at 1600 x 900.
-    ///
-    /// The editor calls it in the update where it closes the clip, and the Library when the
-    /// preview of a card ends. With the player in `self.player: Option<Entity<Player>>` of
-    /// the screen:
+    /// Gives each picture of this player back to GPUI while the player stays alive: the image
+    /// atlas of the GPU then keeps none of them (up to 5.8 MB for a picture of 1600 x 900).
+    /// A screen that keeps a player for later calls it, for example for a clip that is open
+    /// and not shown. A player that drops needs no call: GPUI removes a picture by itself when
+    /// its last owner drops.
     ///
     /// ```ignore
-    /// if let Some(player) = self.player.take() {
-    ///     player.update(cx, |player, cx| player.release_pictures(window, cx));
-    /// }
+    /// player.update(cx, |player, cx| player.release_pictures(window, cx));
     /// ```
     ///
     /// `window` is the window that draws the player. The player pauses and holds no picture
     /// after the call (see [`Playback::release`]). GPUI removes a picture at once, except the
     /// picture of the last frame of the window: that one goes when the window draws its next
-    /// frame, which this call asks for.
+    /// frame. The call asks the window for that frame, also when a cached view draws the
+    /// player (a notify of the player alone draws no cached view again).
     pub fn release_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for picture in self.playback.release() {
             cx.drop_image(picture, Some(window));
         }
+        window.refresh();
         cx.notify();
     }
 

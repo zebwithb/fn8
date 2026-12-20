@@ -19,8 +19,8 @@
 //! - [`Player`] (a GPUI entity): `Player::open(path, area, window, cx) -> Result<Entity<Player>>`,
 //!   `play`, `pause`, `toggle`, `seek(seconds)`, `set_rate(rate)`, `position`, `duration`,
 //!   `is_playing`, `rate`, `image_time`, `info`, `stats` (with `PlayStats::dropped`),
-//!   `set_sound(source, output)`, `clear_sound`, and `release_pictures(window, cx)`, which a
-//!   screen calls just before it drops the player (WP-GP16).
+//!   `set_sound(source, output)`, `clear_sound`, and `release_pictures(window, cx)`, which
+//!   frees the pictures of a player that stays alive (WP-GP16; a dropped player needs no call).
 //! - [`video`]`(&player)`: the element ([`Video`], `Styled`). It fills its parent by default.
 //! - The editor skips a removed part and sets the speed of each part with `seek` and
 //!   `set_rate`, as `ui/src/lib/player.ts` does; the player itself knows no edits.

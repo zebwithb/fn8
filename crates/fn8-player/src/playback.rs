@@ -237,9 +237,11 @@ impl Playback {
     }
 
     /// Sets the picture area in pixels. When the size of the pictures changes, the next
-    /// frames come at the new size; paused, the frame on the screen comes again at it.
+    /// frames come at the new size; paused, the frame on the screen comes again at it. A
+    /// player that gave its pictures back ([`Self::release`]) decodes none for a new size:
+    /// only a seek or a play brings a picture back.
     pub fn set_area(&mut self, area: (u32, u32)) {
-        if self.resize(area) && !self.playing {
+        if self.resize(area) && !self.playing && !self.released {
             self.seek(self.position());
         }
     }
