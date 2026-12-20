@@ -5,8 +5,8 @@
 .DESCRIPTION
   The integrator runs this script on this PC after a merge (docs/install.md).
 
-  1. It builds the UI (bun run build), fn8.exe, fn8-update.exe, fn8-setup.exe
-     and fn8-ui.exe (with tauri/custom-protocol) in release mode.
+  1. It builds fn8.exe, fn8-update.exe, fn8-setup.exe and the app fn8-ui.exe
+     (crate fn8-app, the GPUI window) in release mode.
   2. It writes the package folder %LOCALAPPDATA%\fn8\updates\<version>+<sha>\
      with the 3 programs, the 2 DLLs of sherpa-onnx (subtitles), the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
      vcomp140.dll, the rife-v4.6 model folder and LICENSE-rife-ncnn-vulkan.txt,
@@ -124,15 +124,10 @@ if ($changelog.Count -gt 0) { $notes = $changelog; $notesSource = "CHANGELOG.md,
 
 # 3. The release build.
 if (-not $DryRun) {
-    Push-Location (Join-Path $repo 'ui')
-    try {
-        if (-not (Test-Path 'node_modules')) { Invoke-Checked 'bun install' { bun install --frozen-lockfile } }
-        Invoke-Checked 'bun run build' { bun run build }
-    } finally {
-        Pop-Location
-    }
     Invoke-Checked 'cargo build (fn8, fn8-update)' { cargo build --release -p fn8 -p fn8-update }
-    Invoke-Checked 'cargo build (fn8-ui)' { cargo build --release -p fn8-ui --features tauri/custom-protocol }
+    # The app fn8-ui.exe: the crate fn8-app. A release build of GPUI compiles its shaders with
+    # fxc.exe of the Windows SDK (GPUI_FXC_PATH when GPUI does not find it).
+    Invoke-Checked 'cargo build (fn8-ui.exe)' { cargo build --release -p fn8-app }
 }
 
 # The FFmpeg DLLs: the bin folder next to the lib folder that .cargo/config.toml names.
