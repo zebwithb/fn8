@@ -94,6 +94,7 @@ pub struct Button {
     look: Look,
     on_click: Option<OnClick>,
     focus: Option<FocusHandle>,
+    tab_stop: bool,
 }
 
 impl Button {
@@ -113,6 +114,7 @@ impl Button {
             aria: None,
             on_click: None,
             focus: None,
+            tab_stop: true,
             expanded: None,
             extra: Vec::new(),
             look: Look::Rest,
@@ -202,6 +204,14 @@ impl Button {
     /// (`Quick cut` shows its range while it has the focus) and can focus it from code.
     pub fn with_focus(mut self, focus: FocusHandle) -> Self {
         self.focus = Some(focus);
+        self
+    }
+
+    /// `false`: the button takes no Tab stop (`tabindex="-1"`). It keeps its click, and it can
+    /// still take the focus from a pointer press or from code. For a button in a row of a list
+    /// that is 1 Tab stop: the keys of the list act on the row.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
         self
     }
 }
@@ -338,7 +348,7 @@ impl RenderOnce for Button {
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
                 el.key_context(super::PRESS)
-                    .track_focus(&focus.tab_stop(true))
+                    .track_focus(&focus.tab_stop(self.tab_stop))
                     .cursor_pointer()
                     .hover(|s| {
                         s.border_color(colors.hover_border)
@@ -383,6 +393,7 @@ pub struct IconButton {
     focus: Option<FocusHandle>,
     expanded: Option<bool>,
     look: Look,
+    tab_stop: bool,
 }
 
 impl IconButton {
@@ -398,6 +409,7 @@ impl IconButton {
             title: None,
             on_click: None,
             focus: None,
+            tab_stop: true,
             expanded: None,
             look: Look::Rest,
         }
@@ -430,6 +442,14 @@ impl IconButton {
     /// Use `focus` as the focus handle (the opener of a menu gives the focus back to it).
     pub fn with_focus(mut self, focus: FocusHandle) -> Self {
         self.focus = Some(focus);
+        self
+    }
+
+    /// `false`: the button takes no Tab stop (`tabindex="-1"`). It keeps its click, and it can
+    /// still take the focus from a pointer press or from code. For the cross of a row in a list
+    /// that is 1 Tab stop.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
         self
     }
 
@@ -502,7 +522,7 @@ impl RenderOnce for IconButton {
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
                 el.key_context(super::PRESS)
-                    .track_focus(&focus.tab_stop(true))
+                    .track_focus(&focus.tab_stop(self.tab_stop))
                     .cursor_pointer()
                     .when(!on, |el| {
                         el.hover(|s| s.border_color(c.text).bg(c.control_hover))

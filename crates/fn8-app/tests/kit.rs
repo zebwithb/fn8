@@ -60,6 +60,38 @@ fn disabled_button_takes_no_click_and_no_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_button_with_no_tab_stop_keeps_its_click_and_tab_skips_it(cx: &mut TestAppContext) {
+    let count = Rc::new(Cell::new(0));
+    let clicks = Rc::clone(&count);
+    let cx = open(cx, move |_, _| {
+        let word = Rc::clone(&clicks);
+        let cross = Rc::clone(&clicks);
+        div()
+            .child(
+                Button::new("copy", "Copy")
+                    .tab_stop(false)
+                    .on_click(move |_, _, _| word.set(word.get() + 1)),
+            )
+            .child(
+                IconButton::new("remove", IconName::Cross, "Remove")
+                    .tab_stop(false)
+                    .on_click(move |_, _, _| cross.set(cross.get() + 10)),
+            )
+            .child(Button::new("next", "Next"))
+            .into_any_element()
+    });
+    keys(cx, "tab");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Next"),
+        "Tab skips the 2 buttons with no Tab stop"
+    );
+    click(cx, "copy");
+    click(cx, "remove");
+    assert_eq!(count.get(), 11, "both keep their click");
+}
+
+#[gpui::test]
 fn icon_button_click_keys_disabled(cx: &mut TestAppContext) {
     let count = Rc::new(Cell::new(0));
     let clicks = Rc::clone(&count);

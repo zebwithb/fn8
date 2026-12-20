@@ -38,6 +38,15 @@ pub struct ModelsState {
     pub voice: Option<ModelState>,
 }
 
+/// One of the 2 models of [`ModelsState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelKind {
+    /// The speech model of the subtitles.
+    Speech,
+    /// The voice model of the voice split.
+    Voice,
+}
+
 /// The PC check (`app.pc`): Settings > PC check and the first run.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PcState {

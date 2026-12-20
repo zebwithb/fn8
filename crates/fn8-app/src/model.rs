@@ -47,7 +47,7 @@ mod real;
 pub mod shared;
 
 pub use real::{REAL_READS, RealCall, gate_failures, ungated_methods};
-pub use shared::{ModelsState, PcState, QueueNames, ScreenData, UpdateState};
+pub use shared::{ModelKind, ModelsState, PcState, QueueNames, ScreenData, UpdateState};
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -636,6 +636,9 @@ pub struct AppModel {
     /// The sequence of the status requests and events, and the one that the status shows.
     status_seq: u64,
     status_shown: u64,
+    /// The count of the backend events of the speech model and of the voice model: a reply of
+    /// a model call that is older than an event changes nothing ([`Self::model_action`]).
+    model_events: [u64; 2],
     /// A buffer mode request runs; the newest one that waits.
     mode_busy: bool,
     mode_waiting: Option<BufferMode>,
@@ -732,6 +735,7 @@ impl AppModel {
             flush: Arc::default(),
             status_seq: 0,
             status_shown: 0,
+            model_events: [0; 2],
             mode_busy: false,
             mode_waiting: None,
             shown: Arc::new(AtomicBool::new(true)),
@@ -1035,6 +1039,10 @@ impl AppModel {
     /// `Run` or `Retry` of the PC check ([`RealCall::PcCheck`]): the result comes with the
     /// event `pc_check`.
     pub fn run_pc_check(&mut self, cx: &mut Context<Self>) {
+        // 1 run at a time (`runPcCheck` of `app.svelte.ts`).
+        if self.pc(cx).running {
+            return;
+        }
         let Some(task) = self.real(RealCall::PcCheck, cx, |app| app.pc_check()) else {
             return;
         };
@@ -1230,6 +1238,59 @@ impl AppModel {
     {
         let app = Arc::clone(&self.app);
         cx.background_spawn(async move { job(app.as_ref()) })
+    }
+
+    /// The model is a quiet one (a test, a picture, `--demo`): it reaches no real PC.
+    pub fn is_quiet(&self) -> bool {
+        self.startup == Startup::Quiet
+    }
+
+    /// Run a call of the speech or the voice model (`Download`, `Cancel`, `Remove`, `Undo`):
+    /// `job` gives the state of the model after the call. The model takes that state, unless
+    /// a backend event of the same model came while the call ran: the real backend sends
+    /// `Downloading` as an event and then gives the same state back, and a fast failure sends
+    /// `Failed` before that reply arrives. The newer event stays. The task gives the error of
+    /// the call (the screen shows `Failed`). Keep or detach the task.
+    pub fn model_action<F>(
+        &mut self,
+        which: ModelKind,
+        cx: &mut Context<Self>,
+        job: F,
+    ) -> Task<fn8_ui::AppResult<()>>
+    where
+        F: FnOnce(&AppState) -> fn8_ui::AppResult<fn8_subtitles::ModelState> + Send + 'static,
+    {
+        let seen = self.model_events[which as usize];
+        let task = self.call(cx, job);
+        cx.spawn(async move |this, cx| {
+            let state = task.await?;
+            this.update(cx, |model, cx| {
+                if model.model_events[which as usize] != seen {
+                    return;
+                }
+                let mut next = model.models(cx);
+                match which {
+                    ModelKind::Speech => next.speech = Some(state),
+                    ModelKind::Voice => next.voice = Some(state),
+                }
+                model.models.update(cx, |part, cx| part.set(next, cx));
+            })
+            .ok();
+            Ok(())
+        })
+    }
+
+    /// `--demo`: the PC check shows the sample result when the backend has none, so Settings
+    /// > PC check is not a run with no end. A test keeps no result unless it sets one.
+    pub fn show_sample_pc_check(&mut self, cx: &mut Context<Self>) {
+        self.set_pc(
+            |pc| {
+                pc.read = true;
+                pc.check
+                    .get_or_insert_with(fn8_ui::pc_check::sample_pc_check);
+            },
+            cx,
+        );
     }
 
     /// The user closes the window (the thread of the window): see
@@ -1800,6 +1861,7 @@ impl AppModel {
                     }
                 }
                 UiEvent::SubtitleModel { model } => {
+                    self.model_events[ModelKind::Speech as usize] += 1;
                     let next = ModelsState {
                         speech: Some(*model),
                         ..self.models(cx)
@@ -1807,6 +1869,7 @@ impl AppModel {
                     self.models.update(cx, |part, cx| part.set(next, cx));
                 }
                 UiEvent::VoiceModel { model } => {
+                    self.model_events[ModelKind::Voice as usize] += 1;
                     let next = ModelsState {
                         voice: Some(*model),
                         ..self.models(cx)

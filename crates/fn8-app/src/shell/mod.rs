@@ -544,6 +544,10 @@ impl AppView {
                 }
             }
         });
+        if demo {
+            // The demo shows a PC check with findings; a quiet model has no run of its own.
+            model.update(cx, |model, cx| model.show_sample_pc_check(cx));
+        }
         let mut view = Self {
             model,
             route: route.clone(),
