@@ -266,6 +266,8 @@ The theme is in `src/theme.rs`: `theme(cx).colors`, `font::BODY` and the other s
 5. `scripts/low.cmd cargo test -p fn8-app --test gpu_idle -- --ignored` measures Settings while it is idle and fails above its limits (0 frames, 0 % GPU, 250 MB, 20 ms of CPU each second in a release build).
 6. After each GPU run, read the System log for `nvlddmkm` events before the next one. An event stops all GPU runs.
 7. The tab `Kit` of `fn8-app.exe --demo` shows first the live controls of each group, which keep their value and react, and then the forced looks under `STATES`. WP-GP0K adds the rows of the shared controls in `gallery/shared.rs`.
+8. The play measure of the editor (`FN8_EDITOR_GPU=play`, the ignored test `editor::gpu_editor`, a release build) fails on the pictures shown, the frames dropped and the window frames for each picture. Its CPU time each second (480 ms at 1280 x 800, 528 ms at 2560 x 1440) is a printed note, because other programs of the PC move it by more than the limit allows; with `FN8_EDITOR_CPU_LIMIT` set it fails the run: set it for the release measure on a quiet PC.
+9. A hover look or a notify of a child draws the whole cached view around it, and each click refreshes the window 2 times. A part that must not draw for a pointer has no hover look, or sits in a view of its own beside the cached view (the heads of the timeline rows, `HeadsView`, beside `RowsView`). The Tab order is the paint order.
 
 ### 6.1 Decisions for the wave
 

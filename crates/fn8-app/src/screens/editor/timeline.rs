@@ -59,7 +59,9 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, canvas, div, fill, img, point, px, relative, size,
 };
 
-use super::speakers::{change_speakers, choose_speaker, end_rename, move_line_to, own_name};
+use super::speakers::{
+    change_speakers, choose_speaker, end_rename, move_line_to, open_speaker_menu, own_name,
+};
 use super::{EditorEvent, EditorPart, EditorState, Selection};
 use crate::icons::IconName;
 use crate::kit::speaker_name::{SpeakerName, SpeakerNameEvent};
@@ -2688,6 +2690,13 @@ impl Render for HeadsView {
                     .children(selected_text.map(|value| head_data("text-data", value, cx))),
             );
         }
+        // The name field of a speaker that a merge removed goes.
+        self.names.retain(|number, _| {
+            layout
+                .speakers
+                .iter()
+                .any(|(speaker, _)| speaker.number == *number)
+        });
         for (speaker, unfolded) in &layout.speakers {
             let label = speaker.label(&own);
             let name = self.name(speaker.number, &label, window, cx);
@@ -3554,23 +3563,6 @@ fn line_ends(
         .collect()
 }
 
-/// A right click on a speaker lane (`oncontextmenu` of `Timeline.svelte`): the speaker is
-/// chosen and its `More` menu opens.
-fn open_speaker_menu(state: &Entity<EditorState>, number: u8, window: &mut Window, cx: &mut App) {
-    choose_speaker(state, number, cx);
-    // CCR 1: a right click while the speaker menu is open: the press outside closes the menu
-    // first, and `set_speaker_menu(true)` alone changes nothing while the value is still true,
-    // so the menu stayed closed (Svelte opens it again for the new speaker). The fix needs the
-    // menu of `subtitles.rs` (WP-GP22): `SubtitlesPart::open_speaker_menu(&mut self, window,
-    // cx)` that calls `MenuHandle::open` of its tracked `MenuButton`. Until then the lane sets
-    // the value off, and on again after the close of this press.
-    state.update(cx, |state, cx| state.set_speaker_menu(false, cx));
-    let state = state.clone();
-    window.defer(cx, move |_, cx| {
-        state.update(cx, |state, cx| state.set_speaker_menu(true, cx));
-    });
-}
-
 impl HeadsView {
     /// The head of a speaker lane (`.tl-row--speaker .tl-head`): the fold, the name, the
     /// recognized mark and Hide; unfolded, the count of its lines and its source.
@@ -3604,8 +3596,8 @@ impl HeadsView {
             .border_b(px(size::LINE))
             .border_color(c.stroke)
             .bg(if current { c.selected } else { c.surface })
-            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                open_speaker_menu(&menu_state, number, window, cx);
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                open_speaker_menu(&menu_state, number, cx);
             })
             .child(
                 div()
@@ -4001,8 +3993,8 @@ impl RowsView {
         .role(Role::Group)
         .aria_label(SharedString::from(format!("Speaker {number}: {label}")))
         .when(target, |el| el.bg(c.surface_hover))
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-            open_speaker_menu(&menu_state, number, window, cx);
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            open_speaker_menu(&menu_state, number, cx);
         })
         .child(
             self.body(
