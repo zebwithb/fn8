@@ -44,3 +44,9 @@ The player decides if the move to GPUI is good for the owner. The web view decod
 ## Not your work
 
 The tab `Export`, `Keep` and `Copy` (WP-GP7). The tab `Subtitles`, the tools row `Line` and the subtitles over the picture (WP-GP8). The player crate itself (a need there is a contract change request). No Direct3D video code.
+
+## Notes from the last review of the base
+
+1. A clip with no video file (each clip of the mock, so the demo and the tests): the picture box is empty, the user sees no error, and the rest of the editor works. The sound output never opens in the demo. A clip that plays in a test or a picture run is a test clip that you make with the FFmpeg of `.dev`.
+2. Prev and Next follow the order of the Library that the model keeps, and a navigation from a key of yours goes through the shell as `GPUI-KIT.md` section 1 says.
+3. The title field and the text over the video use the looks of the kit text input that `GPUI-KIT.md` names for them.

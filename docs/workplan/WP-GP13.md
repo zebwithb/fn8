@@ -40,3 +40,8 @@ The popup shows while exports run, so its cost matters: a percent step of a job 
 ## Not your work
 
 The `Queue` button of the status bar and its count (the shell), the snackbar of a job that ended (the model), the export queue itself (`fn8-ui`).
+
+## Notes from the last review of the base
+
+1. The contract of the popup is in `GPUI-KIT.md`: it gets the app view (a done job opens the editor), it hears that it opens and closes (take the focus at each open), the focus goes back to the `Queue` button on a close, and the shell keeps the popup for its close motion.
+2. The rows of the popup move with the arrows, so they set the key context of a control with arrows (`kit::CONTROL`). The popup never takes the keys of the shell: `Q`, `?`, Esc, Ctrl+1 and Ctrl+, still act.
