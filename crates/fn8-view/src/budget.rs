@@ -15,12 +15,15 @@
 //!   `video_bitrate`, `pick_output`, `capped_bitrate`) and `fn8_types::config`
 //!   (`NORMAL_MAX_LIMIT_BYTES`, `NORMAL_MAX_FPS`, `MAX_FPS`).
 //! - The limit of a target: `fn8_ui::types::ExportTarget::limit_bytes`.
-//! - The cut points of `Save copy`: `fn8_export::snap_segments` (empty keyframes: the 1 s GOP
-//!   of fn8 clips) and `fn8_export::kept_ms`.
+//! - The cut points of `Save copy` and of `Quick cut`: [`snap_segments`] (empty keyframes: the
+//!   1 s GOP of fn8 clips) and [`kept_ms`], the rules of `fn8_export` given on here: the GPUI
+//!   app does not depend on `fn8-export`.
 
 use fn8_types::config::EncodeProfile;
 use fn8_types::ipc::Status;
 use fn8_types::media::VideoCodec;
+
+pub use fn8_export::{kept_ms, snap_segments};
 
 /// The text of `fn8_ui::BackendError::CopyNeedsReencode`: the error of `Save copy` for edits
 /// that need a re-encode. A test keeps it equal to the text of the error.
