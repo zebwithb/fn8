@@ -258,12 +258,7 @@ impl SavePart {
                 let id = job.id;
                 let model = self.model.clone();
                 let mut snack = failure_snack(error);
-                snack.detail = Some(
-                    self.model
-                        .read(cx)
-                        .queue_names(cx)
-                        .job_name(&job.clip_path),
-                );
+                snack.detail = Some(self.model.read(cx).queue_names(cx).job_name(&job.clip_path));
                 snack.action = Some(SnackAction::new(
                     "Retry",
                     Rc::new(move |_, cx| {
@@ -313,8 +308,16 @@ impl Render for SavePart {
                     "queued".to_owned()
                 };
                 Button::new("copy", "Copy")
-                    .icon(if running { IconName::Play } else { IconName::More })
-                    .hint(if running { wait.clone() } else { "Queued".to_owned() })
+                    .icon(if running {
+                        IconName::Play
+                    } else {
+                        IconName::More
+                    })
+                    .hint(if running {
+                        wait.clone()
+                    } else {
+                        "Queued".to_owned()
+                    })
                     .pressed(true)
                     .aria(format!("Copy: waits for the Save, {wait}"))
                     .title("Copy waits for the Save")
@@ -323,7 +326,9 @@ impl Render for SavePart {
                 let copies = main_state(state, self.model.read(cx).jobs(cx))
                     .map_or(Copies::Original, |main| copies_for(main.state));
                 Button::new("copy", "Copy")
-                    .when(copies != Copies::Original, |button| button.icon(IconName::Edit))
+                    .when(copies != Copies::Original, |button| {
+                        button.icon(IconName::Edit)
+                    })
                     .hint("Ctrl+C")
                     .title(copy_title(copies))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_now(cx)))

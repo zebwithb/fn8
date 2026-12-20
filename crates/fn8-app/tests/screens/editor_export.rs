@@ -215,7 +215,10 @@ fn the_panel_shows_each_target_with_its_predicted_size(cx: &mut TestAppContext) 
             "{kind:?}"
         );
     }
-    assert_eq!(common::count_nodes(cx, "RadioGroup", Some("Export target")), 1);
+    assert_eq!(
+        common::count_nodes(cx, "RadioGroup", Some("Export target")),
+        1
+    );
     // The first target of a clip with no export: the Fit target of its limit (spec 16.4).
     assert_eq!(
         state.read_with(cx, |s, _| s.target().copied()),
@@ -240,7 +243,10 @@ fn the_panel_shows_each_target_with_its_predicted_size(cx: &mut TestAppContext) 
     );
     // The size meter: the figure and the limit, the format line.
     assert!(tree.contains("PREDICTED"));
-    assert!(tree.contains(&format!("\"{}\"", fn8_view::format::mb(fit.predicted_bytes))));
+    assert!(tree.contains(&format!(
+        "\"{}\"",
+        fn8_view::format::mb(fit.predicted_bytes)
+    )));
     assert!(tree.contains("\"/20 MB\""));
 }
 
@@ -385,6 +391,44 @@ fn copy_waits_for_a_save_that_runs_and_shows_a_failure_with_retry(cx: &mut TestA
 }
 
 #[gpui::test]
+fn the_window_copies_a_save_with_no_copy_of_its_own_at_its_end(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let (mock, model, _, state, cx) = editor_on(cx, mock, &path);
+    trim(cx, &state, 2000.0, 20_000.0);
+    cx.run_until_parked();
+    order(cx, &state, EditorOrder::Save);
+    order(cx, &state, EditorOrder::Copy);
+    let mut job = jobs(cx, &model).remove(0);
+    job.state = ExportState::Done {
+        clip: Box::new(mock.clip(&path).expect("the card")),
+        copied: false,
+    };
+    send_jobs(cx, &model, vec![job]);
+    assert_eq!(mock.clipboard(), Some(vec![path]), "the window copied");
+    assert_eq!(snack(cx, &model).as_deref(), Some("Copied"));
+}
+
+#[gpui::test]
+fn the_panel_shows_the_first_info_bar_that_applies(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let (_, _, _, state, cx) = editor_on(cx, mock, &path);
+    // Fit 20 MB of a clip of 18.4 MB that the encode would not change: `Already fits`.
+    let fits = state.read_with(cx, |s, _| s.versions().already_fits);
+    assert!(fits, "the clip already fits 20 MB");
+    let tree = common::tree(cx);
+    assert!(tree.contains("\"Already fits\""));
+    assert!(tree.contains("This clip already fits 20 MB, so Copy is enough."));
+    // Source: the mock records Valorant, so `Game running`.
+    order(cx, &state, EditorOrder::Target(0));
+    let tree = common::tree(cx);
+    assert!(!tree.contains("\"Already fits\""));
+    assert!(tree.contains("\"Game running\""));
+    assert!(tree.contains(panel::TIP_GAME_RUNNING));
+}
+
+#[gpui::test]
 fn a_clip_that_fits_is_copied_with_no_job(cx: &mut TestAppContext) {
     let mock = Arc::new(MockBackend::new());
     let path = clip_path(&mock, FIRST);
@@ -407,7 +451,10 @@ fn a_copy_of_a_clip_over_its_limit_offers_fit(cx: &mut TestAppContext) {
     order(cx, &state, EditorOrder::Target(0));
     // Source is over the limit of the clip: the cross, the amount and the help glyph.
     let tree = common::tree(cx);
-    assert!(tree.contains("Help: Over the limit"), "the help of the size");
+    assert!(
+        tree.contains("Help: Over the limit"),
+        "the help of the size"
+    );
     assert!(tree.contains("\"+1.3 MB\""), "the amount over the limit");
     order(cx, &state, EditorOrder::Copy);
     assert_eq!(snack(cx, &model).as_deref(), Some("Over 20 MB"));
@@ -491,7 +538,9 @@ fn keep_moves_the_clip_and_the_next_store_and_save_use_the_new_path(cx: &mut Tes
     assert!(hover_tip(cx, "keep").contains("Keep this clip (K)"));
     trim(cx, &state, 1000.0, 20_000.0);
     order(cx, &state, EditorOrder::Keep);
-    let kept = state.read_with(cx, |s, _| s.path().cloned()).expect("a path");
+    let kept = state
+        .read_with(cx, |s, _| s.path().cloned())
+        .expect("a path");
     assert_ne!(kept, listed, "Keep moved the clip");
     assert_eq!(common::count_nodes(cx, "Button", Some("Kept")), 1);
     // The change that waited went to the new path with the store before the move.
@@ -520,7 +569,9 @@ fn save_keeps_a_listed_clip_first(cx: &mut TestAppContext) {
     trim(cx, &state, 1000.0, 20_000.0);
     cx.run_until_parked();
     order(cx, &state, EditorOrder::Save);
-    let kept = state.read_with(cx, |s, _| s.path().cloned()).expect("a path");
+    let kept = state
+        .read_with(cx, |s, _| s.path().cloned())
+        .expect("a path");
     assert_ne!(kept, listed);
     let all = jobs(cx, &model);
     assert_eq!(all.len(), 1);
@@ -553,7 +604,11 @@ fn the_maximum_of_the_limit_follows_advanced(cx: &mut TestAppContext) {
     advanced(cx, true);
     assert!(common::tree(cx).contains("\"Size\""), "the size modes");
     assert_eq!(typed(cx, "80"), Some(80_000_000), "10000 MB at most");
-    assert_eq!(typed(cx, "12.5"), Some(12_500_000), "a limit with a decimal");
+    assert_eq!(
+        typed(cx, "12.5"),
+        Some(12_500_000),
+        "a limit with a decimal"
+    );
     advanced(cx, false);
     assert_eq!(
         state.read_with(cx, |s, _| s.target().and_then(|t| t.limit_bytes())),
@@ -609,7 +664,11 @@ fn a_drag_of_40_steps_gives_1_prediction_when_it_rests(cx: &mut TestAppContext) 
     let (mock, _, view, state, cx) = editor_on(cx, mock, &path);
     let panel = panel_of(cx, &view);
     let calls = |cx: &mut VisualTestContext| panel.read_with(cx, |p, _| p.prediction_calls());
-    assert_eq!(calls(cx), 1, "the first prediction of the clip runs at once");
+    assert_eq!(
+        calls(cx),
+        1,
+        "the first prediction of the clip runs at once"
+    );
     // The rule: a later prediction waits 50 ms after the last change. A drag with a step each
     // 16 ms (a frame at 60 Hz) gives 1 call when it rests.
     for step in 0..40 {
@@ -633,9 +692,7 @@ fn a_drag_of_40_steps_gives_1_prediction_when_it_rests(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_clip_with_an_edited_version_is_saved_and_original_deletes_the_render(
-    cx: &mut TestAppContext,
-) {
+fn a_clip_with_an_edited_version_is_saved_and_original_deletes_the_render(cx: &mut TestAppContext) {
     let mock = Arc::new(MockBackend::new());
     let path = clip_path(&mock, FIRST);
     let mut edits = ClipEdits::new(30_000);
@@ -663,7 +720,10 @@ fn a_clip_with_an_edited_version_is_saved_and_original_deletes_the_render(
     common::click(cx, "original");
     assert!(mock.clip(&path).expect("the card").edited.is_none());
     assert_eq!(snack(cx, &model).as_deref(), Some("Original"));
-    assert_eq!(state.read_with(cx, |s, _| s.versions().rendered.clone()), None);
+    assert_eq!(
+        state.read_with(cx, |s, _| s.versions().rendered.clone()),
+        None
+    );
     assert_eq!(save_state(cx, &model, &state), SaveState::Save);
     assert!(common::tree(cx).contains(panel::TIP_ORIGINAL_NONE));
 }
@@ -698,10 +758,7 @@ fn a_done_save_is_the_new_edited_version(cx: &mut TestAppContext) {
     send_jobs(cx, &model, vec![job]);
     assert_eq!(save_state(cx, &model, &state), SaveState::Saved);
     assert!(state.read_with(cx, |s, _| s.card().is_some_and(|c| c.edited.is_some())));
-    assert_eq!(
-        copies_for(save_state(cx, &model, &state)),
-        Copies::Edited
-    );
+    assert_eq!(copies_for(save_state(cx, &model, &state)), Copies::Edited);
 }
 
 #[gpui::test]
@@ -763,8 +820,7 @@ fn quick_cut_makes_a_new_clip_and_shows_its_end(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        common::tree(cx)
-            .contains("Speed needs Save, because Quick cut does not encode the video.")
+        common::tree(cx).contains("Speed needs Save, because Quick cut does not encode the video.")
     );
 }
 
@@ -873,7 +929,8 @@ mod gpu {
         }
 
         fn state(&self, cx: &App) -> Option<Entity<EditorState>> {
-            self.editor(cx).map(|editor| editor.read(cx).state().clone())
+            self.editor(cx)
+                .map(|editor| editor.read(cx).state().clone())
         }
     }
 
@@ -986,16 +1043,30 @@ mod gpu {
         use Step::*;
         vec![
             ("fits", vec![Open(super::FIRST)]),
-            ("none", vec![Open(super::FIRST), Order(EditorOrder::Target(0))]),
-            ("over", vec![Open(super::OVER), Order(EditorOrder::Target(0))]),
-            ("custom", vec![Open(super::FIRST), Order(EditorOrder::Target(3))]),
+            (
+                "none",
+                vec![Open(super::FIRST), Order(EditorOrder::Target(0))],
+            ),
+            (
+                "over",
+                vec![Open(super::OVER), Order(EditorOrder::Target(0))],
+            ),
+            (
+                "custom",
+                vec![Open(super::FIRST), Order(EditorOrder::Target(3))],
+            ),
             (
                 "custom-advanced",
                 vec![Advanced(true), Order(EditorOrder::Target(3))],
             ),
             (
                 "save",
-                vec![Advanced(false), Open(super::FIRST), Order(EditorOrder::Target(1)), Trim],
+                vec![
+                    Advanced(false),
+                    Open(super::FIRST),
+                    Order(EditorOrder::Target(1)),
+                    Trim,
+                ],
             ),
             ("queued", vec![Order(EditorOrder::Save)]),
             ("running", vec![Running]),

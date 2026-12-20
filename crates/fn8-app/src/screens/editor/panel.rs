@@ -33,15 +33,15 @@ use fn8_ui::{AppResult, AppState};
 use fn8_view::edits::{for_export, speed_parts, truncate_output};
 use fn8_view::exports::{ExportFollower, FollowUpdate};
 use fn8_view::format::{
-    approx_time, clip_length, duration, export_failure, format, limit_mb, mb, plain_size,
-    seconds, size_badge,
+    approx_time, clip_length, duration, export_failure, format, limit_mb, mb, plain_size, seconds,
+    size_badge,
 };
 use fn8_view::versions::{JobState, RenderKey, SaveFacts, SaveState, render_key, save_state};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Toggled, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Toggled, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};
@@ -71,8 +71,7 @@ pub const TIP_SAVE: &str =
 pub const TIP_SAVE_NONE: &str =
     "This clip has no edit and fits the target, so there is nothing to save.";
 /// The tooltip of the main button while its job waits or runs.
-pub const TIP_SAVE_PENDING: &str =
-    "This Save is in the queue, and a later edit needs a new Save.";
+pub const TIP_SAVE_PENDING: &str = "This Save is in the queue, and a later edit needs a new Save.";
 /// The tooltip of the main button in the state `Saved`.
 pub const TIP_SAVE_SAVED: &str =
     "The edited version has each edit, so change an edit or the target to save again.";
@@ -80,8 +79,7 @@ pub const TIP_SAVE_SAVED: &str =
 pub const TIP_SAVE_AS_NEW: &str =
     "Save as new adds a job that makes a separate clip, and this clip does not change.";
 /// The tooltip of `Original` for a clip with no edited version.
-pub const TIP_ORIGINAL_NONE: &str =
-    "This clip is the original, because it has no edited version.";
+pub const TIP_ORIGINAL_NONE: &str = "This clip is the original, because it has no edited version.";
 /// The tooltip of `Smooth`.
 pub const TIP_SMOOTH: &str =
     "Smooth blends extra frames for fluid motion, and the export takes longer.";
@@ -346,9 +344,7 @@ pub fn percent_of(job: Option<&QueuedExport>) -> u32 {
     match job.map(|job| &job.state) {
         Some(ExportState::Running {
             done_ms, total_ms, ..
-        }) if *total_ms > 0 => {
-            (f64::from(*done_ms) / f64::from(*total_ms) * 100.0).round() as u32
-        }
+        }) if *total_ms > 0 => (f64::from(*done_ms) / f64::from(*total_ms) * 100.0).round() as u32,
         _ => 0,
     }
 }
@@ -364,7 +360,11 @@ fn valid(state: &EditorState) -> bool {
 /// The request of a Save or a Save as new of the edits and the target that the editor shows
 /// now (`exportRequest`): `None` with no prediction, no video bitrate, or edits that are not
 /// valid.
-pub fn export_request(state: &EditorState, output: ExportOutput, copy: bool) -> Option<ExportRequest> {
+pub fn export_request(
+    state: &EditorState,
+    output: ExportOutput,
+    copy: bool,
+) -> Option<ExportRequest> {
     let prediction = state.versions().prediction?;
     prediction.video_bitrate?;
     if !valid(state) {
@@ -514,7 +514,9 @@ fn copy_files(
     limit: Option<u64>,
     cx: &mut App,
 ) {
-    let task = model.read(cx).call(cx, move |app| app.copy_to_clipboard(&paths));
+    let task = model
+        .read(cx)
+        .call(cx, move |app| app.copy_to_clipboard(&paths));
     let (model, state) = (model.clone(), state.clone());
     cx.spawn(async move |cx| {
         let snack = match task.await {
@@ -545,9 +547,7 @@ fn longest(
         let middle = (low + high).div_ceil(2);
         let edits = truncate_output(&ask.edits, f64::from(middle) * 1000.0)
             .unwrap_or_else(|| ask.edits.clone());
-        let request = ask
-            .source
-            .request(&edits, target, ask.audio_bitrate, false);
+        let request = ask.source.request(&edits, target, ask.audio_bitrate, false);
         match app.predict_export(&request) {
             Ok(prediction) if ok(&prediction) => low = middle,
             Ok(_) => high = middle - 1,
@@ -604,7 +604,11 @@ fn snapped_range(edits: &ClipEdits, duration_ms: u32) -> Option<(u32, u32)> {
     let first = kept.first()?;
     let last = kept.last()?;
     let start = first.start_ms / 1000 * 1000;
-    let end = last.end_ms.div_ceil(1000).saturating_mul(1000).min(duration_ms);
+    let end = last
+        .end_ms
+        .div_ceil(1000)
+        .saturating_mul(1000)
+        .min(duration_ms);
     Some((start, end))
 }
 
@@ -649,7 +653,10 @@ fn over_tip(
 ) -> String {
     let fit_limit = clip_limit.unwrap_or(20_000_000);
     let slow = edits.parts.iter().any(|p| {
-        !p.removed && p.speed == Speed::Half && p.end_ms > edits.start_ms && p.start_ms < edits.end_ms
+        !p.removed
+            && p.speed == Speed::Half
+            && p.end_ms > edits.start_ms
+            && p.start_ms < edits.end_ms
     });
     if let (true, Some(prediction), Some(limit)) = (slow, prediction, limit) {
         let over = prediction.predicted_bytes.saturating_sub(limit) as f64;
@@ -737,8 +744,12 @@ impl EditorPart for PanelPart {
                 this.custom.mbps = *mbps;
                 this.custom_changed(cx);
             }),
-            cx.on_focus(&quick_cut, window, |this, _, cx| this.quick_cut_shown(true, cx)),
-            cx.on_blur(&quick_cut, window, |this, _, cx| this.quick_cut_shown(false, cx)),
+            cx.on_focus(&quick_cut, window, |this, _, cx| {
+                this.quick_cut_shown(true, cx)
+            }),
+            cx.on_blur(&quick_cut, window, |this, _, cx| {
+                this.quick_cut_shown(false, cx)
+            }),
         ];
         let available = model.read(cx).call(cx, |app| app.smooth_available());
         cx.spawn(async move |this, cx| {
@@ -1083,10 +1094,13 @@ impl PanelPart {
         let clip = state.clip()?;
         let edits = state.edits()?;
         let kind = Kind::of(state.target()?);
-        let audio_bitrate = self.model.read(cx).config(cx).map_or(
-            fn8_types::budget::DEFAULT_AUDIO_BITRATE,
-            |config| config.clip_encode().audio_bitrate,
-        );
+        let audio_bitrate = self
+            .model
+            .read(cx)
+            .config(cx)
+            .map_or(fn8_types::budget::DEFAULT_AUDIO_BITRATE, |config| {
+                config.clip_encode().audio_bitrate
+            });
         Some(Ask {
             source: Source {
                 width: clip.width,
@@ -1266,9 +1280,9 @@ impl PanelPart {
             }
             let Ok(add) = this.update(cx, |this, cx| {
                 let state = this.state.read(cx);
-                let edited = state.edits().is_some_and(|edits| {
-                    has_edits(&for_export(edits), state.duration_ms())
-                });
+                let edited = state
+                    .edits()
+                    .is_some_and(|edits| has_edits(&for_export(edits), state.duration_ms()));
                 let as_is = state.target() == Some(&ExportTarget::Original)
                     || state.versions().already_fits;
                 if !edited && as_is {
@@ -1351,7 +1365,11 @@ impl PanelPart {
                     }
                 };
                 let mut snack = Snack::new(Some(IconName::Check), "Original");
-                snack.badge = Some(SnackBadge::of(back.meta.bytes, back.meta.limit_bytes, false));
+                snack.badge = Some(SnackBadge::of(
+                    back.meta.bytes,
+                    back.meta.limit_bytes,
+                    false,
+                ));
                 this.state.update(cx, |state, cx| {
                     state.update_card(back, cx);
                     state.update_versions(|versions| versions.rendered = None, cx);
@@ -1506,7 +1524,9 @@ impl PanelPart {
             .read(cx)
             .status(cx)
             .flatten()
-            .is_some_and(|status| status.state == RecorderState::Buffering && status.game.is_some());
+            .is_some_and(|status| {
+                status.state == RecorderState::Buffering && status.game.is_some()
+            });
         game.then(|| Notice {
             kind: MarkKind::Warning,
             title: "Game running",
@@ -1540,8 +1560,8 @@ impl Render for PanelPart {
         let advanced = self.advanced_on(cx);
         let prediction = self.found.by_kind[kind.index()];
         let limit = self.limit_for(kind, cx);
-        let estimate = matches!(self.custom_target(cx), ExportTarget::Quality { .. })
-            && kind == Kind::Custom;
+        let estimate =
+            matches!(self.custom_target(cx), ExportTarget::Quality { .. }) && kind == Kind::Custom;
         let notice = self.notice(kind, limit, cx);
         let c = theme(cx).colors;
 
@@ -1564,20 +1584,22 @@ impl Render for PanelPart {
                 .gap(px(size::SPACE_2))
                 .child(label("smooth-label", "Smooth", cx))
                 .child(Help::new("help-smooth", "Smooth", smooth_tip).end())
-                .child(div().ml_auto().child(
-                    Switch::new("smooth", "Smooth", edits.smooth)
-                        // Without the helper files the switch can only turn Smooth off.
-                        .disabled(!self.smooth_available && !edits.smooth)
-                        .on_change(move |on, _, cx| {
-                            let next = ClipEdits {
-                                smooth: *on,
-                                ..smooth_edits.clone()
-                            };
-                            s.update(cx, |state, cx| {
-                                state.commit(Some(next), None, cx);
-                            });
-                        }),
-                )),
+                .child(
+                    div().ml_auto().child(
+                        Switch::new("smooth", "Smooth", edits.smooth)
+                            // Without the helper files the switch can only turn Smooth off.
+                            .disabled(!self.smooth_available && !edits.smooth)
+                            .on_change(move |on, _, cx| {
+                                let next = ClipEdits {
+                                    smooth: *on,
+                                    ..smooth_edits.clone()
+                                };
+                                s.update(cx, |state, cx| {
+                                    state.commit(Some(next), None, cx);
+                                });
+                            }),
+                    ),
+                ),
         );
         if let Some(prediction) = prediction {
             panel = panel.child(self.size_meter(
@@ -1591,13 +1613,13 @@ impl Render for PanelPart {
             ));
         }
         if let Some(notice) = notice {
-            panel = panel.child(
-                InfoBar::new("notice", notice.kind, notice.title).tip(notice.tip),
-            );
+            panel = panel.child(InfoBar::new("notice", notice.kind, notice.title).tip(notice.tip));
         }
         let can_export = valid
             && prediction.is_some_and(|p| p.video_bitrate.is_some())
-            && main.as_ref().is_some_and(|main| main.state != SaveState::Nothing);
+            && main
+                .as_ref()
+                .is_some_and(|main| main.state != SaveState::Nothing);
         let main_state = main.as_ref().map_or(SaveState::Nothing, |main| main.state);
         let percent = percent_of(main.as_ref().and_then(|main| main.save_job.as_ref()));
         let save_button = match main_state {
@@ -1629,7 +1651,12 @@ impl Render for PanelPart {
                         .border(px(size::LINE))
                         .border_color(c.stroke_control)
                         .bg(c.sunken)
-                        .child(div().h_full().w(relative(percent as f32 / 100.0)).bg(c.text)),
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(percent as f32 / 100.0))
+                                .bg(c.text),
+                        ),
                 ),
         };
         let new_button = if self.new_shown {
@@ -1661,14 +1688,18 @@ impl Render for PanelPart {
                 .gap(px(size::SPACE_2))
                 .mt_auto()
                 .child(
-                    row()
-                        .child(save_button)
-                        .child(Help::new("help-save", "Save", save_tip(main_state)).end().up()),
+                    row().child(save_button).child(
+                        Help::new("help-save", "Save", save_tip(main_state))
+                            .end()
+                            .up(),
+                    ),
                 )
                 .child(
-                    row()
-                        .child(new_button)
-                        .child(Help::new("help-save-as-new", "Save as new", TIP_SAVE_AS_NEW).end().up()),
+                    row().child(new_button).child(
+                        Help::new("help-save-as-new", "Save as new", TIP_SAVE_AS_NEW)
+                            .end()
+                            .up(),
+                    ),
                 )
                 .child(
                     row()
@@ -1678,7 +1709,11 @@ impl Render for PanelPart {
                                 .disabled(!card_edited)
                                 .on_click(cx.listener(|this, _, _, cx| this.revert(cx))),
                         )
-                        .child(Help::new("help-original", "Original", original_tip).center().up())
+                        .child(
+                            Help::new("help-original", "Original", original_tip)
+                                .center()
+                                .up(),
+                        )
                         .child(
                             div()
                                 .id("quick-cut-area")
@@ -1699,7 +1734,11 @@ impl Render for PanelPart {
                                         .on_click(cx.listener(|this, _, _, cx| this.quick_cut(cx))),
                                 ),
                         )
-                        .child(Help::new("help-quick-cut", "Quick cut", quick_tip).end().up()),
+                        .child(
+                            Help::new("help-quick-cut", "Quick cut", quick_tip)
+                                .end()
+                                .up(),
+                        ),
                 ),
         )
     }
@@ -1983,13 +2022,18 @@ impl PanelPart {
             .child(field(
                 "field-resolution",
                 "Resolution",
-                Select::new("resolution", "Resolution", heights, custom.height.unwrap_or(0))
-                    .end()
-                    .on_change(cx.listener(|this, height: &u32, _, cx| {
-                        this.custom.height = (*height != 0).then_some(*height);
-                        this.custom_changed(cx);
-                    }))
-                    .into_any_element(),
+                Select::new(
+                    "resolution",
+                    "Resolution",
+                    heights,
+                    custom.height.unwrap_or(0),
+                )
+                .end()
+                .on_change(cx.listener(|this, height: &u32, _, cx| {
+                    this.custom.height = (*height != 0).then_some(*height);
+                    this.custom_changed(cx);
+                }))
+                .into_any_element(),
             ))
             .child(field(
                 "field-fps",
@@ -2092,7 +2136,11 @@ impl PanelPart {
                         .text_color(c.text_secondary)
                         .child(Mark::new("no-limit-mark", MarkKind::Info))
                         .child(text("no-limit", "No limit"))
-                        .child(div().ml_auto().child(Help::new("help-no-limit", "No limit", tip).end())),
+                        .child(
+                            div()
+                                .ml_auto()
+                                .child(Help::new("help-no-limit", "No limit", tip).end()),
+                        ),
                 )
                 .child(format_line.child(data("size-format", line)));
         };
