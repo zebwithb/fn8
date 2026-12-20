@@ -156,9 +156,40 @@ impl Player {
         cx.notify();
     }
 
+    /// Gives each picture of this player back to GPUI: the image atlas of the GPU keeps none
+    /// of them. A screen calls it just before it drops the player, because a dropped player
+    /// cannot reach the atlas: each picture that it leaves there stays until the window
+    /// clears it, up to 5.8 MB of GPU memory for each opened clip at 1600 x 900.
+    ///
+    /// The editor calls it in the update where it closes the clip, and the Library when the
+    /// preview of a card ends. With the player in `self.player: Option<Entity<Player>>` of
+    /// the screen:
+    ///
+    /// ```ignore
+    /// if let Some(player) = self.player.take() {
+    ///     player.update(cx, |player, cx| player.release_pictures(window, cx));
+    /// }
+    /// ```
+    ///
+    /// `window` is the window that draws the player. The player pauses and holds no picture
+    /// after the call (see [`Playback::release`]). GPUI removes a picture at once, except the
+    /// picture of the last frame of the window: that one goes when the window draws its next
+    /// frame, which this call asks for.
+    pub fn release_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for picture in self.playback.release() {
+            cx.drop_image(picture, Some(window));
+        }
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn playback(&self) -> &Playback {
         &self.playback
+    }
+
+    #[cfg(test)]
+    pub(crate) fn playback_mut(&mut self) -> &mut Playback {
+        &mut self.playback
     }
 }
 
