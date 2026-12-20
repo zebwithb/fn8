@@ -309,6 +309,57 @@ mod tests {
         assert!(!layout.app_old().exists());
     }
 
+    /// The cutover of the app to GPUI (WP-GP25): a package whose file set differs from the
+    /// installed one. The install leaves exactly the files of the new package: a file that
+    /// only the old set had goes, a new file comes, and `fn8-ui.exe` is the new program.
+    #[test]
+    fn a_package_with_another_file_set_leaves_only_its_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates = dir.path().join("updates");
+        let with = |package: Package, add: &str, remove: &str| {
+            std::fs::write(package.dir.join(add), format!("only in {add}")).unwrap();
+            if !remove.is_empty() {
+                std::fs::remove_file(package.dir.join(remove)).unwrap();
+            }
+            let key = crate::sign::tests::test_key();
+            let info = package.manifest.info();
+            let manifest =
+                crate::package::write_manifest(&package.dir, &info, vec![], Some(&key)).unwrap();
+            Package {
+                dir: package.dir,
+                manifest,
+            }
+        };
+        // The old app had a file of its web view; the new one has a file of its own and no
+        // `bin/avutil.dll`.
+        let old = with(
+            make_package(&updates, "0.1.536", "2026-12-19T10:00:00Z", "web view"),
+            "WebView2Loader.dll",
+            "",
+        );
+        let new = with(
+            make_package(&updates, "0.1.537", "2026-12-20T10:00:00Z", "GPUI"),
+            "sherpa-onnx-c-api.dll",
+            "bin/avutil.dll",
+        );
+        let layout = Layout::new(dir.path().join("root"));
+        layout.install(&old, |_| Ok(())).unwrap();
+        layout.finish().unwrap();
+        assert_eq!(app_version(&layout, &[&old, &new]), "0.1.536");
+
+        layout.install(&new, |_| Ok(())).unwrap();
+        layout.finish().unwrap();
+        // `app_version` fails on a missing file and on a file of another version.
+        assert_eq!(app_version(&layout, &[&old, &new]), "0.1.537");
+        assert!(!layout.app().join("WebView2Loader.dll").exists());
+        assert!(!layout.app().join("bin").exists());
+        assert!(layout.app().join("sherpa-onnx-c-api.dll").exists());
+        assert_eq!(
+            std::fs::read_to_string(layout.app().join("fn8-ui.exe")).unwrap(),
+            "fn8-ui.exe GPUI"
+        );
+    }
+
     #[test]
     fn a_crash_between_the_two_renames_is_recovered() {
         let dir = tempfile::tempdir().unwrap();

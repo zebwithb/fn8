@@ -332,10 +332,9 @@ mod tests {
 
     /// WP-U11 acceptance 2, the table of `design/v2/spec.md` section 21.9: each row is a
     /// `Status`, and the bullet of the tray menu is its `buffer_mode`, also while a game or
-    /// the desktop records in `Auto`, during `Restarting` and in the error state. The rows go
-    /// to `ui/src/lib/fixtures/buffer_table.json` (`FN8_UPDATE_FIXTURES=1` writes it), and
-    /// `bun test` (`ui/src/lib/buffer.test.ts`) gives the same status to the top bar, which
-    /// must select the same cell.
+    /// the desktop records in `Auto`, during `Restarting` and in the error state. The window
+    /// selects the same cell for the same rows (`fn8_view::buffer`, the test of the 10 rows of
+    /// section 21.9).
     #[test]
     fn the_table_of_section_21_9_selects_the_same_cell_in_the_tray_and_the_window() {
         use fn8_types::ipc::BufferHealth;
@@ -402,24 +401,8 @@ mod tests {
             ("error_on", failed(On), On),
             ("error_auto", failed(Auto), Auto),
         ];
-        let mut table = Vec::new();
         for (name, status, bullet) in rows {
             assert_eq!(Shown::of(&status).mode, bullet, "{name}");
-            table.push(serde_json::json!({ "row": name, "status": status, "bullet": bullet }));
         }
-
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../ui/src/lib/fixtures/buffer_table.json");
-        let expected = serde_json::to_string_pretty(&table).unwrap() + "\n";
-        if std::env::var_os("FN8_UPDATE_FIXTURES").is_some_and(|v| v == "1") {
-            std::fs::write(&path, &expected).unwrap();
-        }
-        let actual = std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .replace("\r\n", "\n");
-        assert!(
-            actual == expected,
-            "buffer_table.json is out of date: run `FN8_UPDATE_FIXTURES=1 cargo test -p fn8 table_of_section_21_9`"
-        );
     }
 }

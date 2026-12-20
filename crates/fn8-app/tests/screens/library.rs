@@ -272,7 +272,7 @@ fn a_thumbnail_that_arrives_later_shows_on_its_card(cx: &mut TestAppContext) {
 
 /// The sample video of the repository: the mock clips have no video file.
 fn sample_video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/mock-public/sample.webm")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.webm")
 }
 
 /// A folder of this test with `names` as copies of the sample video (each its own clip file).

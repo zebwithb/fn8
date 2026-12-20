@@ -422,10 +422,9 @@ mod tests {
     use crate::edits::new_edits;
     use crate::speakers::shown_at;
 
-    /// The answers of the engine that `crates/fn8-ui/tests/contract.rs` writes for the Svelte
-    /// app: a muted track hides its lines, a line in a removed part hides, and the current word
-    /// of `Word pop`.
-    const SUBTITLE_RULES: &str = include_str!("../../../ui/src/lib/fixtures/subtitle_rules.json");
+    /// The answers of the engine that `crates/fn8-ui/tests/contract.rs` writes: a muted track
+    /// hides its lines, a line in a removed part hides, and the current word of `Word pop`.
+    const SUBTITLE_RULES: &str = include_str!("../../fn8-ui/tests/fixtures/subtitle_rules.json");
 
     #[derive(Deserialize)]
     struct RuleCase {

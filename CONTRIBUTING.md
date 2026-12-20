@@ -8,7 +8,6 @@ Issues and pull requests are welcome.
    cargo fmt --all --check
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
-   cd ui && bun run check && bun test
    ```
 3. GPU tests are `#[ignore]`; run them with `-- --ignored` on an NVIDIA PC.
 

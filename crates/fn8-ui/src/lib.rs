@@ -1,11 +1,10 @@
-//! The app of fn8 (`fn8-ui.exe`): its backend and, with the feature `webview`, its Tauri 2
-//! window. Work packages WP-U1, WP-U2 and WP-U3; WP-GP2 (the backend with no web view).
+//! The backend of the fn8 app (`fn8-ui.exe`): the library with no window. Work packages WP-U1,
+//! WP-U2 and WP-U3; WP-GP2 (the backend with no web view); WP-GP25 (the cutover: the GPUI app
+//! `fn8-app` builds `fn8-ui.exe` on top of this crate).
 //!
-//! With the default feature `webview`, the crate is the Tauri app: the binary `fn8-ui`, the
-//! Tauri commands (`commands`), `run` and `run_with_backend`. Without it
-//! (`default-features = false`, for the GPUI app `fn8-app`), the crate is a library with no
-//! Tauri, no `wry`, no `tao` and no WebView2 (`tests/no_webview.rs` fails on them): the same
-//! backend, the same app rules, and 1 call for each command (section "API with no Tauri").
+//! The crate has no window library: no Tauri, no `wry`, no `tao` and no WebView2
+//! (`tests/no_webview.rs` fails on them). The window is the GPUI app (`crates/fn8-app`); it
+//! calls 1 method of [`AppState`] for each command (section "API for the window").
 //!
 //! The UI process starts on request and exits when its window closes, or after the last
 //! export job when the window closed during exports. It never keeps a tray icon, so it costs
@@ -25,7 +24,7 @@
 //!   (WP-U3) the stored edits of a clip ([`Backend::clip_edits`],
 //!   [`Backend::set_clip_edits`]), the waveform of a track ([`Backend::track_levels`],
 //!   `fn8_media::track_levels`) and its decoded sound ([`Backend::decode_track`],
-//!   [`TrackAudio`], sent as raw bytes by the command `decode_track`).
+//!   [`TrackAudio`]).
 //! - Clip versions (WP-L2): a clip has its original and at most one edited version, a render
 //!   of its edits (`fn8_library::edited_path`). The library shows one card for it
 //!   ([`LibraryClip`]: the JSON of `ClipMeta` with `edited` and `last_target`; `path` is the
@@ -75,7 +74,7 @@
 //!   menu `Add game`: each program with a window that `fn8_games::GameIndex::offers_to_add`
 //!   offers, as a [`GameProgram`] with its full path), `check_game_folder` (the folder rule
 //!   `fn8_games::can_be_library`) and `pick_program` (the full path of a program). The list
-//!   logic of the screen is in `ui/src/lib/games.ts`; it writes the config with `write_config`.
+//!   logic of the screen is in `fn8_view::games`; it writes the config with `write_config`.
 //! - [`types`]: request and response types of the commands, the recorder
 //!   events ([`UiEvent`]), and [`predict_export_budget`], which plans with
 //!   `fn8_export::plan_source`. Prediction and export requests carry the edits of the editor
@@ -84,9 +83,8 @@
 //! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
 //!   touch `fn8.exe`. [`focus_running_window`]: a second start brings the open
 //!   window to the front, and shows it when a close hid it for the export queue.
-//! - `run` and `run_with_backend` (feature `webview`): start the window. The window has
-//!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
-//!   `run` first starts `fn8.exe` from its own folder, hidden, when the
+//! - The window (`crates/fn8-app`) has square corners (`DWMWCP_DONOTROUND`) and a title bar in
+//!   the theme color. Its start first starts `fn8.exe` from its own folder, hidden, when the
 //!   recorder pipe is absent ([`launch::open_backend`]). Closing the window leaves the
 //!   recorder running.
 //!   `--screen settings` (the tray item `Settings` of `fn8.exe`) opens the window on
@@ -199,14 +197,14 @@
 //!   thread (Windows background mode, 1 picture at a time, the newest clip first). Only
 //!   `list_clips` of [`RealBackend`] fills it and queues the clips without a picture; each new
 //!   picture sends [`UiEvent::ThumbReady`] `{ path, thumb }` (JSON type `thumb_ready`; `path` is
-//!   the clip of the card). [`Backend::thumb_folder`] is the folder that the asset protocol
-//!   serves (not recursive). The mock makes no pictures.
+//!   the clip of the card). [`Backend::thumb_folder`] is the folder of the pictures. The mock
+//!   makes no pictures.
 //! - Mic level (WP-U15, `design/v2/spec.md` section 25, way 2): [`mic_level`]. The command
 //!   `watch_mic(on: bool)`: with `on` true, the window visible and `audio.microphone` on, the
 //!   app opens its own capture stream on the microphone of the config
 //!   ([`fn8_audio::MicMeter`]) and sends [`UiEvent::MicLevel`] `{ health, peak_db }` (JSON type
 //!   `mic_level`; [`MicHealth`] `open | muted | reopening | failed`) for each window of 100
-//!   ms. The page asks every 5 s; the stream closes 15 s after the last ask
+//!   ms. The window asks every 5 s; the stream closes 15 s after the last ask
 //!   ([`mic_level::MIC_LEASE`]), and at once on `on: false`, a new device or a new
 //!   `audio.noise_suppression` (it opens again with it: WP-MD4, the bar then shows the level
 //!   after the noise filter), a hide or a minimize of the window, and the exit of the app.
@@ -214,13 +212,14 @@
 //!   its key is up, and the row shows `Held` instead of the bar. The command
 //!   `test_hotkey(key: TestKey)` (`save | long | talk | bookmark`) tests each of the 4 keys.
 //!
-//! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
-//! these types, and `tests/contract.rs` writes the fixtures that its tests read.
+//! `tests/contract.rs` checks the JSON of the formats that outlive a process: the config, the
+//! stored edits, the recorder status, the update check of `fn8-update.exe` and the rules that
+//! `fn8_view` reads (fixtures in `tests/fixtures/`).
 //!
-//! # API with no Tauri
+//! # API for the window
 //!
-//! Each Tauri command is 1 call of this API, with the same name, and the Tauri app is a thin
-//! layer on top of it. A window that is not a web page (the GPUI app) uses it in the same way.
+//! Each command is 1 method of [`AppState`], with the name of the command. The GPUI app
+//! (`crates/fn8-app`) uses it.
 //!
 //! - Start ([`launch`]): [`Flags::parse`] (`--updated <version>`, `--screen
 //!   library|settings`), [`claim_instance`] (the single instance and the log; a second start
@@ -246,17 +245,16 @@
 //! - The commands: 1 method of [`AppState`] for each command, with the name of the command,
 //!   for the recorder, the clips, the highlights, the config, the exports, the subtitles and
 //!   voices, the editor, the updates, the logs, the PC check, the games, the microphones and
-//!   the GPUs. [`AppResult`]: the error is the text of the command. Exceptions:
-//!   `set_frame_theme` is [`window::apply_frame_style`], and the Tauri app adds the clip
-//!   folder to the scope of its asset protocol after `write_config`.
+//!   the GPUs. [`AppResult`]: the error is the text of the command. Exception:
+//!   `set_frame_theme` is [`window::apply_frame_style`].
 //! - The calls that need the window take its handle ([`HWND`]): [`window::apply_frame_style`]
 //!   (square corners, title bar), [`window::show`] and [`window::hide`] (what
-//!   [`AppEvent::ShowWindow`] and [`AppEvent::HideWindow`] ask of a window with no Tauri),
+//!   [`AppEvent::ShowWindow`] and [`AppEvent::HideWindow`] ask of the window),
 //!   [`window_icon::apply_app_icons`] (the window icon at its
 //!   DPI), [`drag::drag_files`] (the drag-out, on the window thread, with the files of
 //!   [`AppState::start_drag`]), [`AppState::pick_folder`] and [`AppState::pick_program`] (the
 //!   pickers owned by the window). [`focus_running_window`] finds the window by its title
-//!   `fn8`, in `fn8-ui.exe` and in `fn8-app.exe`.
+//!   `fn8` in `fn8-ui.exe`.
 
 #[cfg(not(windows))]
 compile_error!("fn8-ui is a Windows app: it needs the Windows shell, clipboard and window manager");
@@ -266,8 +264,6 @@ pub mod app_log;
 pub mod backend;
 mod clipboard;
 pub mod close_rule;
-#[cfg(feature = "webview")]
-pub mod commands;
 pub mod config_store;
 pub mod drag;
 pub mod error;
@@ -287,8 +283,6 @@ pub mod speakers;
 mod system;
 mod thumbs;
 pub mod types;
-#[cfg(feature = "webview")]
-mod webview;
 pub mod window;
 pub mod window_icon;
 
@@ -308,11 +302,8 @@ pub use types::{
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
     GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
     MicHealth, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary,
-    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TestKey, TrackAudio, UI_EVENT,
-    UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
-    screen_hash,
+    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TestKey, TrackAudio, UiEvent,
+    UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
 };
-#[cfg(feature = "webview")]
-pub use webview::{run, run_with_backend};
 /// The window handle of the calls that need the window, in the `windows` version of this crate.
 pub use windows::Win32::Foundation::HWND;

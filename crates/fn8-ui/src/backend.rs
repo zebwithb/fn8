@@ -130,7 +130,7 @@ pub trait Backend: Send + Sync {
     /// Return clip folder usage and configured storage cap.
     fn storage_usage(&self) -> Result<StorageUsage, BackendError>;
 
-    /// Root folder where clips are stored (for the asset protocol scope), without scanning
+    /// Root folder where clips are stored, without scanning
     /// the folder or querying SQLite.
     fn clip_folder(&self) -> PathBuf {
         self.storage_usage()
@@ -166,8 +166,8 @@ pub trait Backend: Send + Sync {
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError>;
 
     /// Check that each path is a library clip and return the files to drag out: the current
-    /// version of each clip. The Tauri command runs the OS drag (copy effect only) with these
-    /// files.
+    /// version of each clip. The window runs the OS drag (copy effect only) with these files
+    /// ([`crate::drag::drag_files`]).
     fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError>;
 
     /// Show `path` in File Explorer: a folder opens, a file opens its folder

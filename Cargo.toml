@@ -27,12 +27,11 @@ fn8-shell = { path = "crates/fn8-shell" }
 fn8-export = { path = "crates/fn8-export" }
 fn8-games = { path = "crates/fn8-games" }
 fn8-highlights = { path = "crates/fn8-highlights" }
-# The move of the app from Tauri to GPUI (docs/workplan/GPUI.md). `fn8-ui` without its default
-# feature is the backend with no web view.
-fn8-ui = { path = "crates/fn8-ui", default-features = false }
+# The app: `fn8-ui` is the backend with no window, `fn8-app` the GPUI window that builds
+# `fn8-ui.exe` (docs/workplan/GPUI.md).
+fn8-ui = { path = "crates/fn8-ui" }
 fn8-view = { path = "crates/fn8-view" }
 fn8-player = { path = "crates/fn8-player" }
-fn8-app = { path = "crates/fn8-app" }
 
 # Windows and media
 windows = "0.62.2"
@@ -47,8 +46,6 @@ tray-icon = "0.28.0"
 muda = "0.22.1"
 clipboard-win = "5.4.3"
 trash = "5.4.0"
-tauri = "2.13.0"
-tauri-build = "2.8.0"
 # The native window (docs/workplan/GPUI.md): GPUI of Zed, Apache-2.0. Pre-1.0, so both crates
 # have an exact pin and change together, on purpose.
 gpui = "=0.3.0"

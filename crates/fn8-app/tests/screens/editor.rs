@@ -1022,10 +1022,9 @@ fn a_fast_part_plays_its_stretched_sound_in_less_time(_cx: &mut TestAppContext) 
 
 // ---------- The kept view after a leave, and the late replies ----------
 
-/// A video file of the repository (a clip of the mock has none): the sample of the mock of the
-/// web page, 135 KB.
+/// A video file of the repository (a clip of the mock has none), 135 KB.
 fn sample_video() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/mock-public/sample.webm")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.webm")
 }
 
 #[gpui::test]

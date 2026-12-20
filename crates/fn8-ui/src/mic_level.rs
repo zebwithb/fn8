@@ -1,8 +1,8 @@
 //! The mic meter of the row `Mic level` of Settings > Audio (WP-U15, `design/v2/spec.md`
-//! section 25, way 2: the app reads the microphone while the page is open).
+//! section 25, way 2: the app reads the microphone while the row shows).
 //!
-//! The page sends the command `watch_mic(on: true)` when Settings > Audio shows and the window
-//! is visible, again every 5 s while it stays, and `watch_mic(on: false)` when the page leaves
+//! The window calls `watch_mic(on: true)` when Settings > Audio shows and the window is
+//! visible, again every 5 s while it stays, and `watch_mic(on: false)` when the section leaves
 //! or the window hides. [`MicWatch`] then runs 1 [`fn8_audio::MicMeter`] on the microphone of
 //! the config: `audio.microphone_device`, or the default device, as the recorder chooses it.
 //! With `audio.microphone` off, no stream opens. A new `Mic device` opens the stream again on

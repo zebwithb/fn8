@@ -1,8 +1,8 @@
 //! Puts the fn8 app icon and an application manifest into `fn8.exe`.
 //!
 //! The icon is `crates/fn8-ui/icons/icon.ico` (WP-D5 draws it), so File Explorer and the
-//! taskbar show it. `fn8-ui.exe` gets the same file through `tauri-build`, and
-//! `fn8-update.exe` through its own build script.
+//! taskbar show it. `fn8-ui.exe` (the app, `crates/fn8-app/build.rs`) and `fn8-update.exe` get
+//! the same file through their own build scripts.
 //!
 //! The manifest asks for Common Controls 6: with a linked resource, the tray menu crate
 //! (`muda`) imports `TaskDialogIndirect`, which only version 6 of `comctl32.dll` has.

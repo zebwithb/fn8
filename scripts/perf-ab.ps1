@@ -184,45 +184,6 @@ function Install-PresentMon {
     return $dest
 }
 
-function Get-WebView2ChildState {
-    param(
-        [int[]]$RecorderPids,
-        [int[]]$UiPids
-    )
-    $rootPids = @()
-    if ($RecorderPids) { $rootPids += $RecorderPids }
-    if ($UiPids)       { $rootPids += $UiPids }
-    if ($rootPids.Count -eq 0) {
-        return $false
-    }
-    $wvProcs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'msedgewebview2.exe'" -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
-    if ($wvProcs.Count -eq 0) {
-        return $false
-    }
-    $ownedPids = New-Object 'System.Collections.Generic.HashSet[int]'
-    foreach ($p in $rootPids) {
-        [void]$ownedPids.Add([int]$p)
-    }
-    $changed = $true
-    while ($changed) {
-        $changed = $false
-        foreach ($proc in $wvProcs) {
-            $pidVal  = [int]$proc.ProcessId
-            $ppidVal = [int]$proc.ParentProcessId
-            if ($ownedPids.Contains($ppidVal) -and (-not $ownedPids.Contains($pidVal))) {
-                [void]$ownedPids.Add($pidVal)
-                $changed = $true
-            }
-        }
-    }
-    foreach ($proc in $wvProcs) {
-        if ($ownedPids.Contains([int]$proc.ProcessId)) {
-            return $true
-        }
-    }
-    return $false
-}
-
 function Read-RecorderSampleState {
     param(
         [string]$RecorderBaseName,
@@ -237,14 +198,11 @@ function Read-RecorderSampleState {
     $recRunning = ($recProcs.Count -gt 0)
     $uiRunning  = ($uiProcs.Count -gt 0)
 
-    $recPids = @()
-    $uiPids  = @()
     $totalWsBytes = [int64]0
     $deltaCpuSec  = [double]0.0
     $newCpuByPid  = @{}
 
     foreach ($p in $recProcs) {
-        $recPids += [int]$p.Id
         try {
             $totalWsBytes += [int64]$p.WorkingSet64
             $cpuSec = [double]$p.TotalProcessorTime.TotalSeconds
@@ -259,9 +217,6 @@ function Read-RecorderSampleState {
             # Process may have exited mid-sample.
         }
     }
-    foreach ($p in $uiProcs) {
-        $uiPids += [int]$p.Id
-    }
 
     $cpuPct = 0.0
     if ($ElapsedSeconds -gt 0 -and $LogicalCores -gt 0 -and $recRunning) {
@@ -269,7 +224,6 @@ function Read-RecorderSampleState {
     }
     # PLAN uses decimal megabytes: 1 MB = 1,000,000 bytes.
     $wsMB = [double]$totalWsBytes / 1000000.0
-    $wvChild = Get-WebView2ChildState -RecorderPids $recPids -UiPids $uiPids
 
     return @{
         Row = [PSCustomObject]@{
@@ -278,7 +232,6 @@ function Read-RecorderSampleState {
             RecorderCpuPct       = [Math]::Round($cpuPct, 4)
             RecorderWorkingSetMB = [Math]::Round($wsMB, 3)
             UiRunning            = $(if ($uiRunning) { 1 } else { 0 })
-            WebView2ChildRunning = $(if ($wvChild) { 1 } else { 0 })
         }
         CpuByPid = $newCpuByPid
     }
@@ -560,7 +513,6 @@ function Measure-RecorderStats {
     $maxCpu        = [double]0.0
     $maxWsMB       = [double]0.0
     $uiSeen        = $false
-    $wvChildSeen   = $false
 
     foreach ($file in $ProcFiles) {
         $rows = @(Import-Csv -LiteralPath $file.FullName)
@@ -584,9 +536,6 @@ function Measure-RecorderStats {
             if (Parse-BoolOrIntFlag -Value $row.UiRunning) {
                 $uiSeen = $true
             }
-            if (Parse-BoolOrIntFlag -Value $row.WebView2ChildRunning) {
-                $wvChildSeen = $true
-            }
         }
     }
 
@@ -602,7 +551,6 @@ function Measure-RecorderStats {
         MaxCpuPct            = $maxCpu
         MaxWorkingSetMB      = $maxWsMB
         UiRunning            = $uiSeen
-        WebView2ChildRunning = $wvChildSeen
     }
 }
 
@@ -683,9 +631,9 @@ function Invoke-PerfCompare {
                 $details.Add(("Recorder peak working set ({0:N1} MB) exceeds {1:N1} MB." -f $recStats.MaxWorkingSetMB, $script:LimitRecorderMemMB))
             }
         }
-        if ($recStats.UiRunning -or $recStats.WebView2ChildRunning) {
+        if ($recStats.UiRunning) {
             $reasons.Add('LIMIT_UI_PROCESS')
-            $details.Add("UI process detected during play (UiRunning=$($recStats.UiRunning), WebView2Child=$($recStats.WebView2ChildRunning)).")
+            $details.Add("UI process detected during play (UiRunning=$($recStats.UiRunning)).")
         }
     }
 
@@ -710,7 +658,7 @@ function Invoke-PerfCompare {
             }
         }
         if ($null -ne $recStats) {
-            Write-Host ("  recorder   samples={0} (running={1})  cpu_mean={2:N2}% (max={3:N2}%)  ws_peak={4:N1} MB  ui={5}  webview2_child={6}" -f $recStats.SampleCount, $recStats.RunningCount, $recStats.MeanCpuPct, $recStats.MaxCpuPct, $recStats.MaxWorkingSetMB, $recStats.UiRunning, $recStats.WebView2ChildRunning)
+            Write-Host ("  recorder   samples={0} (running={1})  cpu_mean={2:N2}% (max={3:N2}%)  ws_peak={4:N1} MB  ui={5}" -f $recStats.SampleCount, $recStats.RunningCount, $recStats.MeanCpuPct, $recStats.MaxCpuPct, $recStats.MaxWorkingSetMB, $recStats.UiRunning)
         }
         if ($passed) {
             Write-Host 'RESULT: PASS (all PLAN section 7 limits satisfied)' -ForegroundColor Green
@@ -748,8 +696,7 @@ function Invoke-SelfTestMode {
         @{ Name = 'fail-low1-cost';        ExpectPass = $false; ExpectReasons = @('LIMIT_LOW1_COST') },
         @{ Name = 'fail-cpu';              ExpectPass = $false; ExpectReasons = @('LIMIT_CPU') },
         @{ Name = 'fail-memory';           ExpectPass = $false; ExpectReasons = @('LIMIT_MEMORY') },
-        @{ Name = 'fail-ui-process';       ExpectPass = $false; ExpectReasons = @('LIMIT_UI_PROCESS') },
-        @{ Name = 'fail-webview2-child';   ExpectPass = $false; ExpectReasons = @('LIMIT_UI_PROCESS') }
+        @{ Name = 'fail-ui-process';       ExpectPass = $false; ExpectReasons = @('LIMIT_UI_PROCESS') }
     )
 
     $failures = 0
