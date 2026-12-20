@@ -260,25 +260,28 @@ pub const PRESS_KEYS: [&str; 4] = ["space", "enter", "up", "down"];
 /// - Left, Right, Home, End, Page Up and Page Down (the rest of [`CONTROL_KEYS`]): `name &&
 ///   !TextInput && !KeyCapture && !Popup && !Control`, so a control that takes the arrows keeps
 ///   them, and a button does not (Left seeks while `Play` has the focus);
-/// - each other plain key (`f`, `delete`, `j`): `name && !TextInput && !KeyCapture && !Popup`,
-///   so it works also while a button has the focus, as in the Svelte app.
+/// - Shift+Enter and each other plain key (`f`, `delete`, `j`): `name && !TextInput &&
+///   !KeyCapture && !Popup`, so it works also while a button has the focus, as in the Svelte
+///   app (`Editor.svelte` line 1357: Shift+Enter splits the selected line with no `!control`).
 pub fn screen_keys(name: &str, keystroke: &str) -> String {
     let last = keystroke.split(' ').next_back().unwrap_or(keystroke);
     let parts: Vec<&str> = last.split('-').collect();
     let key = parts.last().copied().unwrap_or(last);
-    let command = parts[..parts.len().saturating_sub(1)]
+    let modifiers = &parts[..parts.len().saturating_sub(1)];
+    let command = modifiers
         .iter()
         .any(|modifier| matches!(*modifier, "ctrl" | "alt" | "cmd" | "super" | "platform"));
+    let shift_enter = key == "enter" && modifiers.contains(&"shift");
     let (capture, popup) = (kit::KEY_CAPTURE, kit::POPUP);
     if command {
         format!("{name} && !{capture} && !{popup}")
-    } else if PRESS_KEYS.contains(&key) {
+    } else if PRESS_KEYS.contains(&key) && !shift_enter {
         format!(
             "{name} && !TextInput && !{capture} && !{popup} && !{} && !{}",
             kit::CONTROL,
             kit::PRESS
         )
-    } else if CONTROL_KEYS.contains(&key) {
+    } else if CONTROL_KEYS.contains(&key) && !shift_enter {
         format!(
             "{name} && !TextInput && !{capture} && !{popup} && !{}",
             kit::CONTROL

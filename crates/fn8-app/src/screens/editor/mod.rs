@@ -109,6 +109,9 @@ pub struct EditorView {
     shown: bool,
     /// The clip of the list Highlights that the editor holds (`heldPath`).
     held: Option<PathBuf>,
+    /// The count of the opens: only the reply of the newest open keeps its hold and shows its
+    /// reads (2 opens of 1 path can be in flight).
+    opens: u64,
     _subscription: Subscription,
 }
 
@@ -146,6 +149,7 @@ impl Screen for EditorView {
             missing: false,
             shown: false,
             held: None,
+            opens: 0,
             _subscription: subscription,
         }
     }
@@ -169,6 +173,8 @@ impl Screen for EditorView {
         self.shown = true;
         self.missing = false;
         self.release(cx);
+        self.opens += 1;
+        let open = self.opens;
         self.state
             .update(cx, |state, cx| state.open(path.clone(), cx));
         // A store of the edits that waits lands first, then the card, then the hold of a clip
@@ -194,7 +200,7 @@ impl Screen for EditorView {
         });
         cx.spawn(async move |this, cx| {
             let read: fn8_ui::AppResult<_> = task.await;
-            this.update(cx, |view, cx| view.opened(&path, read, cx))
+            this.update(cx, |view, cx| view.opened(&path, open, read, cx))
                 .ok();
         })
         .detach();
@@ -244,14 +250,18 @@ impl EditorView {
         self.missing
     }
 
-    /// The reads of the open of `path` ended.
+    /// The reads of the open number `open_id` of `path` ended. A reply of an older open (the
+    /// user left, or opened another clip or the same clip again before it came) releases its
+    /// hold and shows nothing, so 2 opens of 1 path in flight end with 1 hold.
     fn opened(
         &mut self,
         path: &std::path::Path,
+        open_id: u64,
         read: fn8_ui::AppResult<Opened>,
         cx: &mut Context<Self>,
     ) {
-        let open = self.state.read(cx).path().map(PathBuf::as_path) == Some(path);
+        let open =
+            open_id == self.opens && self.state.read(cx).path().map(PathBuf::as_path) == Some(path);
         let Ok(Some((card, held, edits, transcript))) = read else {
             if open {
                 self.missing = true;
@@ -263,7 +273,7 @@ impl EditorView {
             if open && self.shown {
                 self.held = Some(card.meta.path.clone());
             } else {
-                // The user left or opened another clip before the hold came back.
+                // The user left or opened a clip again before the hold came back.
                 let held = card.meta.path.clone();
                 self.model
                     .read(cx)

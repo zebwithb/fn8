@@ -479,6 +479,45 @@ impl ConfigWrites {
     }
 }
 
+/// The changes that restart the buffer and that no write stored yet
+/// ([`AppModel::update_config_restarting`]): the oldest and the newest generation. A write has
+/// the whole config, so the write of a generation stores each change up to it, and the write
+/// after it is the newest local change at its start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RestartChanges {
+    oldest: Option<u64>,
+    newest: Option<u64>,
+}
+
+impl RestartChanges {
+    /// A change of `generation` restarts the buffer.
+    fn changed(&mut self, generation: u64) {
+        self.oldest.get_or_insert(generation);
+        self.newest = Some(generation);
+    }
+
+    /// The write of `generation` stored the config: `true` when it stored a change that
+    /// restarts the buffer. A newer change that restarts it waits for its own write, which
+    /// shows `Buffer restarts` again: the notice follows the newest change.
+    fn written(&mut self, generation: u64) -> bool {
+        if self.oldest.is_none_or(|oldest| oldest > generation) {
+            return false;
+        }
+        match self.newest {
+            Some(newest) if newest > generation => self.oldest = Some(newest),
+            _ => *self = Self::default(),
+        }
+        true
+    }
+
+    /// The newest write failed and the window took the config of the file back: no change
+    /// that restarts the buffer waits. A failed write with a newer write after it keeps them:
+    /// the newer write has them too.
+    fn taken_back(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// The newest config of the window and the writes of the config file. The shell keeps it and
 /// writes the newest config at the end of the app ([`ConfigFlush::flush`]), so a close with a
 /// write in flight or waiting loses no change.
@@ -623,9 +662,12 @@ pub struct AppModel {
     editor_clip: Option<PathBuf>,
     /// The stored edits of the editor that the end of the app writes.
     edits_flush: Arc<EditsFlush>,
-    /// The generation of the oldest change that restarts the buffer and that no write stored
-    /// yet ([`AppModel::update_config_restarting`]).
-    restart_change: Option<u64>,
+    /// The changes that restart the buffer and that no write stored yet
+    /// ([`AppModel::update_config_restarting`]).
+    restart_changes: RestartChanges,
+    /// The game scan of a quiet model ([`AppModel::set_sample_games`]); `None`: the sample
+    /// games of the mock.
+    sample_games: Option<AppResult<fn8_ui::GameScan>>,
     /// The timer that ends the info bar `Buffer restarts`.
     restart_notice: Option<Task<()>>,
     /// The marks of the window that outlive the app ([`AppModel::first_time`]).
@@ -707,7 +749,8 @@ impl AppModel {
             cancel_requested: false,
             editor_clip: None,
             edits_flush: Arc::default(),
-            restart_change: None,
+            restart_changes: RestartChanges::default(),
+            sample_games: None,
             restart_notice: None,
             marks: UiMarks::new(startup),
             _events: listen,
@@ -1153,7 +1196,9 @@ impl AppModel {
         let cancelled = std::mem::take(&mut self.cancel_requested);
         let mut next = self.update.read(cx).get().clone();
         next.download = None;
-        next.installing = false;
+        // A good start of the updater keeps `Install` off until the app exits
+        // (`UpdateBar.svelte` line 18).
+        next.installing = result.is_ok();
         self.update.update(cx, |part, cx| part.set(next, cx));
         if let Err(error) = result
             && !cancelled
@@ -1271,10 +1316,19 @@ impl AppModel {
     }
 
     /// The scan of the index of Settings > Games ([`RealCall::ScanGames`]); the sample games in
-    /// a quiet model.
+    /// a quiet model, or the scan that a test set ([`Self::set_sample_games`]).
     pub fn scan_games(&mut self, cx: &mut Context<Self>) -> Task<AppResult<fn8_ui::GameScan>> {
-        let sample = Ok(fn8_ui::backend::sample_game_scan());
+        let sample = self
+            .sample_games
+            .clone()
+            .unwrap_or_else(|| Ok(fn8_ui::backend::sample_game_scan()));
         self.real_read(RealCall::ScanGames, sample, cx, |app| app.scan_games())
+    }
+
+    /// A test of a quiet model sets what [`Self::scan_games`] gives: a scan with no game or a
+    /// scan error (`Err(text)`). The real app reads the PC and never uses it.
+    pub fn set_sample_games(&mut self, scan: AppResult<fn8_ui::GameScan>) {
+        self.sample_games = Some(scan);
     }
 
     /// The items of the menu `Add game` ([`RealCall::GamePrograms`]); sample programs in a
@@ -1333,18 +1387,16 @@ impl AppModel {
         let Some(write) = self.marks.set(mark) else {
             return false;
         };
-        if let Some((path, text)) = write {
-            cx.background_spawn(async move {
-                if let Some(folder) = path.parent()
-                    && let Err(error) =
-                        std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, text))
-                {
-                    tracing::warn!("cannot write the marks of the window: {error}");
-                }
-            })
-            .detach();
+        if let Some(write) = write {
+            cx.background_spawn(async move { write.run() }).detach();
         }
         true
+    }
+
+    /// The file of the marks of the window ([`UiMarks::FILE`]): `None` in a quiet model, which
+    /// keeps the marks in memory only.
+    pub fn marks_file(&self) -> Option<&std::path::Path> {
+        self.marks.path.as_deref()
     }
 
     /// The folder picker of Windows, owned by `window`, from `start` ([`RealCall::PickFolder`]).
@@ -1462,18 +1514,15 @@ impl AppModel {
     ) {
         let before = self.writes.local;
         self.update_config(change, cx);
-        if self.writes.local != before && self.restart_change.is_none() {
-            self.restart_change = Some(self.writes.local);
+        if self.writes.local != before {
+            self.restart_changes.changed(self.writes.local);
         }
     }
 
-    /// The write of `generation` stored a change that restarts the buffer: show `Buffer
-    /// restarts` while the recorder buffers.
-    fn restart_written(&mut self, generation: u64, cx: &mut Context<Self>) {
-        if self.restart_change.is_none_or(|first| first > generation) {
-            return;
-        }
-        self.restart_change = None;
+    /// A write stored a change that restarts the buffer: show `Buffer restarts` for
+    /// [`RESTART_NOTICE`] from now while the recorder buffers (a newer one starts the time
+    /// again).
+    fn restart_written(&mut self, cx: &mut Context<Self>) {
         let buffering = matches!(
             self.status(cx),
             Some(Some(status)) if status.state == RecorderState::Buffering
@@ -1543,10 +1592,12 @@ impl AppModel {
             }
         }
         self.config.update(cx, |part, cx| part.set(state, cx));
-        if self.config_not_saved(cx) {
-            self.restart_change = None;
-        } else {
-            self.restart_written(generation, cx);
+        if !self.config_not_saved(cx) {
+            if self.restart_changes.written(generation) {
+                self.restart_written(cx);
+            }
+        } else if next.is_none() {
+            self.restart_changes.taken_back();
         }
         if let Some(next) = next {
             self.write_config(next, cx);
@@ -2064,6 +2115,40 @@ pub struct UiMarks {
     /// The file was read (a quiet model: at once).
     ready: bool,
     marks: std::collections::BTreeSet<String>,
+    /// The count of the writes of the file that [`Self::set`] made.
+    writes: u64,
+    /// The newest write that reached the file: an older write that runs after it writes
+    /// nothing ([`MarksWrite::run`]).
+    written: Arc<Mutex<u64>>,
+}
+
+/// 1 write of the whole file of the marks ([`UiMarks::set`]), on the background executor.
+#[derive(Debug)]
+pub(crate) struct MarksWrite {
+    path: PathBuf,
+    text: String,
+    number: u64,
+    written: Arc<Mutex<u64>>,
+}
+
+impl MarksWrite {
+    /// Write the file, unless a newer write reached it already: 2 marks close together end in
+    /// 1 file with both, whatever the order of their writes.
+    pub(crate) fn run(self) {
+        let mut written = lock(&self.written);
+        if *written >= self.number {
+            return;
+        }
+        let result = self
+            .path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&self.path, &self.text));
+        match result {
+            Ok(()) => *written = self.number,
+            Err(error) => tracing::warn!("cannot write the marks of the window: {error}"),
+        }
+    }
 }
 
 impl UiMarks {
@@ -2079,7 +2164,7 @@ impl UiMarks {
         Self {
             ready: path.is_none(),
             path,
-            marks: Default::default(),
+            ..Self::default()
         }
     }
 
@@ -2095,13 +2180,21 @@ impl UiMarks {
     }
 
     /// Set `mark`: `None` when it was set already or the file was not read yet, else the
-    /// write of the file (`None` inside: memory only).
-    fn set(&mut self, mark: &str) -> Option<Option<(PathBuf, String)>> {
+    /// write of the whole file (`None` inside: memory only).
+    fn set(&mut self, mark: &str) -> Option<Option<MarksWrite>> {
         if !self.ready || !self.marks.insert(mark.to_owned()) {
             return None;
         }
         let text: String = self.marks.iter().map(|mark| format!("{mark}\n")).collect();
-        Some(self.path.clone().map(|path| (path, text)))
+        Some(self.path.clone().map(|path| {
+            self.writes += 1;
+            MarksWrite {
+                path,
+                text,
+                number: self.writes,
+                written: Arc::clone(&self.written),
+            }
+        }))
     }
 }
 
@@ -2410,6 +2503,20 @@ mod tests {
                 Some("Update failed")
             );
         });
+        // A good start of the updater keeps `Install` off until the app exits
+        // (`UpdateBar.svelte` line 18).
+        model.update(cx, |model, cx| {
+            let task = cx.background_spawn(async { Ok(()) });
+            model.install_started(true, task, cx);
+        });
+        cx.run_until_parked();
+        model.read_with(cx, |model, cx| {
+            assert!(
+                model.update(cx).installing,
+                "Install stays off after a good start"
+            );
+            assert_eq!(model.update(cx).download, None);
+        });
     }
 
     #[gpui::test]
@@ -2455,14 +2562,108 @@ mod tests {
     fn the_marks_of_the_real_app_come_from_their_file() {
         let mut marks = UiMarks {
             path: Some(PathBuf::from("ui-marks.txt")),
-            ready: false,
-            marks: Default::default(),
+            ..UiMarks::default()
         };
-        assert_eq!(marks.set("a"), None, "nothing before the read");
+        assert!(marks.set("a").is_none(), "nothing before the read");
         marks.loaded("highlights.introduced\r\n\n");
-        assert_eq!(marks.set("highlights.introduced"), None, "set in the file");
+        assert!(
+            marks.set("highlights.introduced").is_none(),
+            "set in the file"
+        );
         let write = marks.set("b").expect("a new mark").expect("a file");
-        assert_eq!(write.1, "b\nhighlights.introduced\n");
+        assert_eq!(write.text, "b\nhighlights.introduced\n");
+    }
+
+    #[test]
+    fn two_marks_close_together_end_in_1_file_with_both() {
+        let folder = std::env::temp_dir().join(format!("fn8-app-marks-{}", std::process::id()));
+        std::fs::remove_dir_all(&folder).ok();
+        let file = folder.join(UiMarks::FILE);
+        let mut marks = UiMarks {
+            path: Some(file.clone()),
+            ..UiMarks::default()
+        };
+        marks.loaded("");
+        let first = marks.set("a").expect("a new mark").expect("a file");
+        let second = marks.set("b").expect("a new mark").expect("a file");
+        // The 2 writes run on the background executor in any order: the second one first.
+        second.run();
+        first.run();
+        let text = std::fs::read_to_string(&file).expect("the file");
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(text, "a\nb\n", "the older write replaced the newer one");
+    }
+
+    #[test]
+    fn buffer_restarts_follows_the_newest_change_that_restarts_the_buffer() {
+        let mut changes = RestartChanges::default();
+        // A (1) restarts the buffer, B (2) too while A writes. A fails and B is written after
+        // it: the write of B has both, so it shows the notice.
+        changes.changed(1);
+        changes.changed(2);
+        assert!(
+            changes.written(2),
+            "B shows Buffer restarts after a failed A"
+        );
+        assert_eq!(changes, RestartChanges::default());
+        // A (3) is written, then B (4): each write shows the notice again, so its 4 s start
+        // after the newest change.
+        changes.changed(3);
+        changes.changed(4);
+        assert!(changes.written(3), "A");
+        assert!(changes.written(4), "B starts the notice again");
+        assert!(
+            !changes.written(5),
+            "a change that does not restart the buffer"
+        );
+        // A change that the window took back shows nothing.
+        changes.changed(6);
+        changes.taken_back();
+        assert!(!changes.written(6));
+    }
+
+    #[test]
+    fn a_close_waits_for_the_write_in_flight() {
+        use std::sync::mpsc::channel;
+        let flush = Arc::new(ConfigFlush::default());
+        let order: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        flush.changed(1, &config(true, true, 60));
+        flush.changed(2, &config(true, true, 30));
+        let (in_flight, flight) = channel::<()>();
+        let (release, released) = channel::<()>();
+        let writer = {
+            let (flush, order) = (Arc::clone(&flush), Arc::clone(&order));
+            std::thread::spawn(move || {
+                flush.write_with(1, &config(true, true, 60), |written| {
+                    in_flight.send(()).ok();
+                    released.recv().ok();
+                    lock(&order).push("A");
+                    Ok(written.clone())
+                })
+            })
+        };
+        flight.recv().expect("the write of A runs");
+        // The window closes while A writes: the close waits for A, then writes B.
+        let (closed, close) = channel::<()>();
+        let closer = {
+            let (flush, order) = (Arc::clone(&flush), Arc::clone(&order));
+            std::thread::spawn(move || {
+                let wrote = flush.flush_with(|written| {
+                    lock(&order).push("B");
+                    Ok(written.clone())
+                });
+                closed.send(()).ok();
+                wrote
+            })
+        };
+        assert!(
+            close.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the close did not wait for the write in flight"
+        );
+        release.send(()).expect("A ends");
+        writer.join().expect("the writer").expect("A is written");
+        assert!(closer.join().expect("the close"), "the close wrote B");
+        assert_eq!(*lock(&order), vec!["A", "B"]);
     }
 
     #[gpui::test]

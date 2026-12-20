@@ -18,7 +18,8 @@
 //! [`Section::key`] while the section shows, also with the focus in the list of the sections;
 //! the Keys list shows [`Section::KEYS`]. 2 sections may take the same key: only the shown
 //! one gets it. A section with a list that scrolls by itself at the full height of the pane
-//! (Games, `Settings.svelte` line 634) sets [`Section::FILL`].
+//! (Games, `Settings.svelte` line 634) sets [`Section::FILL`] and puts its list into
+//! [`fill_list`]. [`use_sections`] lets a test show its own sections.
 
 mod app;
 mod audio;
@@ -82,9 +83,10 @@ pub trait Section: Render + Sized {
     /// `GAMES_KEYS` of `GamesSection.svelte`; `None`: the keys of Settings.
     const KEYS: Option<&'static [(&'static str, &'static str)]> = None;
 
-    /// The section fills the pane: no scroll of the pane, and the root of the section gets the
-    /// height below the title (`settings-pane--fill`). Its own list scrolls (a
-    /// [`crate::kit::ScrollArea`] with `flex_1`).
+    /// The section fills the pane (`settings-pane--fill`): the root of the section
+    /// (`.flex().flex_col().flex_1()`) takes the height below the title down to the status bar,
+    /// and its list goes into [`fill_list`] (at least [`FILL_LIST_MIN_HEIGHT`], with its own
+    /// [`crate::kit::ScrollArea`]). In a window too low for that, the pane scrolls.
     const FILL: bool = false;
 
     /// The view of the section. It runs inside an update of the app view: do not read or
@@ -227,15 +229,61 @@ pub fn slug(name: &str) -> String {
 
 /// The index of the section of `slug`, else `Clip`.
 pub fn section_index(slug_name: Option<&str>) -> usize {
+    index_in(SECTIONS, slug_name)
+}
+
+/// The index of the section of `slug` in `list`, else the first.
+fn index_in(list: &[SectionEntry], slug_name: Option<&str>) -> usize {
     slug_name
-        .and_then(|wanted| SECTIONS.iter().position(|entry| slug(entry.name) == wanted))
+        .and_then(|wanted| list.iter().position(|entry| slug(entry.name) == wanted))
         .unwrap_or(0)
+}
+
+/// The sections that a test shows in Settings ([`use_sections`]).
+struct SectionList(&'static [SectionEntry]);
+
+impl gpui::Global for SectionList {}
+
+/// A test shows the sections of `sections` in Settings in place of [`SECTIONS`]: a seam for
+/// the tests of the base (the keys of a section, its Keys list, the fill layout) with test
+/// sections. Call it before Settings opens. The app never calls it.
+pub fn use_sections(sections: &'static [SectionEntry], cx: &mut App) {
+    cx.set_global(SectionList(sections));
+}
+
+/// The least height of the list of a [`Section::FILL`] section (`components.css` line 2510:
+/// `.settings-group--fill > .game-list { min-height: 160px }`). In a window too low for it
+/// the pane scrolls.
+pub const FILL_LIST_MIN_HEIGHT: f32 = 160.0;
+
+/// The box of the list of a [`Section::FILL`] section: it takes the height that the rows above
+/// it leave down to the status bar, and at least [`FILL_LIST_MIN_HEIGHT`]. Put the list in it
+/// in a [`ScrollArea`], so it scrolls by itself. The list lies in the box (`absolute`), so its
+/// rows never make the box higher.
+pub fn fill_list(list: impl IntoElement) -> gpui::Div {
+    div()
+        .relative()
+        .flex_grow_1()
+        .flex_shrink_0()
+        .h(px(FILL_LIST_MIN_HEIGHT))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(list),
+        )
 }
 
 /// The Settings screen.
 pub struct SettingsView {
     model: Entity<AppModel>,
     app: Entity<AppView>,
+    /// The sections: [`SECTIONS`], or the list of a test ([`use_sections`]).
+    list: &'static [SectionEntry],
     focus: FocusHandle,
     section: usize,
     sections: HashMap<usize, AnyView>,
@@ -256,6 +304,9 @@ impl Screen for SettingsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let list = cx
+            .try_global::<SectionList>()
+            .map_or(SECTIONS, |sections| sections.0);
         let observe = AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify());
         let path = model.read(cx).call(cx, |app| app.backend().config_path());
         cx.spawn(async move |this, cx| {
@@ -279,11 +330,12 @@ impl Screen for SettingsView {
         Self {
             model,
             app,
+            list,
             focus,
             section: 0,
             sections: HashMap::new(),
             showing: None,
-            nav: SECTIONS
+            nav: list
                 .iter()
                 .enumerate()
                 .map(|(index, _)| cx.focus_handle().tab_stop(index == 0))
@@ -303,14 +355,14 @@ impl Screen for SettingsView {
         else {
             return;
         };
-        let index = section_index(section.as_deref());
+        let index = index_in(self.list, section.as_deref());
         self.select(index, window, cx);
         self.show(Some(index), window, cx);
         let orders = [(*test, SectionOrder::Test), (*change, SectionOrder::Change)];
         let view = self.section_view(window, cx);
         for (asked, order) in orders {
             if asked {
-                (SECTIONS[index].order)(&view, order, window, cx);
+                (self.list[index].order)(&view, order, window, cx);
             }
         }
     }
@@ -323,23 +375,23 @@ impl Screen for SettingsView {
 impl SettingsView {
     /// The open section.
     pub fn section(&self) -> &'static str {
-        SECTIONS[self.section].name
+        self.list[self.section].name
     }
 
     /// The view of the section `name`, once Settings built it.
     pub fn section_of(&self, name: &str) -> Option<&AnyView> {
-        let index = SECTIONS.iter().position(|entry| entry.name == name)?;
+        let index = self.list.iter().position(|entry| entry.name == name)?;
         self.sections.get(&index)
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let index = index % SECTIONS.len();
+        let index = index % self.list.len();
         self.nav[self.section] = self.nav[self.section].clone().tab_stop(false);
         self.section = index;
         self.nav[index] = self.nav[index].clone().tab_stop(true);
         self.section_view(window, cx);
         // The Keys list shows the keys of the shown section.
-        let keys = SECTIONS[index].keys.map(|keys| {
+        let keys = self.list[index].keys.map(|keys| {
             keys.iter()
                 .map(|(key, action)| ((*key).into(), (*action).into()))
                 .collect()
@@ -365,7 +417,7 @@ impl SettingsView {
         let Some(view) = self.sections.get(&self.section).cloned() else {
             return;
         };
-        if (SECTIONS[self.section].key)(&view, event, typing, window, cx) {
+        if (self.list[self.section].key)(&view, event, typing, window, cx) {
             cx.stop_propagation();
         }
     }
@@ -378,13 +430,13 @@ impl SettingsView {
         if let Some(old) = self.showing
             && let Some(view) = self.sections.get(&old).cloned()
         {
-            (SECTIONS[old].shown)(&view, false, window, cx);
+            (self.list[old].shown)(&view, false, window, cx);
         }
         self.showing = index;
         if let Some(new) = index
             && let Some(view) = self.sections.get(&new).cloned()
         {
-            (SECTIONS[new].shown)(&view, true, window, cx);
+            (self.list[new].shown)(&view, true, window, cx);
         }
     }
 
@@ -392,7 +444,7 @@ impl SettingsView {
     pub fn open_section(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.select(index, window, cx);
         self.show(Some(self.section), window, cx);
-        let slug = SharedString::from(slug(SECTIONS[self.section].name));
+        let slug = SharedString::from(slug(self.list[self.section].name));
         self.app
             .update(cx, |app, _| app.keep_settings_section(slug));
     }
@@ -402,14 +454,15 @@ impl SettingsView {
         if let Some(view) = self.sections.get(&self.section) {
             return view.clone();
         }
-        let view = (SECTIONS[self.section].build)(&self.model, &self.app, window, cx);
+        let view = (self.list[self.section].build)(&self.model, &self.app, window, cx);
         self.sections.insert(self.section, view.clone());
         view
     }
 
     fn sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme(cx).colors;
-        let items = SECTIONS.iter().enumerate().map(|(index, entry)| {
+        let count = self.list.len();
+        let items = self.list.iter().enumerate().map(|(index, entry)| {
             let name = entry.name;
             let current = index == self.section;
             let this = cx.entity();
@@ -451,12 +504,12 @@ impl SettingsView {
                 .on_key_down(move |event, window, cx| {
                     let step = match kit::key(event) {
                         Some("down") => 1,
-                        Some("up") => SECTIONS.len() - 1,
+                        Some("up") => count - 1,
                         _ => return,
                     };
                     cx.stop_propagation();
                     keys.update(cx, |view, cx| {
-                        let next = (view.section + step) % SECTIONS.len();
+                        let next = (view.section + step) % count;
                         view.open_section(next, window, cx);
                         window.focus(&view.nav[next], cx);
                     });
@@ -498,8 +551,8 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let on_key = cx.listener(Self::section_key);
         let c = theme(cx).colors;
-        let name = SECTIONS[self.section].name;
-        let fill = SECTIONS[self.section].fill;
+        let name = self.list[self.section].name;
+        let fill = self.list[self.section].fill;
         let not_saved = self.model.read(cx).config_not_saved(cx);
         let section = self.section_view(window, cx);
         let sidebar = self.sidebar(window, cx);
@@ -510,8 +563,9 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .max_w(px(size::SETTINGS_MAX_WIDTH))
-            // `settings-group--fill`: the section takes the height below the title.
-            .when(fill, |el| el.flex_1().min_h_0())
+            // `settings-group--fill`: the section takes the height below the title, and no
+            // less than its content (the list at its least height).
+            .when(fill, |el| el.flex_1())
             .child(
                 div()
                     .flex()
@@ -535,28 +589,18 @@ impl Render for SettingsView {
                 )
             })
             .child(section);
-        let body = div().px(px(size::SPACE_6)).py(px(size::SPACE_2));
-        let pane = if fill {
-            // `settings-pane--fill`: no scroll of the pane; the list of the section scrolls.
-            body.flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(group)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    ScrollArea::new("settings-pane")
-                        .track(&self.pane)
-                        .child(body.child(group)),
-                )
-                .into_any_element()
-        };
+        // `settings-pane--fill` (`components.css` lines 2425 to 2440): the body is at least as
+        // high as the pane, so the section fills it down to the status bar; in a window too
+        // low for the list at its least height the pane scrolls, as without the fill.
+        let body = div()
+            .px(px(size::SPACE_6))
+            .py(px(size::SPACE_2))
+            .when(fill, |el| el.flex().flex_col().min_h_full());
+        let pane = div().flex().flex_1().min_w_0().child(
+            ScrollArea::new("settings-pane")
+                .track(&self.pane)
+                .child(body.child(group)),
+        );
         screen_root("Settings", &self.focus)
             .flex()
             .on_key_down(on_key)

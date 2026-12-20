@@ -146,7 +146,13 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, free),
         KeyBinding::new("shift-tab", FocusPrev, free),
-        KeyBinding::new("escape", HideTip, Some(help::HELP_CONTEXT)),
+        // With the Keys list or the queue open, Esc closes the popup first (`App.svelte` line
+        // 64 takes Esc on the window before the glyph): the binding does not match then.
+        KeyBinding::new(
+            "escape",
+            HideTip,
+            Some(&format!("{} && !{POPUP}", help::HELP_CONTEXT)),
+        ),
     ]);
     // Gray text only: ClearType gives each glyph color fringes (the rule of the gray look).
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
@@ -164,25 +170,42 @@ pub(crate) struct FocusReveal {
 impl gpui::Global for FocusReveal {}
 
 /// The areas of each window that a screen declared as a picture in the last frame that drew
-/// them ([`picture_area`]), in logical px.
+/// them ([`picture_area`]), in logical px. The global exists only in a test or a picture run
+/// ([`record_picture_areas`]).
 #[derive(Default)]
 struct PictureAreas(std::collections::HashMap<gpui::WindowId, Vec<Bounds<Pixels>>>);
 
 impl gpui::Global for PictureAreas {}
 
+/// A test or a picture run keeps the picture areas of each frame ([`picture_areas`]). Call it
+/// before the first frame. The app never calls it, so the shipped app keeps no list.
+pub fn record_picture_areas(cx: &mut App) {
+    cx.set_global(PictureAreas::default());
+}
+
 /// An area that may have color (a thumbnail, the video, the color wheel): the checks of the
 /// look skip its pixels and its painted quads (`tests/gpu_shot.rs`, `tests/look.rs`). Put it as
 /// the last child of the `relative` element that holds the picture: it covers that element and
 /// takes no pointer and no key. Each other pixel of a screen stays gray (`GPUI.md` rule 4.2).
+/// Only the visible part counts (the part in the content mask: a picture scrolled under a bar
+/// frees no pixel of the bar), and an area that covers most of the window fails the checks
+/// ([`crate::shot::area_failures`]).
 pub fn picture_area() -> impl IntoElement {
     canvas(
         |bounds, window, cx| {
+            if !cx.has_global::<PictureAreas>() {
+                return;
+            }
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            if visible.size.width <= px(0.0) || visible.size.height <= px(0.0) {
+                return;
+            }
             let id = window.window_handle().window_id();
-            cx.default_global::<PictureAreas>()
+            cx.global_mut::<PictureAreas>()
                 .0
                 .entry(id)
                 .or_default()
-                .push(bounds);
+                .push(visible);
         },
         |_, _, _, _| {},
     )
@@ -193,9 +216,10 @@ pub fn picture_area() -> impl IntoElement {
 }
 
 /// The picture areas of `window` in device px (x, y, width, height), for the checks of the
-/// look ([`crate::shot::hue_failures`], [`crate::shot::scene_failures_in`]). The list is
-/// complete after a frame that drew each view again (`Window::refresh`, then a draw): a cached
-/// view that did not draw keeps its areas out of the list.
+/// look ([`crate::shot::hue_failures`], [`crate::shot::scene_failures_in`]), after
+/// [`record_picture_areas`] (else none). The list is complete after a frame that drew each view
+/// again (`Window::refresh`, then a draw): a cached view that did not draw keeps its areas out
+/// of the list.
 pub fn picture_areas(window: &Window, cx: &App) -> Vec<crate::shot::Area> {
     let scale = window.scale_factor();
     let id = window.window_handle().window_id();
@@ -228,8 +252,10 @@ pub fn root(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Stat
     if window.focused(cx).is_none() {
         window.focus(&focus, cx);
     }
-    let window_id = window.window_handle().window_id();
-    cx.default_global::<PictureAreas>().0.remove(&window_id);
+    if cx.has_global::<PictureAreas>() {
+        let window_id = window.window_handle().window_id();
+        cx.global_mut::<PictureAreas>().0.remove(&window_id);
+    }
     let theme = theme(cx);
     div()
         .id(id)

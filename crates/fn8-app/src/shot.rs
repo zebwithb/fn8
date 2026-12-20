@@ -6,7 +6,8 @@
 //! - [`hue_failures`]: a pixel with a hue (R, G and B differ by more than [`HUE_TOLERANCE`]):
 //!   a fill, a text or an icon in a color, outside the areas that may have color (the video
 //!   picture, the color wheel).
-//! - [`picture_failures`]: an empty picture (1 color, or almost).
+//! - [`area_failures`]: a picture area that covers most of the window (a screen that declares
+//!   itself a picture would skip the checks).
 //! - [`scene_failures`]: a painted quad with a radius above 0, a fill or a border with a hue, a
 //!   fill that is not 1 color, or an underline with a hue.
 //! - [`tree_failures`]: a visible text of more than [`MAX_WORDS`] words that is not data
@@ -92,6 +93,26 @@ pub fn hue_failures(rgba: &[u8], width: u32, height: u32, allowed: &[Area]) -> V
         failures.push(format!("{more} more pixels have a hue"));
     }
     failures
+}
+
+/// The largest share of a picture that 1 picture area may cover. The video of the editor
+/// covers about 70 % of a window of 2560 x 1440; an area on the root of a screen covers more
+/// than 90 %, and the checks would skip that whole screen.
+pub const MAX_AREA_SHARE: f64 = 0.8;
+
+/// The picture areas of `allowed` that cover more than [`MAX_AREA_SHARE`] of a picture of
+/// `width` x `height` (device px).
+pub fn area_failures(allowed: &[Area], width: u32, height: u32) -> Vec<String> {
+    let whole = f64::from(width) * f64::from(height);
+    allowed
+        .iter()
+        .filter(|&&(_, _, w, h)| {
+            whole > 0.0 && f64::from(w) * f64::from(h) > MAX_AREA_SHARE * whole
+        })
+        .map(|&(x, y, w, h)| {
+            format!("the picture area at ({x}, {y}) {w} x {h} covers most of the window")
+        })
+        .collect()
 }
 
 /// An empty RGBA picture: more than [`EMPTY_SHARE`] of its pixels have 1 color, or it has

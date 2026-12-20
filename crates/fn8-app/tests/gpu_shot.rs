@@ -86,6 +86,7 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             kit::init(cx);
+            kit::record_picture_areas(cx);
             shell::init(cx);
             let names = cx.text_system().all_font_names();
             Theme::set_font(theme::pick_font(&names), cx);
@@ -236,6 +237,7 @@ async fn shoot_all(
                 .into_iter()
                 .chain(shot::picture_failures(image.as_raw()))
                 .chain(shot::scene_failures_in(&quads, &underlines, &areas))
+                .chain(shot::area_failures(&areas, image.width(), image.height()))
                 .chain(
                     ((image.width(), image.height()) != (width, height))
                         .then(|| format!("the picture is {} x {}", image.width(), image.height())),

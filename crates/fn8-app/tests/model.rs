@@ -503,11 +503,14 @@ fn the_model_drops_the_events_after_it_ends(cx: &mut TestAppContext) {
 // ---------- WP-GP0G: the second fix round ----------
 
 use fn8_app::gallery::Gallery;
+use fn8_app::kit::{ScrollArea, TextInput, TextInputEvent};
 use fn8_app::model::{RealCall, ScreenData, Startup, quiet_app, ungated_methods};
 use fn8_app::screens::editor::{EditorEvent, EditorState};
-use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
+use fn8_app::screens::settings::{
+    SaveSection, Section, SectionEntry, SectionOrder, SettingsView, fill_list, use_sections,
+};
 use fn8_app::shell;
-use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+use gpui::{Focusable as _, ScrollDelta, ScrollEvent, point, px, size};
 
 /// Navigate the window of `view` to `route`.
 fn go(cx: &mut VisualTestContext, view: &Entity<AppView>, route: Route) {
@@ -736,7 +739,7 @@ fn each_screen_has_the_focus_when_it_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn esc_hides_the_tip_of_a_help_glyph_before_the_keys_list(cx: &mut TestAppContext) {
+fn esc_closes_the_keys_list_before_the_tip_of_a_help_glyph(cx: &mut TestAppContext) {
     let (_, model, _, cx) = settings(cx);
     keys(cx, "shift-/");
     let mut found = false;
@@ -749,20 +752,19 @@ fn esc_hides_the_tip_of_a_help_glyph_before_the_keys_list(cx: &mut TestAppContex
     }
     assert!(found, "Tab reaches a help glyph");
     assert_eq!(count_nodes(cx, "Tooltip", None), 1, "its tip shows");
+    // `App.svelte` line 64 takes Esc on the window before the glyph: the Keys list closes
+    // first.
+    keys(cx, "escape");
+    assert!(
+        !model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "the first Esc closes the Keys list"
+    );
+    assert_eq!(count_nodes(cx, "Tooltip", None), 1, "the tip stays");
     keys(cx, "escape");
     assert_eq!(
         count_nodes(cx, "Tooltip", None),
         0,
-        "the first Esc hides the tip"
-    );
-    assert!(
-        model.read_with(cx, |model, cx| model.popups(cx).keys),
-        "the Keys list stays"
-    );
-    keys(cx, "escape");
-    assert!(
-        !model.read_with(cx, |model, cx| model.popups(cx).keys),
-        "the second Esc closes the Keys list"
+        "the next Esc hides the tip"
     );
     let glyph = focused_name(cx);
     keys(cx, "tab");
@@ -1078,6 +1080,42 @@ fn the_demo_makes_no_real_call(cx: &mut TestAppContext) {
     );
     let checks = cx.update(|_, cx| model.update(cx, |model, cx| model.start_update_checks(cx)));
     assert!(!checks, "the demo never checks for an update");
+    // The marks of the window stay in memory: a quiet model has no file for them.
+    assert_eq!(
+        model.read_with(cx, |model, _| model.marks_file().map(|f| f.to_path_buf())),
+        None
+    );
+}
+
+#[gpui::test]
+fn a_quiet_model_gives_an_empty_game_list_or_a_scan_error_on_request(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, true);
+    let scan = |cx: &mut VisualTestContext| {
+        let task = cx.update(|_, cx| model.update(cx, |model, cx| model.scan_games(cx)));
+        let got: Rc<RefCell<Option<Result<usize, String>>>> = Rc::default();
+        let put = Rc::clone(&got);
+        cx.update(|_, cx| {
+            cx.spawn(async move |_| {
+                *put.borrow_mut() = Some(task.await.map(|scan| scan.games.len()));
+            })
+            .detach()
+        });
+        cx.run_until_parked();
+        got.borrow_mut().take().expect("the scan ended")
+    };
+    assert_eq!(scan(cx), Ok(10), "the sample games");
+    let empty = fn8_ui::GameScan {
+        games: Vec::new(),
+        missing_folders: Vec::new(),
+    };
+    cx.update(|_, cx| model.update(cx, |model, _| model.set_sample_games(Ok(empty))));
+    assert_eq!(scan(cx), Ok(0), "an empty list");
+    cx.update(|_, cx| {
+        model.update(cx, |model, _| {
+            model.set_sample_games(Err("Steam is locked".to_owned()))
+        })
+    });
+    assert_eq!(scan(cx), Err("Steam is locked".to_owned()), "a scan error");
 }
 
 #[gpui::test]
@@ -1819,7 +1857,8 @@ fn a_key_of_a_screen_never_takes_the_key_of_a_focused_control(cx: &mut TestAppCo
     );
     assert_eq!(
         shell::screen_keys("Test", "shift-enter"),
-        "Test && !TextInput && !KeyCapture && !Popup && !Control && !Press"
+        "Test && !TextInput && !KeyCapture && !Popup",
+        "Shift+Enter acts also on a focused control (`Editor.svelte` line 1357)"
     );
     assert_eq!(
         shell::screen_keys("Test", "pagedown"),
@@ -2337,5 +2376,308 @@ fn the_queue_stays_for_its_close_motion_then_goes(cx: &mut TestAppContext) {
     assert!(
         !tree(cx).contains("\"QUEUE\""),
         "the popup goes after its close motion"
+    );
+}
+
+#[gpui::test]
+fn a_clip_opened_twice_in_a_short_time_is_held_once(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let listed = mock.add_listed_clip();
+    let (mock, _, view, cx) = app_on(cx, mock, Route::Library, false);
+    // Open, leave and open the clip again before the first reply: 2 opens of 1 path in flight.
+    let editor = Route::Editor {
+        path: listed.clone(),
+    };
+    for route in [editor.clone(), Route::Library, editor] {
+        cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(route, window, cx)));
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        mock.audit_log().held_paths,
+        vec![listed],
+        "2 opens of 1 path in flight end with 1 hold"
+    );
+    go(cx, &view, Route::Library);
+    assert!(
+        mock.audit_log().held_paths.is_empty(),
+        "the leave released the hold: {:?}",
+        mock.audit_log().held_paths
+    );
+}
+
+#[gpui::test]
+fn a_release_over_a_bar_gives_the_focus_back_only_after_a_press_in_that_bar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton};
+    let (model, view, gallery, cx) = kit(cx);
+    let input = gallery.read_with(cx, |gallery, _| gallery.inputs().0.clone());
+    let blurs = Rc::new(Cell::new(0));
+    let blurred = Rc::clone(&blurs);
+    cx.update(|_, cx| {
+        cx.subscribe(&input, move |_, event: &TextInputEvent, _| {
+            if matches!(event, TextInputEvent::Blurred(_)) {
+                blurred.set(blurred.get() + 1);
+            }
+        })
+        .detach();
+    });
+    click(cx, "in-search");
+    assert_eq!(focused_name(cx).as_deref(), Some("Search"));
+    // A drag that selects in the field and ends over the top bar keeps the focus in the field.
+    let from = common::center(cx, "in-search");
+    let bar = gpui::point(px(1200.0), px(10.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(bar, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(bar, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Search"),
+        "a release over the top bar took the focus"
+    );
+    assert_eq!(blurs.get(), 0, "the field lost its focus");
+    // A press and a release in the top bar: the screen has the focus again.
+    cx.simulate_click(bar, Modifiers::none());
+    cx.run_until_parked();
+    let screen = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .screen_focus(ScreenId::Kit)
+                .is_some_and(|focus| focus.is_focused(window))
+        })
+    };
+    assert!(
+        screen(cx),
+        "a click in the top bar gives the focus to the screen"
+    );
+    // With the queue open, a click on the status bar gives no focus to the screen behind the
+    // queue, and the queue stays open.
+    keys(cx, "q");
+    click(cx, "statusbar");
+    assert!(
+        !screen(cx),
+        "a click on the status bar gave the focus to the screen behind the open queue"
+    );
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).queue),
+        "the queue stays open"
+    );
+}
+
+gpui::actions!(fn8_split_test, [Split]);
+
+#[gpui::test]
+fn shift_enter_of_a_screen_acts_also_while_a_button_has_the_focus(cx: &mut TestAppContext) {
+    let splits = Rc::new(Cell::new(0));
+    let split = Rc::clone(&splits);
+    cx.update(|cx| {
+        cx.bind_keys([shell::screen_key("shift-enter", Split, "Kit")]);
+        cx.on_action(move |_: &Split, _| split.set(split.get() + 1));
+    });
+    let (_, _, _, cx) = kit(cx);
+    click(cx, "b-copy");
+    keys(cx, "shift-enter");
+    assert_eq!(
+        splits.get(),
+        1,
+        "Shift+Enter did nothing while a button had the focus (`Editor.svelte` line 1357)"
+    );
+}
+
+/// A section of a test: it keeps each key that its hook gets with `typing`, and takes `a`
+/// while no text input has the focus. `FILL`: 8 rows, then a list of 40 rows in `fill_list`.
+struct TestSection<const FILL: bool> {
+    keys: Vec<(String, bool)>,
+    input: Entity<TextInput>,
+}
+
+const ALPHA_KEYS: &[(&str, &str)] = &[("A", "Add"), ("Q", "Queue")];
+const BETA_KEYS: &[(&str, &str)] = &[("A", "Add game")];
+
+impl<const FILL: bool> Section for TestSection<FILL> {
+    const KEYS: Option<&'static [(&'static str, &'static str)]> =
+        Some(if FILL { BETA_KEYS } else { ALPHA_KEYS });
+    const FILL: bool = FILL;
+
+    fn new(
+        _: Entity<AppModel>,
+        _: Entity<AppView>,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        Self {
+            keys: Vec::new(),
+            input: cx.new(|cx| TextInput::new("Name", cx)),
+        }
+    }
+
+    fn key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        typing: bool,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.keys.push((event.keystroke.key.clone(), typing));
+        event.keystroke.key == "a" && !typing
+    }
+}
+
+impl<const FILL: bool> gpui::Render for TestSection<FILL> {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
+        if !FILL {
+            return gpui::div().child(self.input.clone()).into_any_element();
+        }
+        let rows = (0..8).map(|index| {
+            gpui::div()
+                .flex_none()
+                .h(px(36.0))
+                .child(gpui::SharedString::from(format!("Row {index}")))
+        });
+        let list = (0..40).map(|index| {
+            gpui::div()
+                .h(px(28.0))
+                .child(gpui::SharedString::from(format!("Game {index}")))
+        });
+        gpui::div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .children(rows)
+            .child(
+                fill_list(ScrollArea::new("beta-list").child(gpui::div().children(list)))
+                    .debug_selector(|| "beta-list".into()),
+            )
+            .into_any_element()
+    }
+}
+
+const TEST_SECTIONS: &[SectionEntry] = &[
+    SectionEntry::of::<TestSection<false>>("Alpha"),
+    SectionEntry::of::<TestSection<true>>("Beta"),
+];
+
+/// The keys that the test section `name` of the window `view` got.
+fn section_keys<const FILL: bool>(
+    cx: &mut VisualTestContext,
+    view: &Entity<AppView>,
+    name: &str,
+) -> Vec<(String, bool)> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of(name).cloned())
+    })
+    .map(|section| {
+        section
+            .downcast::<TestSection<FILL>>()
+            .expect("a test section")
+            .read_with(cx, |section, _| section.keys.clone())
+    })
+    .unwrap_or_default()
+}
+
+#[gpui::test]
+fn only_the_shown_section_gets_its_keys_and_the_keys_list_shows_them(cx: &mut TestAppContext) {
+    cx.update(|cx| use_sections(TEST_SECTIONS, cx));
+    let (_, _, view, cx) = app(cx, Route::settings(Some("alpha")), false);
+    let count = |keys: &[(String, bool)]| keys.iter().filter(|(key, _)| key == "a").count();
+    keys(cx, "a");
+    assert_eq!(
+        section_keys::<false>(cx, &view, "Alpha"),
+        vec![("a".to_owned(), false)]
+    );
+    keys(cx, "shift-/");
+    assert!(tree(cx).contains("\"Add\""), "the Keys list of Alpha");
+    keys(cx, "a");
+    assert_eq!(
+        count(&section_keys::<false>(cx, &view, "Alpha")),
+        1,
+        "a key reached the section behind the Keys list"
+    );
+    keys(cx, "escape");
+    // A text input of the section: the key comes with `typing`, and the input keeps it.
+    let input = view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of("Alpha").cloned())
+            .and_then(|section| section.downcast::<TestSection<false>>().ok())
+            .map(|section| section.read(cx).input.clone())
+            .expect("the input of Alpha")
+    });
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+    keys(cx, "a");
+    assert_eq!(
+        section_keys::<false>(cx, &view, "Alpha").last(),
+        Some(&("a".to_owned(), true)),
+        "the hook got the key with `typing`"
+    );
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_string()),
+        "a"
+    );
+    // The 2 sections take the same key: only the shown one gets it.
+    click(cx, "section-beta");
+    keys(cx, "a");
+    assert_eq!(count(&section_keys::<true>(cx, &view, "Beta")), 1);
+    assert_eq!(
+        count(&section_keys::<false>(cx, &view, "Alpha")),
+        2,
+        "the hidden section got the key"
+    );
+    keys(cx, "shift-/");
+    assert!(tree(cx).contains("\"Add game\""), "the Keys list of Beta");
+}
+
+#[gpui::test]
+fn a_fill_section_takes_the_pane_and_the_pane_scrolls_in_a_low_window(cx: &mut TestAppContext) {
+    cx.update(|cx| use_sections(TEST_SECTIONS, cx));
+    let (_, _, _, cx) = app(cx, Route::settings(Some("beta")), false);
+    let bounds = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        (
+            common::center(cx, "beta-list"),
+            cx.debug_bounds("beta-list").expect("the list"),
+            cx.debug_bounds("statusbar").expect("the status bar"),
+        )
+    };
+    cx.simulate_resize(size(px(1280.0), px(800.0)));
+    let (_, list, bar) = bounds(cx);
+    let gap = f32::from(bar.top() - list.bottom());
+    assert!(
+        (0.0..=9.0).contains(&gap),
+        "the list ends {gap} px above the status bar"
+    );
+    assert!(list.size.height > px(160.0), "the list fills the pane");
+    // 800 x 500: the list keeps its 160 px, and the pane scrolls.
+    cx.simulate_resize(size(px(800.0), px(500.0)));
+    let (_, list, bar) = bounds(cx);
+    assert!(
+        (f32::from(list.size.height) - 160.0).abs() < 1.0,
+        "the list has {:?}",
+        list.size.height
+    );
+    assert!(
+        list.bottom() > bar.top(),
+        "the pane has more than its height"
+    );
+    cx.simulate_event(ScrollEvent {
+        position: point(px(300.0), px(150.0)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-200.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let (_, moved, _) = bounds(cx);
+    assert!(
+        moved.top() < list.top(),
+        "the wheel did not scroll the pane"
     );
 }

@@ -284,8 +284,8 @@ impl EditsFlush {
             .insert(path.to_path_buf(), (generation, stored));
     }
 
-    /// The clip at `from` moved to `to` (`Keep`): a change that waits for its store goes to
-    /// the new path (the thread of the window).
+    /// The clip at `from` moved to `to` (`Keep`): a change that waits for its store and a hold
+    /// of the store go to the new path (the thread of the window).
     fn moved(&self, from: &Path, to: &Path) {
         let mut state = lock(&self.state);
         if let Some(pending) = state.newest.remove(from) {
@@ -293,6 +293,9 @@ impl EditsFlush {
         }
         if let Some(written) = state.written.remove(from) {
             state.written.insert(to.to_path_buf(), written);
+        }
+        if state.held.remove(from) {
+            state.held.insert(to.to_path_buf());
         }
     }
 
@@ -1125,5 +1128,37 @@ mod tests {
         let failed = flush.write_with(path, |_, _| Err("the disk is full".to_owned()));
         assert!(failed.is_err());
         assert_eq!(flush.waiting(), 1, "the change waits");
+    }
+
+    #[test]
+    fn keep_during_a_hold_of_the_store_moves_the_hold_to_the_new_path() {
+        let flush = EditsFlush::default();
+        let (from, to) = (
+            Path::new("C:/Users/Sam/Videos/fn8/Highlights/Valorant.mp4"),
+            Path::new("C:/Users/Sam/Videos/fn8/Valorant/Valorant.mp4"),
+        );
+        // A job wrote its lines; the editor holds the store while it reads them, and an older
+        // change waits. `Keep` moves the clip.
+        flush.changed(from, Some(ClipEdits::new(30_000)));
+        flush.hold(from, true);
+        flush.moved(from, to);
+        let written = std::cell::RefCell::new(Vec::new());
+        let write = |path: &Path, _: Option<&ClipEdits>| {
+            written.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        };
+        flush.write_with(to, write).expect("no write");
+        assert!(
+            written.borrow().is_empty(),
+            "a store wrote older edits over the lines of the job at the new path"
+        );
+        // The hold ends at the new path (`hold_store(false)` after `moved`): no hold stays.
+        flush.hold(to, false);
+        assert!(
+            lock(&flush.state).held.is_empty(),
+            "the old path stays held"
+        );
+        flush.write_with(to, write).expect("a write");
+        assert_eq!(*written.borrow(), vec![to.to_path_buf()]);
     }
 }

@@ -28,9 +28,11 @@ const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (2560.0, 1440.0)];
 fn failures(name: &str, walk: bool, cx: &mut VisualTestContext) -> Vec<String> {
     let tree = common::tree(cx);
     let (quads, underlines, areas) = scene(cx);
+    let (width, height) = device_size(cx);
     let mut failures: Vec<String> = shot::tree_failures(&tree)
         .into_iter()
         .chain(shot::scene_failures_in(&quads, &underlines, &areas))
+        .chain(shot::area_failures(&areas, width, height))
         .collect();
     // The top bar and the status bar draw at least 3 quads: fewer is an empty view.
     if quads.len() < 3 {
@@ -70,6 +72,7 @@ fn routes() -> Vec<(String, Route)> {
 #[gpui::test]
 fn each_screen_passes_the_checks(cx: &mut TestAppContext) {
     common::init(cx);
+    cx.update(fn8_app::kit::record_picture_areas);
     let mut all = Vec::new();
     for dark in [true, false] {
         cx.update(|cx| {
@@ -123,19 +126,95 @@ fn scene(cx: &mut VisualTestContext) -> (Vec<gpui::Quad>, Vec<gpui::Underline>, 
     })
 }
 
+/// The size of the window in device px.
+fn device_size(cx: &mut VisualTestContext) -> (u32, u32) {
+    cx.update(|window, _| {
+        let size = window.viewport_size();
+        let scale = window.scale_factor();
+        (
+            (f32::from(size.width) * scale) as u32,
+            (f32::from(size.height) * scale) as u32,
+        )
+    })
+}
+
 /// The failures of the scene, the tree and the Tab stops of a view of `bad`.
 fn bad_failures(cx: &mut TestAppContext, bad: fn() -> gpui::AnyElement) -> Vec<String> {
     common::init(cx);
+    cx.update(fn8_app::kit::record_picture_areas);
     let (_, window) = cx.add_window_view(move |_, _| Bad(bad));
     window.run_until_parked();
     let tree = common::tree(window);
     let (quads, underlines, areas) = scene(window);
+    let (width, height) = device_size(window);
     let mut failures: Vec<String> = shot::tree_failures(&tree)
         .into_iter()
         .chain(shot::scene_failures_in(&quads, &underlines, &areas))
+        .chain(shot::area_failures(&areas, width, height))
         .collect();
     failures.extend(shot::focus_failures(&common::tree(window)));
     failures
+}
+
+#[gpui::test]
+fn a_picture_area_counts_its_visible_part_and_never_the_whole_window(cx: &mut TestAppContext) {
+    // A picture of 100 px in a box of 40 px that clips it: only the 40 px count.
+    common::init(cx);
+    cx.update(fn8_app::kit::record_picture_areas);
+    let (_, window) = cx.add_window_view(|_, _| {
+        Bad(|| {
+            div()
+                .h(px(40.0))
+                .w(px(80.0))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .w(px(80.0))
+                        .h(px(100.0))
+                        .child(fn8_app::kit::picture_area()),
+                )
+                .into_any_element()
+        })
+    });
+    let (_, _, areas) = scene(window);
+    let scale = window.update(|window, _| window.scale_factor());
+    assert_eq!(areas.len(), 1, "{areas:?}");
+    assert!(
+        f64::from(areas[0].3) <= f64::from(40.0 * scale) + 1.0,
+        "the hidden part of the picture counts: {areas:?}"
+    );
+    // A screen that declares its whole window as a picture fails the checks.
+    let failures = bad_failures(cx, || {
+        div()
+            .relative()
+            .size_full()
+            .child(div().size_full().bg(gpui::red()))
+            .child(fn8_app::kit::picture_area())
+            .into_any_element()
+    });
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("covers most of the window")),
+        "{failures:?}"
+    );
+}
+
+#[gpui::test]
+fn the_app_keeps_no_picture_area_outside_a_test_or_a_picture_run(cx: &mut TestAppContext) {
+    common::init(cx);
+    let (_, window) = cx.add_window_view(|_, _| {
+        Bad(|| {
+            div()
+                .relative()
+                .size(px(40.0))
+                .child(fn8_app::kit::picture_area())
+                .into_any_element()
+        })
+    });
+    let (_, _, areas) = scene(window);
+    assert!(areas.is_empty(), "the app keeps a list: {areas:?}");
 }
 
 #[gpui::test]

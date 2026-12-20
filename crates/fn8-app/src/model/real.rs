@@ -249,10 +249,11 @@ pub const FN8_UI_ALLOWED: &[&str] = &[
 ];
 
 /// The methods of GPUI that reach the PC, show something outside the window, or change the
-/// window or the app (GPUI 0.3.0 `App` and `Window`). The text input of the kit
-/// (`kit/input.rs`) may use the 2 calls of the clipboard: Ctrl+C, Ctrl+X and Ctrl+V are the
-/// action of the user. An entry with a receiver (`window.resize`) matches only with it: a
-/// `Vec::resize` of a screen is no call of GPUI.
+/// window or the app (GPUI 0.3.0 `App` and `Window`), as a call `.name(` or by path
+/// `Window::name(..)`. The text input of the kit (`kit/input.rs`) may use the 2 calls of the
+/// clipboard: Ctrl+C, Ctrl+X and Ctrl+V are the action of the user. `resize` matches a call
+/// with 1 argument (`Window::resize(size)`, on any receiver) and `Window::resize`: a
+/// `Vec::resize(len, value)` of a screen is no call of GPUI.
 pub const GPUI_CALLS: [&str; 37] = [
     "open_url",
     "open_with_system",
@@ -282,7 +283,7 @@ pub const GPUI_CALLS: [&str; 37] = [
     "activate_window",
     "open_window",
     "remove_window",
-    "window.resize",
+    "resize",
     "http_client",
     "screen_capture_sources",
     "play_system_bell",
@@ -362,16 +363,20 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
         if CLIPBOARD.contains(&name) && file.ends_with("src/kit/input.rs") {
             continue;
         }
-        let call = if name.contains('.') {
-            format!("{name}(")
-        } else {
-            format!(".{name}(")
-        };
-        for (at, _) in code.match_indices(&call) {
-            failures.push(format!(
-                "{file}:{}: `{name}` of GPUI reaches the PC or shows something",
-                line_of(at)
-            ));
+        for (at, path) in member_uses(&code, name) {
+            let gpui = match (name, path) {
+                // `Window::resize(window, size)`; `v.resize(len, value)` has 2 arguments.
+                ("resize", Some(owner)) => owner == "Window",
+                ("resize", None) => call_arguments(&code, at + name.len()) == Some(1),
+                (_, Some(owner)) => owner.starts_with(|c: char| c.is_ascii_uppercase()),
+                (_, None) => true,
+            };
+            if gpui {
+                failures.push(format!(
+                    "{file}:{}: `{name}` of GPUI reaches the PC or shows something",
+                    line_of(at)
+                ));
+            }
         }
     }
     failures
@@ -382,28 +387,81 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The byte offsets of each use of the method `method` in `code`: `.method(`, and
-/// `Type::method` with no identifier character after it (a call by path or a method passed as
-/// a function). A path whose part before `::method` is a module (snake case, `fn8_view::pc_check`)
-/// is no method.
-fn method_uses(code: &str, method: &str) -> Vec<usize> {
+/// Each use of the member `name` in `code` with its offset: a call `.name(` (also with spaces
+/// or a turbofish: `. name (`, `.name::<T>(`), with `None`; and a path `Owner::name` (a call
+/// by path, or a function passed as a value), with the last part of the owner (`AppState`;
+/// `>` for `<T>::name`). The whole identifier must match.
+fn member_uses<'a>(code: &'a str, name: &str) -> Vec<(usize, Option<&'a str>)> {
     let bytes = code.as_bytes();
-    let mut uses: Vec<usize> = code
-        .match_indices(&format!(".{method}("))
-        .map(|(at, _)| at)
-        .collect();
-    for (at, _) in code.match_indices(&format!("::{method}")) {
-        let end = at + 2 + method.len();
-        let start = bytes[..at]
-            .iter()
-            .rposition(|&c| !ident(c))
-            .map_or(0, |before| before + 1);
-        let on_type = bytes.get(start).is_some_and(u8::is_ascii_uppercase);
-        if on_type && bytes.get(end).is_none_or(|&c| !ident(c)) {
-            uses.push(at);
+    let mut uses = Vec::new();
+    for (at, _) in code.match_indices(name) {
+        let end = at + name.len();
+        if at > 0 && ident(bytes[at - 1]) || bytes.get(end).is_some_and(|&c| ident(c)) {
+            continue;
+        }
+        let before = code[..at].trim_end();
+        let after = code[end..].trim_start();
+        if before.ends_with('.') && !before.ends_with("..") {
+            if after.starts_with('(') || after.starts_with("::") {
+                uses.push((at, None));
+            }
+        } else if let Some(path) = before.strip_suffix("::") {
+            let path = path.trim_end();
+            let owner = if path.ends_with('>') {
+                ">"
+            } else {
+                let start = path
+                    .bytes()
+                    .rposition(|c| !ident(c))
+                    .map_or(0, |before| before + 1);
+                &path[start..]
+            };
+            uses.push((at, Some(owner)));
         }
     }
     uses
+}
+
+/// The byte offsets of each use of the method `method` in `code` ([`member_uses`]): a call, and
+/// a path on a type (`AppState::method`, `<fn8_ui::AppState>::method`). A path whose owner is
+/// a module (snake case, `fn8_view::pc_check`) is no method.
+fn method_uses(code: &str, method: &str) -> Vec<usize> {
+    member_uses(code, method)
+        .into_iter()
+        .filter(|(_, owner)| {
+            owner.is_none_or(|owner| {
+                owner == ">" || owner.starts_with(|c: char| c.is_ascii_uppercase())
+            })
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The count of the arguments of the call whose name ends at `end` in `code` (the parentheses
+/// after it, past a turbofish), or `None` when no call follows.
+fn call_arguments(code: &str, end: usize) -> Option<usize> {
+    let rest = &code[end..];
+    let open = rest.find('(')?;
+    let between = rest[..open].trim();
+    if !between.is_empty() && !between.starts_with("::<") {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut commas = 0usize;
+    let mut empty = true;
+    for c in rest[open + 1..].chars() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => {
+                return Some(if empty { 0 } else { commas + 1 });
+            }
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => commas += 1,
+            c if !c.is_whitespace() => empty = false,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Each item that `code` names in `fn8_ui` (the first part of each path after `fn8_ui::`, each
@@ -416,7 +474,7 @@ fn fn8_ui_items(code: &str) -> Vec<(usize, String)> {
         if at > 0 && ident(bytes[at - 1]) || bytes.get(at + 6).is_some_and(|&c| ident(c)) {
             continue;
         }
-        let Some(rest) = code[at + 6..].strip_prefix("::") else {
+        let Some(rest) = code[at + 6..].trim_start().strip_prefix("::") else {
             items.push((at, "fn8_ui".to_owned()));
             continue;
         };
@@ -764,5 +822,33 @@ mod tests {
         }
         // The shell may open the window and the backend.
         assert!(gate_failures("src/shell/mod.rs", "fn8_ui::window::show(hwnd);").is_empty());
+    }
+
+    #[test]
+    fn the_4_ways_of_the_reviews_do_not_go_past_the_gate() {
+        let file = "src/screens/library/mod.rs";
+        for bad in [
+            // A qualified path `<T>::method` (Fable F10).
+            "model.call(cx, |app| <fn8_ui::AppState>::install_update(app, true));",
+            // Spaces before `::` of `fn8_ui` (Neon N6 a).
+            "fn8_ui :: window::show(hwnd);",
+            // A call of GPUI by path (Neon N6 b).
+            "gpui::Window::activate_window(w);",
+            "App::open_url(cx, URL);",
+            // `resize` of GPUI on another receiver (Neon N6 c).
+            "w.resize(size);",
+            "Window::resize(w, size);",
+            // Spaces before the parenthesis of a call.
+            "model.call(cx, |app| app . install_update (true));",
+        ] {
+            assert!(!gate_failures(file, bad).is_empty(), "{bad}");
+        }
+        for good in [
+            "let mut columns = Vec::new(); columns.resize(4, 0);",
+            "Vec::resize(&mut columns, 4, 0);",
+            "fn install_update(&self) {}",
+        ] {
+            assert!(gate_failures(file, good).is_empty(), "{good}");
+        }
     }
 }
