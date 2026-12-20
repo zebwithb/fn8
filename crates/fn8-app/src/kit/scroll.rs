@@ -218,6 +218,10 @@ impl RenderOnce for ScrollArea {
                 let Some(pressed) = key(event) else {
                     return;
                 };
+                // An area whose content fits scrolls nothing: the key goes on to the screen.
+                if Scrolled::max(&keys) <= 0.5 {
+                    return;
+                }
                 let view_height = f32::from(keys.bounds().size.height);
                 if let Some(next) =
                     key_scroll(pressed, keys.scrolled(), view_height, Scrolled::max(&keys))

@@ -1315,7 +1315,7 @@ impl Render for TextInput {
                     .w(relative(HEADING_SHARE))
                     .flex_none()
                     .h(px(size::CONTROL_HEIGHT))
-                    .px(px(size::SPACE_2))
+                    .px(px(size::SPACE_1))
                     .border(px(size::LINE))
                     .border_color(border)
                     .bg(c.control)

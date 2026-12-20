@@ -17,10 +17,10 @@ use std::time::Instant;
 use fn8_view::motion::MotionToken;
 use gpui::{
     Anchor, AnchoredPositionMode, AnimationExt as _, App, AppContext as _, Bounds, Div, ElementId,
-    Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Toggled, Window, anchored, canvas, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    Entity, EntityId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window, anchored, canvas,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::button::OnClick;
@@ -749,6 +749,8 @@ pub struct MenuButton {
     on_toggle: Option<OnClose>,
     open_with: Option<Run>,
     tab_stop: bool,
+    quiet: bool,
+    title: Option<SharedString>,
 }
 
 impl MenuButton {
@@ -772,6 +774,8 @@ impl MenuButton {
             on_toggle: None,
             open_with: None,
             tab_stop: true,
+            quiet: false,
+            title: None,
         }
     }
 
@@ -811,6 +815,19 @@ impl MenuButton {
         if let Opener::Icon { .. } = self.opener {
             self.opener = Opener::Icon { cell: true };
         }
+        self
+    }
+
+    /// The `...` has no frame until the pointer or the focus is on it (`IconButton::quiet`):
+    /// the `...` of a row of a list.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// The tooltip of the `...` (`More (Shift+F10)`).
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
         self
     }
 
@@ -879,12 +896,18 @@ impl RenderOnce for MenuButton {
         };
         if self.handle.is_some() {
             // A handle of the screen is no keyed state: the view that draws the menu draws
-            // again at each change of it (an open from code, a close).
-            let watched = state.clone();
-            window.use_keyed_state(child_id(&self.id, "menu-watch"), cx, move |window, cx| {
-                let view = window.current_view();
-                App::observe(cx, &watched, move |_, cx| cx.notify(view))
+            // again at each change of it (an open from code, a key in the menu, a close). The
+            // element can track another handle in a later frame (a card that shows another
+            // clip after a delete): the watch follows the handle of this frame.
+            let watch = window.use_keyed_state(child_id(&self.id, "menu-watch"), cx, |_, _| {
+                None::<(EntityId, Subscription)>
             });
+            let of = state.entity_id();
+            if watch.read(cx).as_ref().map(|(id, _)| *id) != Some(of) {
+                let view = window.current_view();
+                let subscription = cx.observe(&state, move |_, cx| cx.notify(view));
+                watch.update(cx, |watch, _| *watch = Some((of, subscription)));
+            }
         }
         let mut closer = Closer::new(state.clone(), menu_focus, opener.clone());
         closer.on_close = self.on_close.clone();
@@ -946,6 +969,8 @@ impl RenderOnce for MenuButton {
                 .expanded(open)
                 .disabled(self.disabled)
                 .when(cell, IconButton::cell)
+                .when(self.quiet, IconButton::quiet)
+                .when_some(self.title, IconButton::title)
                 .on_click(move |event, window, cx| on_click(event, window, cx))
                 .into_any_element(),
         };

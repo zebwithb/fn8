@@ -2392,6 +2392,28 @@ mod kit_round {
         cx.run_until_parked();
     }
 
+    /// A screen that is a cached view, with a tracked menu of 3 items; the screen can give
+    /// the same element another handle.
+    struct KeysHost {
+        handle: MenuHandle,
+        runs: common::Calls<&'static str>,
+    }
+
+    impl gpui::Render for KeysHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let item = |name: &'static str| {
+                let log = Rc::clone(&self.runs);
+                Some(MenuItem::new(name, move |_, _| log.borrow_mut().push(name)))
+            };
+            MenuButton::new("more", "More", vec![item("A"), item("B"), item("C")])
+                .track(&self.handle)
+        }
+    }
+
     #[gpui::test]
     fn a_menu_handle_opens_the_menu_from_code_and_the_menu_tells_each_close(
         cx: &mut TestAppContext,
