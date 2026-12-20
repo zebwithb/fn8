@@ -2268,6 +2268,61 @@ fn a_status_a_job_of_another_clip_and_a_download_step_draw_no_library(cx: &mut T
     assert!(notified.get() > 0, "the Library did not draw its error bar");
 }
 
+/// The second review (part E, point 4): the info bars of the recorder follow the status that
+/// the screen keeps: `No frames`; `No video` with `Retry` (it asks for `On` after `Off`) and
+/// `PC check`; another error with `Details`.
+#[gpui::test]
+fn the_error_bars_of_the_recorder_follow_the_status(cx: &mut TestAppContext) {
+    use fn8_types::config::BufferMode;
+    use fn8_types::ipc::BufferHealth;
+    let (mock, model, _, _, cx) = open(cx, Arc::new(MockBackend::new()));
+    let with = |error: &str, health: BufferHealth, mode: BufferMode| {
+        let mut status = error_status();
+        status.error = Some(error.to_owned());
+        status.health = health;
+        status.buffer_mode = mode;
+        UiEvent::Status {
+            status: Some(status),
+        }
+    };
+    send(
+        cx,
+        &model,
+        with("No frames from the game", BufferHealth::Ok, BufferMode::On),
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No frames")), 1);
+    send(
+        cx,
+        &model,
+        with(
+            "No video",
+            BufferHealth::Failed {
+                reason: "no packet for 5 s".into(),
+            },
+            BufferMode::Off,
+        ),
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No video")), 1);
+    assert_eq!(common::count_nodes(cx, "Button", Some("PC check")), 1);
+    common::click(cx, "retry");
+    assert_eq!(
+        mock.status()
+            .expect("the status")
+            .map(|status| status.buffer_mode),
+        Some(BufferMode::On),
+        "Retry asks for On after Off"
+    );
+    send(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(error_status()),
+        },
+    );
+    assert_eq!(common::count_nodes(cx, "Alert", Some("Encoder stopped")), 1);
+    assert_eq!(common::count_nodes(cx, "Button", Some("Details")), 1);
+}
+
 /// WP-GP23 item 3 (c): after Ctrl+A on 500 clips, a wheel step copies no clip: each card in
 /// view draws the clip of the list of the screen.
 #[gpui::test]

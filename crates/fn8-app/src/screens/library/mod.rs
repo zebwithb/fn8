@@ -361,6 +361,8 @@ pub struct LibraryView {
     /// The menu of the ring card opens when that card is in view (Shift+F10 on a card out of
     /// view scrolls to it first).
     menu_due: bool,
+    /// The card of the ring that the menu belongs to: a new card of the ring closes it.
+    menu_ring: Option<PathBuf>,
     hovered: Option<PathBuf>,
     preview: CardPreview,
     player: Option<Preview>,
@@ -566,6 +568,7 @@ impl Screen for LibraryView {
             card_views: Rc::new(RefCell::new(HashMap::new())),
             menu: MenuHandle::new(cx),
             menu_due: false,
+            menu_ring: None,
             hovered: None,
             preview: CardPreview::new(),
             player: None,
@@ -822,14 +825,11 @@ impl LibraryView {
         if self.filter.as_ref() != Some(&key) && self.filter.is_some() {
             self.refresh(Vec::new(), None, window, cx);
         }
-        if self.menu.is_open(cx)
-            && self
-                .card_views
-                .borrow()
-                .iter()
-                .any(|(path, card)| card.read(cx).ring() && Some(path) != ring.as_ref())
-        {
-            self.menu.close(window, cx);
+        if ring != self.menu_ring {
+            self.menu_ring = ring;
+            if self.menu.is_open(cx) {
+                self.menu.close(window, cx);
+            }
         }
         cx.notify();
     }
@@ -1021,7 +1021,12 @@ impl LibraryView {
                             && let Some(clip) = this.all.iter().find(|clip| clip.path == over)
                             && crate::kit::card::is_over(clip)
                         {
+                            let at = clip.created_unix_ms;
                             this.over_notice = Some(LibraryClip::clone(clip));
+                            // The time of the bar: its offset is read here, not in a draw.
+                            this.offsets
+                                .entry(at)
+                                .or_insert_with(|| local_offset_min_at(at));
                         }
                     }
                     Err(error) => {

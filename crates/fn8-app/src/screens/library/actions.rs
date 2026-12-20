@@ -927,6 +927,8 @@ impl LibraryView {
             return;
         };
         self.set_ring(&clip.path, cx);
+        // The menu belongs to this card: the change of the ring that follows keeps it open.
+        self.menu_ring = Some(clip.path.clone());
         if self.in_view.borrow().contains(&clip.path) {
             self.menu.open(window, cx);
         } else {
