@@ -2223,32 +2223,38 @@ impl Render for GamesSection {
 // CCR 10: the section types are private (`settings/mod.rs` re-exports only `CaptureSection` and
 // `SaveSection`), so the tests of the test module cannot reach `folder_picked`, the usage of
 // Highlights or a late reply. Until `pub use` lines exist for the 3 sections, these tests run
-// inside the crate.
+// inside the crate. The source check of `tests/look.rs` reads this file too, so the tests name
+// no item of `fn8_ui`: the quiet app takes the mock of the samples (its type comes from
+// `model::quiet_app`), and the config changes through the model.
 #[cfg(test)]
 pub(super) mod test_app {
     use std::sync::Arc;
 
-    use fn8_ui::MockBackend;
+    use fn8_types::config::Config;
     use gpui::{AppContext as _, Entity, Render, TestAppContext, VisualTestContext};
 
     use crate::model::{AppModel, Startup, quiet_app};
     use crate::screens::settings::SettingsView;
     use crate::shell::{AppView, Route, ScreenId};
 
-    /// The window of the app on a quiet model of `mock` at Settings > `slug`, and the view of
-    /// the section `name`.
-    pub(crate) fn section_on<'a, S: Render>(
+    /// The window of the app on a quiet model at Settings > `slug`, with the config changed by
+    /// `change`, and the view of the section `name`.
+    pub(crate) fn section_with<'a, S: Render>(
         cx: &'a mut TestAppContext,
-        mock: MockBackend,
         slug: &str,
         name: &str,
+        change: impl FnOnce(&mut Config),
     ) -> (&'a mut VisualTestContext, Entity<S>) {
         cx.update(|cx| {
             crate::kit::init(cx);
             crate::shell::init(cx);
             cx.set_reduce_motion(true);
         });
-        let model = cx.new(|cx| AppModel::new(quiet_app(Arc::new(mock)), Startup::Quiet, cx));
+        let model =
+            cx.new(|cx| AppModel::new(quiet_app(Arc::new(Default::default())), Startup::Quiet, cx));
+        cx.run_until_parked();
+        model.update(cx, |model, cx| model.update_config(change, cx));
+        cx.run_until_parked();
         let route = Route::settings(Some(slug));
         let (view, cx) =
             cx.add_window_view(move |window, cx| AppView::new(model, route, false, window, cx));
@@ -2266,13 +2272,13 @@ pub(super) mod test_app {
         (cx, section)
     }
 
-    /// [`section_on`] with the mock of the samples.
+    /// [`section_with`] with the config of the samples.
     pub(crate) fn section<'a, S: Render>(
         cx: &'a mut TestAppContext,
         slug: &str,
         name: &str,
     ) -> (&'a mut VisualTestContext, Entity<S>) {
-        section_on(cx, MockBackend::new(), slug, name)
+        section_with(cx, slug, name, |_| {})
     }
 }
 
@@ -2280,8 +2286,8 @@ pub(super) mod test_app {
 mod tests {
     use std::path::PathBuf;
 
+    use super::GameScan;
     use fn8_types::config::GameOverride;
-    use fn8_ui::{Backend as _, MockBackend};
     use fn8_view::format::clip_length;
     use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -2324,11 +2330,10 @@ mod tests {
 
     #[gpui::test]
     fn a_folder_in_the_list_gets_the_focus(cx: &mut TestAppContext) {
-        let mock = MockBackend::new();
-        let mut config = mock.read_config().expect("the mock config");
-        config.games.folders = vec![PathBuf::from(r"D:\Games")];
-        mock.write_config(&config).expect("the mock writes");
-        let (cx, section) = test_app::section_on::<GamesSection>(cx, mock, "games", "Games");
+        let (cx, section) =
+            test_app::section_with::<GamesSection>(cx, "games", "Games", |config| {
+                config.games.folders = vec![PathBuf::from(r"D:\Games")];
+            });
         cx.update(|window, cx| {
             section.update(cx, |section, cx| {
                 section.folder_picked(PathBuf::from(r"d:\games\"), true, window, cx)
@@ -2347,7 +2352,7 @@ mod tests {
     fn a_new_folder_is_added_with_the_count_of_its_games(cx: &mut TestAppContext) {
         let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
         // The scan after the add finds 1 game in the new folder.
-        let mut after = fn8_ui::backend::sample_game_scan();
+        let mut after = sample_scan(&section, cx);
         let mut game = after.games[0].clone();
         game.id = r"folder:e:\itch\celeste 64".into();
         game.name = "Celeste 64".into();
@@ -2392,7 +2397,7 @@ mod tests {
             section.update(cx, |section, cx| {
                 let old = section.scans;
                 section.scans += 1;
-                let empty = fn8_ui::GameScan {
+                let empty = GameScan {
                     games: Vec::new(),
                     missing_folders: Vec::new(),
                 };
@@ -2407,11 +2412,16 @@ mod tests {
         });
     }
 
-    /// A scan of `count` games of a folder, named `Game 001` and up.
-    fn many_games(count: usize) -> fn8_ui::GameScan {
-        let mut scan = fn8_ui::backend::sample_game_scan();
-        let template = scan.games[0].clone();
-        scan.games = (1..=count)
+    /// The scan of the samples that the section read.
+    fn sample_scan(section: &Entity<GamesSection>, cx: &mut VisualTestContext) -> GameScan {
+        section.read_with(cx, |section, _| section.scan.clone().expect("a scan"))
+    }
+
+    /// A scan of `count` games of a folder like the first game of `sample`, named `Game 001`
+    /// and up.
+    fn many_games(sample: &GameScan, count: usize) -> GameScan {
+        let template = sample.games[0].clone();
+        let games = (1..=count)
             .map(|n| {
                 let mut game = template.clone();
                 game.id = format!("steam:{n}");
@@ -2419,7 +2429,10 @@ mod tests {
                 game
             })
             .collect();
-        scan
+        GameScan {
+            games,
+            missing_folders: Vec::new(),
+        }
     }
 
     /// The index after a search from a scrolled place builds the rows of the search, with no
@@ -2428,9 +2441,10 @@ mod tests {
     fn the_index_after_a_shrink_builds_its_rows(cx: &mut TestAppContext) {
         let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
         cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        let many = many_games(&sample_scan(&section, cx), 60);
         cx.update(|_, cx| {
             section.update(cx, |section, cx| {
-                section.scan = Some(many_games(60));
+                section.scan = Some(many);
                 let at = gpui::point(gpui::px(0.0), gpui::px(-1500.0));
                 section.list.set_offset(at);
                 cx.notify();
@@ -2453,9 +2467,10 @@ mod tests {
     fn the_index_after_a_resize_builds_the_rows_that_fit(cx: &mut TestAppContext) {
         let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
         cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        let many = many_games(&sample_scan(&section, cx), 200);
         cx.update(|_, cx| {
             section.update(cx, |section, cx| {
-                section.scan = Some(many_games(200));
+                section.scan = Some(many);
                 cx.notify();
             })
         });
