@@ -1,6 +1,5 @@
-//! The API with no Tauri (WP-GP2): [`AppState`] on the [`MockBackend`] runs export jobs, and
-//! its events and the close rule reach the shell of the window as [`AppEvent`]s. These tests
-//! also run without the feature `webview`.
+//! The API for the window (WP-GP2): [`AppState`] on the [`MockBackend`] runs export jobs, and
+//! its events and the close rule reach the shell of the window as [`AppEvent`]s.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

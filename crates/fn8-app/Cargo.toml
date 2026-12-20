@@ -1,6 +1,6 @@
 [package]
 name = "fn8-app"
-description = "The native fn8 window in GPUI: theme, kit, shell and screens. It replaces the Tauri app. Work package WP-GP0 and the screen packages."
+description = "The fn8 app (fn8-ui.exe): the window in GPUI with theme, kit, shell and screens, on the backend of fn8-ui. Work packages WP-GP0, the screen packages and WP-GP25 (the cutover)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,9 +10,13 @@ publish.workspace = true
 name = "fn8_app"
 path = "src/lib.rs"
 
+# The app keeps the file name `fn8-ui.exe`: the tray of the recorder (`fn8::tray::APP_EXE`),
+# the updater (`fn8_update::manifest::REQUIRED_FILES`) and the shortcuts start it by that name.
+# No doc: its name is the name of the backend library `fn8_ui`.
 [[bin]]
-name = "fn8-app"
+name = "fn8-ui"
 path = "src/main.rs"
+doc = false
 
 [dependencies]
 # The clip player of the editor (WP-GP6) and the state of the speech models.
@@ -32,6 +36,7 @@ unicode-segmentation.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
@@ -49,12 +54,17 @@ gpui_platform = { workspace = true, features = ["test-support"] }
 image.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-# The numbers of `tests/gpu_idle.rs`: memory and CPU time of the process.
+# The numbers of `tests/gpu_idle.rs`: memory and CPU time of the process. The icon and the
+# version info of `fn8-ui.exe` (`tests/window_icon.rs`).
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [[test]]

@@ -2,10 +2,10 @@
 //! large icon, for each part of Windows that asks the window for one. Both are
 //! loaded at the true size from the icon resource.
 //!
-//! Tauri gives the window one RGBA picture of the large size as its small
-//! icon, so Windows shrinks it: at 100% scale the title bar showed the 32 px
-//! picture at 16 px. [`WindowIcons::apply`] loads the picture of each exact
-//! size from the icon resource instead, for a DPI value.
+//! A window that gets 1 RGBA picture of the large size as its small icon shows it shrunk: at
+//! 100% scale the title bar showed the 32 px picture at 16 px (the Tauri app before WP-U5).
+//! [`WindowIcons::apply`] loads the picture of each exact size from the icon resource
+//! instead, for a DPI value.
 //!
 //! The taskbar of Windows 11 does not ask the window when the program has a
 //! shortcut in the Start menu. It takes the icon of the shortcut at the large
@@ -19,13 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-/// The resource ID of the app icon (the ID that tauri-build gives it, `IDI_APPLICATION`). A
-/// program without tauri-build must put its icon at this ID.
+/// The resource ID of the app icon (`IDI_APPLICATION`). `fn8-ui.exe` has its icon at this ID
+/// (`crates/fn8-app/build.rs`).
 pub const APP_ICON_RESOURCE_ID: u16 = 32512;
-
-// The Tauri app gets its icon from tauri-build at its ID.
-#[cfg(feature = "webview")]
-const _: () = assert!(APP_ICON_RESOURCE_ID == tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID);
 
 /// The icons that [`apply_app_icons`] loaded for the window of the app.
 static APP_ICONS: std::sync::Mutex<WindowIcons> = std::sync::Mutex::new(WindowIcons::new());

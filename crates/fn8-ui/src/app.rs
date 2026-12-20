@@ -1,15 +1,14 @@
 //! The app with no window library: [`AppState`] has 1 call for each command of the window, the
-//! app rules, and the events for the window ([`AppEvent`]). The Tauri app (feature `webview`,
-//! `crate::commands`) and the GPUI app call it in the same way.
+//! app rules, and the events for the window ([`AppEvent`]). The GPUI app (`crates/fn8-app`)
+//! calls it.
 //!
-//! Most calls return [`AppResult`]: the error is the text that the window shows. It is the text
-//! of the command result of the Tauri app, so the window can compare it (for example `clip not
-//! found`).
+//! Most calls return [`AppResult`]: the error is the text that the window shows, so the window
+//! can compare it (for example `clip not found`).
 //!
 //! # Threads
 //!
-//! Call [`AppState`] from a background thread, never from the thread of the window, as the
-//! Tauri commands do. Some calls block: `test_hotkey` waits for a key, `install_update` for the
+//! Call [`AppState`] from a background thread, never from the thread of the window. Some calls
+//! block: `test_hotkey` waits for a key, `install_update` for the
 //! whole download, `pc_check`, `export_logs` and [`AppState::shutdown`] for their work, and
 //! [`AppState::pick_folder`] and [`AppState::pick_program`] until the user closes the dialog,
 //! which needs the thread of its owner window free. The exceptions, made for the thread of the
@@ -51,7 +50,7 @@ fn text<T>(result: Result<T, BackendError>) -> AppResult<T> {
 }
 
 /// The version of a development build: the version of this crate. `app_info` and the log export
-/// show it when the app has no `version.json`. It is also the version of `tauri.conf.json`.
+/// show it when the app has no `version.json`.
 pub const DEV_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What the app sends to its window shell ([`AppState::start`]).
@@ -60,7 +59,7 @@ pub const DEV_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum AppEvent {
-    /// An event for the window. The Tauri app sends it to the page as `UI_EVENT`.
+    /// An event for the window.
     Ui(UiEvent),
     /// Bring the window to the front: show it when a close hid it, restore it when it is
     /// minimized, give it the focus, and open `screen` when it names one. The tray of the
@@ -460,8 +459,7 @@ impl AppState {
         text(self.backend.read_config())
     }
 
-    /// Write the config. The export queue looks at `Wait for game` again. The Tauri app then
-    /// adds the clip folder to the scope of its asset protocol.
+    /// Write the config. The export queue looks at `Wait for game` again.
     pub fn write_config(&self, config: &Config) -> AppResult<Config> {
         let saved = text(self.backend.write_config(config))?;
         self.exports.wake();
@@ -726,8 +724,7 @@ impl AppState {
         text(self.backend.mix_levels(path, columns))
     }
 
-    /// The decoded sound of one track. The Tauri app sends it as raw bytes
-    /// ([`TrackAudio::to_bytes`]).
+    /// The decoded sound of one track.
     pub fn decode_track(&self, path: &Path, track: TrackId) -> AppResult<TrackAudio> {
         text(self.backend.decode_track(path, track))
     }
@@ -961,7 +958,7 @@ impl AppState {
     }
 
     /// The row `Mic level` of Settings > Audio asks for the level of the microphone (`on:
-    /// true`, every 5 s while the page shows) or stops it (`on: false`). `shown`: the window
+    /// true`, every 5 s while the row shows) or stops it (`on: false`). `shown`: the window
     /// is visible and not minimized; the app asks it after it read the config, right before
     /// the meter starts. With the window hidden or minimized, or `Microphone` off,
     /// the stream closes ([`crate::mic_level`]).
@@ -1077,15 +1074,5 @@ mod tests {
             auto_online,
             Some(mock.read_config().unwrap().updates.check_online)
         );
-    }
-
-    /// `app_info` and the log export of a development build show [`DEV_VERSION`], where the
-    /// Tauri app showed the version of `tauri.conf.json`. The two must stay the same.
-    #[cfg(feature = "webview")]
-    #[test]
-    fn the_dev_version_is_the_version_of_tauri_conf() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["version"].as_str(), Some(DEV_VERSION));
     }
 }

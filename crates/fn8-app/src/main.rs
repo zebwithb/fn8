@@ -1,4 +1,5 @@
-//! `fn8-app.exe`: the GPUI window of fn8.
+//! `fn8-ui.exe`: the fn8 app, the GPUI window on the backend of `fn8_ui`. The tray of `fn8.exe`,
+//! the updater and the `fn8` shortcut start it by this file name.
 //!
 //! - `--screen library|settings`: the screen to open (the tray of `fn8.exe`).
 //! - `--updated <version>`: the version that `fn8-update.exe` installed.

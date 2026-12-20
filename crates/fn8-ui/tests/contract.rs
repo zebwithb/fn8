@@ -43,7 +43,7 @@ use fn8_ui::{
     HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MicHealth,
     MockBackend, PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange,
     SpeakerEdit, SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep,
-    SubtitlesTask, TestKey, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    SubtitlesTask, TestKey, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1381,7 +1381,6 @@ fn fixtures_match_the_rust_types() {
 
     let errors: Vec<String> = [
         check_fixture("edits.json", &edits),
-        check_track_audio(),
         check_fixture("status.json", &status),
         check_fixture(
             "clips.json",
@@ -2277,28 +2276,6 @@ fn speaker_rules() -> Vec<SpeakerRuleCase> {
             2_400,
         ),
     ]
-}
-
-/// The bytes of the command `decode_track` for a small [`TrackAudio`]: `bun test` reads them
-/// with `ui/src/lib/audio.ts`.
-fn check_track_audio() -> Result<(), String> {
-    let audio = TrackAudio {
-        sample_rate: 48_000,
-        channels: 2,
-        start_ms: 12.5,
-        gain_db: -3.25,
-        samples: vec![0.5, -0.25, 1.0, 0.0],
-    };
-    let path = fixture_dir().join("track_audio.bin");
-    let expected = audio.to_bytes();
-    if std::env::var_os("FN8_UPDATE_FIXTURES").is_some_and(|v| v == "1") {
-        fs::write(&path, &expected).unwrap();
-    }
-    match fs::read(&path) {
-        Ok(actual) if actual == expected => Ok(()),
-        Ok(_) => Err("track_audio.bin is out of date".into()),
-        Err(err) => Err(format!("track_audio.bin: {err}")),
-    }
 }
 
 /// The highlights of the list `Highlights` (WP-AC8) for `ui/src/lib/types.ts` and the rules of

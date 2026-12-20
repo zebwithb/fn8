@@ -4,9 +4,6 @@
 //! of the files, so the drop target gets a normal file drop (`CF_HDROP` and
 //! shell IDs). The drag only offers "copy": a drop never moves a clip out
 //! of the library. A drag of a multi-select carries all selected files.
-//!
-//! `tauri-plugin-drag` 2.1.1 does not build next to Tauri 2.13 (both link
-//! `gdk-3`, at different versions), so fn8 calls the shell directly.
 
 use std::path::PathBuf;
 
