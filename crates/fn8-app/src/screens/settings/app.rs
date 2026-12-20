@@ -594,10 +594,10 @@ mod tests {
         (model, section, cx)
     }
 
-    fn snack(
-        model: &Entity<AppModel>,
-        cx: &mut VisualTestContext,
-    ) -> Option<(String, Option<String>, Vec<String>, Option<String>)> {
+    /// The text, the detail, the keys and the button of a snackbar.
+    type Shown = (String, Option<String>, Vec<String>, Option<String>);
+
+    fn snack(model: &Entity<AppModel>, cx: &mut VisualTestContext) -> Option<Shown> {
         cx.update(|_, cx| {
             model.read(cx).snack(cx).map(|snack| {
                 (
