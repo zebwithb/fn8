@@ -1,7 +1,9 @@
-//! The tests of the export queue (WP-GP13).
+//! The tests of the export queue (WP-GP13, fix round WP-GP13F).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +13,7 @@ use fn8_app::shell::queue::{
     QueuePopup, TIP_WAIT_FOR_GAME, TIP_WAITING, job_accessible_name, job_percent, job_target_text,
     order_jobs, subtitles_target,
 };
-use fn8_app::shell::{self, AppView, Route};
+use fn8_app::shell::{self, AppView, Route, ScreenId};
 use fn8_app::shot;
 use fn8_app::theme::{self, Theme};
 use fn8_subtitles::JobStep;
@@ -28,8 +30,9 @@ use fn8_view::format::{export_failure, plain_size, size_badge, target_text};
 use fn8_view::subtitles::SUBTITLES_FAILED;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
-    ParentElement as _, Point, QuitMode, Render, TestAppContext, VisualTestContext, Window,
-    WindowBounds, WindowHandle, WindowOptions, px, size,
+    Keystroke, ParentElement as _, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, Window, WindowBounds, WindowHandle, WindowOptions, point,
+    px, size,
 };
 use serde_json::Value;
 
@@ -754,6 +757,10 @@ fn wait_for_game_and_run_now_drive_the_model(cx: &mut TestAppContext) {
     assert_eq!(help[0]["aria"]["description"].as_str(), Some(TIP_WAITING));
     assert_eq!(find_nodes(cx, "Button", Some("Run now")).len(), 1);
 
+    // Drop the fake job first: the poll below then sees only the job of the backend, and
+    // `Run now` cannot run before that job is in the queue (no race with the fake job 1).
+    send_jobs(cx, &model, Vec::new());
+    assert_eq!(find_nodes(cx, "Button", Some("Run now")).len(), 0);
     // Queue a real job in the backend while Valorant buffers so Run now actually starts it.
     let path = clip.meta.path.clone();
     let duration = clip.meta.duration_ms;
@@ -772,10 +779,15 @@ fn wait_for_game_and_run_now_drive_the_model(cx: &mut TestAppContext) {
     .detach();
     assert!(
         poll_until(cx, Duration::from_secs(2), |cx| {
-            !model.read_with(cx, |m, cx| m.jobs(cx).is_empty())
+            model.read_with(cx, |m, cx| {
+                m.jobs(cx)
+                    .iter()
+                    .any(|j| matches!(j.state, ExportState::Queued) && !j.run_now)
+            })
         }),
         "backend queued job arrived"
     );
+    assert_eq!(find_nodes(cx, "Button", Some("Run now")).len(), 1);
     // Click Run now -> backend starts the waiting export and finishes it.
     click(cx, "queue-run-now");
     assert!(
@@ -1039,11 +1051,17 @@ fn keyboard_navigation_row_shortcuts_and_shell_keys(cx: &mut TestAppContext) {
         "click outside above status bar closes the queue"
     );
 
-    // CCR 1: while kit Button is a Tab stop, Tab enters Copy; Enter on it copies and stays on Library.
+    // The row buttons are no Tab stop (`tabindex="-1"`): Tab leaves the list after 1 stop.
     keys(cx, "q");
     keys(cx, "down");
     keys(cx, "tab");
-    assert_eq!(focused_name(cx).as_deref(), Some("Copy"));
+    let after_tab = focused_name(cx).unwrap_or_default();
+    assert!(
+        !["Copy", "Folder"].contains(&after_tab.as_str()) && !after_tab.contains(", done"),
+        "Tab from a row leaves the list, got {after_tab:?}"
+    );
+    // A click gives a row button the focus; Enter on it copies and does not open the editor.
+    click(cx, "job-1-copy");
     let copies_before = mock.audit_log().copied_paths.len();
     keys(cx, "enter");
     assert_eq!(
@@ -1057,8 +1075,9 @@ fn keyboard_navigation_row_shortcuts_and_shell_keys(cx: &mut TestAppContext) {
         "Enter on child Copy button does not navigate to Editor"
     );
 
-    // Move focus back to the row (Shift+Tab) and press Enter -> opens Editor.
-    keys(cx, "shift-tab");
+    // The arrows act from the button too: back to the row of job 1, and Enter opens it.
+    keys(cx, "up");
+    keys(cx, "down");
     keys(cx, "enter");
     assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
     assert_eq!(
@@ -1228,6 +1247,8 @@ fn twenty_row_queue_draws_only_the_running_row_on_10_percent_steps(cx: &mut Test
         unchanged_deltas.iter().all(|&d| d == 0),
         "unchanged rows must draw 0 times during 10 percent steps: {unchanged_deltas:?}"
     );
+    // The popup container draws once per step: GPUI draws each ancestor of a changed view.
+    assert_eq!(popup_delta, 10, "the popup container draws once per step");
 }
 
 #[gpui::test]
@@ -1440,6 +1461,13 @@ fn open_queue_is_idle_with_zero_frames_in_10_s_with_motion_on(cx: &mut TestAppCo
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
 
+    // The test platform has no frame loop: a motion that never ends shows only as a frame
+    // that a view asks for.
+    assert_eq!(
+        frames_asked(cx),
+        0,
+        "an open queue with no change asks for no frame"
+    );
     let before = frame_number(cx);
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
@@ -1448,6 +1476,19 @@ fn open_queue_is_idle_with_zero_frames_in_10_s_with_motion_on(cx: &mut TestAppCo
         before,
         "an open queue with no change must draw 0 frames in 10 s"
     );
+}
+
+/// Draw 5 frames, then count the frames that the views ask for after them (the pattern of
+/// `tests/kit.rs`).
+fn frames_asked(cx: &mut VisualTestContext) -> usize {
+    for _ in 0..5 {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+    }
+    cx.update(|window, cx| window.simulate_next_frame(cx))
 }
 
 // ---------- 9. Close motion has no Tab stops ----------
@@ -1507,6 +1548,501 @@ fn closing_queue_draws_no_tab_stops(cx: &mut TestAppContext) {
     assert_eq!(
         closing_stops, gone_stops,
         "closing popup must have 0 Tab stops while its exit shutter runs"
+    );
+}
+
+// ---------- 10. Fix round WP-GP13F: focus, row motion, scroll, late replies, keys ----------
+
+gpui::actions!(fn8_queue_test, [EditorKey]);
+
+/// A done `Save as new` job of its own clip `Clip <id>`: no done job hides another.
+fn done_job(id: u64) -> QueuedExport {
+    let path = format!(r"C:\Users\Sam\Videos\fn8\Valorant\Clip {id}.mp4");
+    let title = format!("Clip {id}");
+    make_job(
+        id,
+        &path,
+        JobKind::Export,
+        ExportOutput::SaveAsNew,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Done {
+            clip: Box::new(sample_clip(
+                &path,
+                "Valorant",
+                Some(&title),
+                12_000_000,
+                Some(20_000_000),
+                false,
+            )),
+            copied: false,
+        },
+    )
+}
+
+/// A queued export of the clip `Clip <id>`.
+fn queued_job(id: u64) -> QueuedExport {
+    make_job(
+        id,
+        &format!(r"C:\Users\Sam\Videos\fn8\Valorant\Clip {id}.mp4"),
+        JobKind::Export,
+        ExportOutput::Save,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Queued,
+    )
+}
+
+/// The debug selector of the row of job `id` (`debug_bounds` takes a `&'static str`).
+fn row_selector(id: u64) -> &'static str {
+    match id {
+        1 => "job-1",
+        2 => "job-2",
+        3 => "job-3",
+        7 => "job-7",
+        10 => "job-10",
+        40 => "job-40",
+        _ => panic!("no row selector for job {id}"),
+    }
+}
+
+/// The bounds of the row of job `id` in the last frame.
+fn row_bounds(cx: &mut VisualTestContext, id: u64) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(row_selector(id))
+}
+
+/// Draw a frame now (the clock does not move).
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// Motion on, as for the owner.
+fn motion_on(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.run_until_parked();
+}
+
+/// Let each motion end, and draw.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    draw(cx);
+}
+
+/// The row of job `id` shows whole in the list of the popup (below the head of 36 px), in the
+/// last frame.
+fn row_in_view(cx: &mut VisualTestContext, id: u64) -> bool {
+    let popup = cx.debug_bounds("queue-popup").expect("the popup");
+    row_bounds(cx, id).is_some_and(|row| {
+        row.top() >= popup.top() + px(36.0) && row.bottom() <= popup.bottom() + px(1.0)
+    })
+}
+
+/// Turn the wheel over the list of the popup by `dy` px (down: negative).
+fn wheel(cx: &mut VisualTestContext, dy: f32) {
+    let at = common::center(cx, "queue-list");
+    let popup = cx.debug_bounds("queue-popup").expect("the popup");
+    // The center of a long list is below the popup: turn the wheel inside the popup.
+    let at = point(at.x, popup.top() + px(80.0));
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+/// F1, N1: a done job that opens the clip of the open editor gives the focus to the editor,
+/// so a key of the editor acts (not the Queue button).
+#[gpui::test]
+fn a_done_job_opened_from_the_editor_gives_the_focus_to_the_editor(cx: &mut TestAppContext) {
+    let editor = common::editor_app(cx);
+    let (mock, model, view, path, cx) = (
+        editor.mock,
+        editor.model,
+        editor.view,
+        editor.path,
+        editor.cx,
+    );
+    let presses = Rc::new(Cell::new(0u32));
+    let seen = Rc::clone(&presses);
+    cx.update(|_, cx| {
+        cx.bind_keys([shell::screen_key("space", EditorKey, "Editor")]);
+        cx.on_action(move |_: &EditorKey, _| seen.set(seen.get() + 1));
+    });
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips");
+    let this_clip = clips
+        .iter()
+        .find(|clip| clip.meta.path == path)
+        .cloned()
+        .expect("the clip of the editor");
+    let other = clips
+        .iter()
+        .find(|clip| clip.meta.path != path)
+        .cloned()
+        .expect("another clip");
+    let clip_path = path.to_string_lossy().into_owned();
+    send_jobs(
+        cx,
+        &model,
+        vec![
+            make_job(
+                1,
+                &clip_path,
+                JobKind::Export,
+                ExportOutput::Save,
+                ExportTarget::Fit20Mb,
+                false,
+                ExportState::Done {
+                    clip: Box::new(this_clip),
+                    copied: false,
+                },
+            ),
+            make_job(
+                2,
+                &clip_path,
+                JobKind::Export,
+                ExportOutput::SaveAsNew,
+                ExportTarget::Fit50Mb,
+                false,
+                ExportState::Done {
+                    clip: Box::new(other),
+                    copied: false,
+                },
+            ),
+        ],
+    );
+    // The Queue button opens the queue; Down goes to job 1 (the clip of the editor).
+    click(cx, "queue");
+    assert!(model.read_with(cx, |m, cx| m.popups(cx).queue));
+    keys(cx, "down");
+    keys(cx, "enter");
+    assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue), "closed");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.route().clone()),
+        Route::Editor { path }
+    );
+    let editor_focus = view
+        .read_with(cx, |v, _| v.screen_focus(ScreenId::Editor).cloned())
+        .expect("the focus of the editor");
+    let in_editor = cx.update(|window, cx| editor_focus.contains_focused(window, cx));
+    assert!(
+        in_editor,
+        "the editor has the focus, not {:?}",
+        focused_name(cx)
+    );
+    keys(cx, "space");
+    assert_eq!(presses.get(), 1, "Space is a key of the editor again");
+}
+
+/// N2, F5: a row that slides keeps the element path of its buttons, so a `Copy` button that
+/// a click focused keeps the focus while the row moves.
+#[gpui::test]
+fn a_row_that_moves_keeps_the_focus_of_its_button(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    // The list order of finished jobs is the reverse of the list: rows 2, 1.
+    send_jobs(cx, &model, vec![done_job(1), done_job(2)]);
+    keys(cx, "q");
+    settle(cx);
+    click(cx, "job-1-copy");
+    assert_eq!(mock.audit_log().copied_paths.len(), 1);
+    assert_eq!(focused_name(cx).as_deref(), Some("Copied"));
+    let before = row_bounds(cx, 1).expect("row 1");
+    // A queued job joins at the top and a done job at the end: the row of job 1 moves.
+    send_jobs(
+        cx,
+        &model,
+        vec![done_job(9), done_job(1), done_job(2), queued_job(5)],
+    );
+    draw(cx);
+    let during = row_bounds(cx, 1).expect("row 1");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Copied"),
+        "the Copy button keeps the focus while its row slides"
+    );
+    settle(cx);
+    let after = row_bounds(cx, 1).expect("row 1");
+    assert_ne!(during.top(), after.top(), "the row slid");
+    assert_eq!(during.top(), before.top(), "the slide starts at its old place");
+    assert_eq!(focused_name(cx).as_deref(), Some("Copy"));
+}
+
+/// N2, F5: a row that entered with the queue open (a retried job, a new job) plays its
+/// entrance once: a later slide does not play it again.
+#[gpui::test]
+fn a_row_that_entered_plays_no_second_entrance_when_it_moves(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    send_jobs(cx, &model, vec![done_job(1)]);
+    keys(cx, "q");
+    settle(cx);
+    // Job 7 enters with the queue open: its entrance runs at first.
+    send_jobs(cx, &model, vec![queued_job(7), done_job(1)]);
+    draw(cx);
+    let entering = row_bounds(cx, 7).expect("row 7");
+    assert!(entering.size.height < px(1.0), "the entrance starts");
+    settle(cx);
+    assert_eq!(row_bounds(cx, 7).expect("row 7").size.height, px(32.0));
+    // A done job joins at the end: row 7 slides up, with no second entrance.
+    send_jobs(cx, &model, vec![done_job(9), queued_job(7), done_job(1)]);
+    draw(cx);
+    let moving = row_bounds(cx, 7).expect("row 7");
+    assert_eq!(moving.size.height, px(32.0), "no second entrance");
+    settle(cx);
+    assert_ne!(
+        row_bounds(cx, 7).expect("row 7").top(),
+        moving.top(),
+        "the row slid"
+    );
+}
+
+/// F6: the slide of a row starts at its old place on the screen. The popup grows from its
+/// bottom edge: a job that joins above the finished rows leaves them in place, and moves the
+/// rows above it up with a slide.
+#[gpui::test]
+fn a_slide_starts_at_the_old_place_on_the_screen(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    let running = make_job(
+        3,
+        r"C:\Users\Sam\Videos\fn8\Valorant\Clip 3.mp4",
+        JobKind::Export,
+        ExportOutput::Save,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Running {
+            done_ms: 3_000,
+            total_ms: 30_000,
+            step: None,
+        },
+    );
+    send_jobs(cx, &model, vec![done_job(1), running.clone()]);
+    keys(cx, "q");
+    settle(cx);
+    let (run_before, done_before) = (
+        row_bounds(cx, 3).expect("row 3"),
+        row_bounds(cx, 1).expect("row 1"),
+    );
+    send_jobs(cx, &model, vec![done_job(1), running, queued_job(4)]);
+    draw(cx);
+    assert_eq!(
+        row_bounds(cx, 1).expect("row 1").top(),
+        done_before.top(),
+        "the finished row keeps its place on the screen, with no slide"
+    );
+    assert_eq!(
+        row_bounds(cx, 3).expect("row 3").top(),
+        run_before.top(),
+        "the running row starts its slide at its old place"
+    );
+    settle(cx);
+    assert_eq!(
+        row_bounds(cx, 3).expect("row 3").top(),
+        run_before.top() - px(32.0),
+        "the running row ends 1 row higher"
+    );
+    assert_eq!(row_bounds(cx, 1).expect("row 1").top(), done_before.top());
+}
+
+/// F9: the row of a gone job draws in its own place, with its end column, while its exit
+/// runs; then the rows close the gap.
+#[gpui::test]
+fn a_leaving_row_draws_in_its_place_with_its_end_column(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    let cancelled = make_job(
+        2,
+        r"C:\Users\Sam\Videos\fn8\Valorant\Clip 2.mp4",
+        JobKind::Export,
+        ExportOutput::Save,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Cancelled,
+    );
+    // Rows 3, 2, 1 (the reverse of the list).
+    send_jobs(cx, &model, vec![done_job(1), cancelled, done_job(3)]);
+    keys(cx, "q");
+    settle(cx);
+    let (top_before, gone_before, low_before) = (
+        row_bounds(cx, 3).expect("row 3"),
+        row_bounds(cx, 2).expect("row 2"),
+        row_bounds(cx, 1).expect("row 1"),
+    );
+    send_jobs(cx, &model, vec![done_job(1), done_job(3)]);
+    draw(cx);
+    assert_eq!(
+        row_bounds(cx, 2),
+        Some(gone_before),
+        "the leaving row stays in its place"
+    );
+    assert!(
+        label_texts(cx).iter().any(|text| text == "Cancelled"),
+        "the leaving row keeps its end column"
+    );
+    assert_eq!(row_bounds(cx, 1), Some(low_before), "the row below stays");
+    settle(cx);
+    assert_eq!(row_bounds(cx, 2), None, "the exit ended");
+    assert!(!label_texts(cx).iter().any(|text| text == "Cancelled"));
+    assert_eq!(row_bounds(cx, 1), Some(low_before));
+    assert_eq!(
+        row_bounds(cx, 3).expect("row 3").top(),
+        top_before.top() + px(32.0),
+        "the row above slid down into the gap (the popup shrinks from its top)"
+    );
+}
+
+/// 40 done jobs: rows 40, 39, ..., 1.
+fn forty_done_jobs() -> Vec<QueuedExport> {
+    (1..=40).map(done_job).collect()
+}
+
+/// F2: the list starts at its top at each open, as Svelte mounts a new list.
+#[gpui::test]
+fn the_list_starts_at_its_top_at_each_open(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    send_jobs(cx, &model, forty_done_jobs());
+    keys(cx, "q");
+    assert!(row_in_view(cx, 40));
+    wheel(cx, -4000.0);
+    assert!(!row_in_view(cx, 40), "the wheel scrolled the list");
+    keys(cx, "escape");
+    keys(cx, "q");
+    assert!(row_in_view(cx, 40), "the first row shows after a new open");
+}
+
+/// N5: Up on the first row scrolls it back into view after the wheel moved the list.
+#[gpui::test]
+fn up_on_the_first_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    send_jobs(cx, &model, forty_done_jobs());
+    keys(cx, "q");
+    wheel(cx, -4000.0);
+    assert!(!row_in_view(cx, 40), "the wheel scrolled the list");
+    keys(cx, "up");
+    assert!(row_in_view(cx, 40), "Up shows the focused first row");
+}
+
+/// N5: when the focused job goes, the focus goes to the first job, and it shows.
+#[gpui::test]
+fn the_focus_of_a_gone_job_goes_to_the_first_row_in_view(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    let jobs = forty_done_jobs();
+    send_jobs(cx, &model, jobs.clone());
+    keys(cx, "q");
+    for _ in 0..30 {
+        keys(cx, "down");
+    }
+    assert!(row_in_view(cx, 10), "Down showed row 10");
+    assert!(!row_in_view(cx, 40));
+    send_jobs(
+        cx,
+        &model,
+        jobs.into_iter().filter(|job| job.id != 10).collect(),
+    );
+    assert!(row_in_view(cx, 40), "the new focused row shows");
+    assert!(
+        focused_name(cx)
+            .as_deref()
+            .is_some_and(|name| name.starts_with("Clip 40")),
+        "the first row has the focus"
+    );
+}
+
+/// N6: the reply of a copy that comes after a close and a new open changes nothing.
+#[gpui::test]
+fn a_copy_reply_after_a_close_and_a_new_open_changes_nothing(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = common::app(cx, Route::Library, false);
+    send_jobs(cx, &model, vec![done_job(1)]);
+    keys(cx, "q");
+    // Ctrl+C starts the copy; the queue closes and opens again before its reply comes.
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("ctrl-c").expect("a key"), cx);
+    });
+    for _ in 0..2 {
+        cx.update(|_, cx| model.update(cx, |m, cx| m.toggle_queue(cx)));
+    }
+    assert!(model.read_with(cx, |m, cx| m.popups(cx).queue));
+    cx.run_until_parked();
+    assert_eq!(mock.audit_log().copied_paths.len(), 1, "the copy ran");
+    assert_eq!(
+        find_nodes(cx, "Button", Some("Copied")).len(),
+        0,
+        "a reply of an earlier open shows no Copied"
+    );
+}
+
+/// F11: Shift+O, Shift+R and Ctrl+Del act on a row, as in `Queue.svelte` lines 156 to 158.
+#[gpui::test]
+fn shift_o_shift_r_and_ctrl_delete_act_on_a_row(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (mock, model, _, cx) = common::app(cx, Route::Library, false);
+    send_jobs(cx, &model, vec![done_job(1)]);
+    keys(cx, "q");
+    keys(cx, "shift-o");
+    assert_eq!(
+        mock.audit_log().opened_folders.last(),
+        Some(&PathBuf::from(r"C:\Users\Sam\Videos\fn8\Valorant\Clip 1.mp4")),
+        "Shift+O opens the folder"
+    );
+    keys(cx, "escape");
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.ui.wait_for_game = true, cx)
+        });
+    });
+    cx.run_until_parked();
+    let clip = first_clip(&mock);
+    let (path, duration) = (clip.meta.path.clone(), clip.meta.duration_ms);
+    cx.update(|_, cx| {
+        model
+            .read(cx)
+            .call(cx, move |app| {
+                app.queue_export(ExportRequest {
+                    clip_path: path,
+                    edits: ClipEdits::new(duration),
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                })
+            })
+            .detach();
+    });
+    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+        model.read_with(cx, |m, cx| {
+            m.jobs(cx)
+                .iter()
+                .any(|j| matches!(j.state, ExportState::Queued))
+        })
+    }));
+    let first_id = model.read_with(cx, |m, cx| m.jobs(cx)[0].id);
+    keys(cx, "q");
+    keys(cx, "ctrl-delete");
+    assert!(
+        poll_until(cx, Duration::from_secs(2), |cx| {
+            model.read_with(cx, |m, cx| {
+                m.jobs(cx)
+                    .iter()
+                    .any(|j| j.id == first_id && matches!(j.state, ExportState::Cancelled))
+            })
+        }),
+        "Ctrl+Del cancels"
+    );
+    keys(cx, "shift-r");
+    assert!(
+        poll_until(cx, Duration::from_secs(2), |cx| {
+            model.read_with(cx, |m, cx| {
+                m.jobs(cx).iter().any(|j| j.id > first_id)
+                    && m.jobs(cx).iter().all(|j| j.id != first_id)
+            })
+        }),
+        "Shift+R retries"
     );
 }
 

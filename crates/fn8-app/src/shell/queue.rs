@@ -6,9 +6,9 @@
 //! 1. The shell builds the view at the first open ([`QueuePopup::new`]) and keeps it. `new`
 //!    runs inside an update of the [`AppView`]: do not read or update `app` there.
 //! 2. The shell calls [`QueuePopup::shown`] at each open (`true`) and each close (`false`). At
-//!    an open the popup takes the focus (`Queue.svelte` line 168: the first job, else the
-//!    first button of the head, else the popup). `shown` also runs inside an update of the
-//!    [`AppView`]: do not read or update `app` there.
+//!    an open the popup takes the focus: the first job, else the root of the popup (Svelte,
+//!    `Queue.svelte` line 168: the first button of the head). `shown` also runs inside an
+//!    update of the [`AppView`]: do not read or update `app` there.
 //! 3. Esc and `Q` (the keys of the shell) close it, and so does a press outside it above the
 //!    status bar. A press on the status bar does not: the Queue button there closes it with
 //!    its click.
@@ -32,14 +32,13 @@ use std::time::Instant;
 use fn8_types::events::RecorderState;
 use fn8_ui::{ExportOutput, ExportState, JobKind, QueuedExport};
 use fn8_view::format::{export_failure, plain_size, size_badge, target_text};
-use fn8_view::motion::MotionToken;
+use fn8_view::motion::{MotionToken, ease_in, ease_out};
 use fn8_view::subtitles::SUBTITLES_FAILED;
 use gpui::{
-    AnimationExt as _, AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    Subscription, Task, WeakEntity, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::IconName;
@@ -191,15 +190,42 @@ struct RowData {
     open: bool,
 }
 
-/// Motion state for one job row: entrance wipe (`queueRowIn`) and vertical reorder slide (FLIP).
-#[derive(Clone, Debug, Default)]
+/// Motion state for one job row: entrance wipe (`queueRowIn`), vertical reorder slide (FLIP)
+/// and exit (`queueRowOut`). Each motion is a start time: the row computes its place from it
+/// in each frame, with no wrapper element, so the element path of the row and of each control
+/// in it stays the same (a moved row keeps the focus of its button and plays no second
+/// entrance).
+#[derive(Clone, Copy, Debug, Default)]
 struct RowMotion {
-    /// Generation of the entrance animation (`Some`: row entered while the queue was open).
-    enter_gen: Option<u64>,
-    /// Vertical offset in px to slide from on reorder (`0.0`: no active slide).
-    move_from_dy: f32,
-    /// Generation of the reorder slide animation.
-    move_gen: u64,
+    /// Start of the entrance wipe (the row entered while the queue was open).
+    enter: Option<Instant>,
+    /// Start of the slide and its offset in px at the start (from the old place on the screen).
+    slide: Option<(Instant, f32)>,
+    /// Start of the exit: the job is gone, and the row draws in its place until the exit ends.
+    exit: Option<Instant>,
+}
+
+/// The eased progress (0 to 1) of a motion of `token` that started at `since`, or `None` when
+/// it does not run at `now` (no start, or it ended).
+fn progress(since: Option<Instant>, token: MotionToken, exit: bool, now: Instant) -> Option<f32> {
+    let elapsed = now.saturating_duration_since(since?);
+    let total = kit::motion_duration(token);
+    if elapsed >= total {
+        return None;
+    }
+    let t = elapsed.as_secs_f64() / total.as_secs_f64();
+    Some((if exit { ease_in(t) } else { ease_out(t) }) as f32)
+}
+
+impl RowMotion {
+    /// The offset in px of the slide at `now` (0 when no slide runs).
+    fn slide_offset(&self, now: Instant) -> f32 {
+        self.slide
+            .and_then(|(since, dy)| {
+                progress(Some(since), MotionToken::Move, false, now).map(|t| dy * (1.0 - t))
+            })
+            .unwrap_or(0.0)
+    }
 }
 
 /// One row of the export queue, cached independently so a percent step of 1 job draws only its
@@ -217,7 +243,7 @@ struct JobRowView {
 impl JobRowView {
     fn new(
         data: RowData,
-        enter_gen: Option<u64>,
+        enter: Option<Instant>,
         popup: WeakEntity<QueuePopup>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -248,9 +274,8 @@ impl JobRowView {
         Self {
             data,
             motion: RowMotion {
-                enter_gen,
-                move_from_dy: 0.0,
-                move_gen: 0,
+                enter,
+                ..RowMotion::default()
             },
             focus,
             popup,
@@ -259,28 +284,34 @@ impl JobRowView {
         }
     }
 
-    /// Update the row data; notify only when the visible data or motion changed.
-    fn update_row(&mut self, next: RowData, move_dy: Option<f32>, cx: &mut Context<Self>) {
-        let mut changed = false;
+    /// Update the row data; notify only when the visible data changed.
+    fn update_row(&mut self, next: RowData, cx: &mut Context<Self>) {
         if self.data != next {
             self.data = next;
-            changed = true;
-        }
-        if let Some(dy) = move_dy
-            && dy.abs() > 0.5
-        {
-            self.motion.move_from_dy = dy;
-            self.motion.move_gen += 1;
-            changed = true;
-        }
-        if changed {
             cx.notify();
         }
     }
 
+    /// Slide the row from `dy` px away from its place to its place, starting at `now`. A slide
+    /// that still runs adds its offset, so the row starts where it shows.
+    fn slide(&mut self, dy: f32, now: Instant, cx: &mut Context<Self>) {
+        let from = dy + self.motion.slide_offset(now);
+        if from.abs() > 0.5 {
+            self.motion.slide = Some((now, from));
+            cx.notify();
+        }
+    }
+
+    /// The job is gone: the row takes no input and plays its exit from `now`.
+    fn leave(&mut self, now: Instant, cx: &mut Context<Self>) {
+        self.motion.exit = Some(now);
+        self.data.open = false;
+        self.data.copied = false;
+        cx.notify();
+    }
+
     fn clear_motion(&mut self) {
-        self.motion.enter_gen = None;
-        self.motion.move_from_dy = 0.0;
+        self.motion = RowMotion::default();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -319,21 +350,25 @@ impl JobRowView {
             window.defer(cx, move |_, cx| {
                 popup.update(cx, |popup, cx| popup.copy_job(id, cx)).ok();
             });
-        } else if plain && key == "o" {
+        } else if !mods.control && !mods.platform && key == "o" {
+            // `Queue.svelte` line 155: O with no Ctrl, so Shift+O acts too.
             cx.stop_propagation();
             window.defer(cx, move |_, cx| {
                 popup
                     .update(cx, |popup, cx| popup.open_job_folder(id, cx))
                     .ok();
             });
-        } else if plain && key == "r" {
+        } else if !mods.control && !mods.platform && key == "r" {
+            // `Queue.svelte` line 156: R with no Ctrl, so Shift+R acts too.
             cx.stop_propagation();
             window.defer(cx, move |window, cx| {
                 popup
                     .update(cx, |popup, cx| popup.retry_job(id, window, cx))
                     .ok();
             });
-        } else if plain && key == "delete" {
+        } else if !mods.shift && key == "delete" {
+            // `Queue.svelte` line 157: Del with any key but Shift (Shift+Del clears), so
+            // Ctrl+Del cancels too.
             cx.stop_propagation();
             window.defer(cx, move |_, cx| {
                 popup.update(cx, |popup, cx| popup.cancel_job(id, cx)).ok();
@@ -477,38 +512,31 @@ impl JobRowView {
                 )
             });
 
-        let motion = kit::motion_on(cx);
-        let row: AnyElement = if motion && let Some(enter_gen) = self.motion.enter_gen {
-            div()
-                .w_full()
-                .overflow_hidden()
-                .child(row)
-                .with_animation(
-                    ElementId::NamedInteger("job-enter".into(), enter_gen),
-                    kit::motion_animation(MotionToken::Enter, false),
-                    |el, t| el.opacity(t).h(px(ROW_HEIGHT * t)),
-                )
-                .into_any_element()
-        } else {
-            row.into_any_element()
-        };
-
-        if motion && self.motion.move_from_dy.abs() > 0.5 {
-            let dy = self.motion.move_from_dy;
-            div()
-                .relative()
-                .w_full()
-                .bg(c.surface_raised)
-                .child(row)
-                .with_animation(
-                    ElementId::NamedInteger("job-move".into(), self.motion.move_gen),
-                    kit::motion_animation(MotionToken::Move, false),
-                    move |el, t| el.top(px(dy * (1.0 - t))),
-                )
-                .into_any_element()
-        } else {
-            row
+        // The motion styles the row itself: no wrapper element, so the element path of the
+        // row and of its controls never changes (the kit rule).
+        if !kit::motion_on(cx) {
+            return row.into_any_element();
         }
+        let now = cx.background_executor().now();
+        let enter = progress(self.motion.enter, MotionToken::Enter, false, now);
+        let slide = self.motion.slide_offset(now);
+        let exit = self
+            .motion
+            .exit
+            .map(|since| progress(Some(since), MotionToken::Exit, true, now));
+        if enter.is_some() || slide != 0.0 || exit.is_some_and(|t| t.is_some()) {
+            window.request_animation_frame();
+        }
+        row.when_some(enter, |el, t| {
+            el.overflow_hidden().opacity(t).h(px(ROW_HEIGHT * t))
+        })
+        .when(slide != 0.0, |el| el.top(px(slide)))
+        .when_some(exit, |el, t| {
+            // An ended exit draws nothing until the popup drops the row.
+            let t = t.unwrap_or(1.0);
+            el.opacity(1.0 - t).pl(px(size::SPACE_3 + 8.0 * t))
+        })
+        .into_any_element()
     }
 
     fn render_end(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -587,13 +615,15 @@ impl JobRowView {
                 };
                 let copy_popup = self.popup.clone();
                 let folder_popup = self.popup.clone();
-                // CCR 1: row buttons use kit Button (`tab_stop(false)` and 24 px height requested).
+                // CCR 1: the row buttons are no Tab stop (`tabindex="-1"`); the 24 px height
+                // is requested.
                 let copy_btn = if self.data.copied {
                     Button::new(format!("job-{id}-copy"), "Copied").icon(IconName::Check)
                 } else {
                     Button::new(format!("job-{id}-copy"), "Copy")
                 }
                 .size(ButtonSize::Small)
+                .tab_stop(false)
                 .title("Copy (Ctrl+C)")
                 .disabled(!open)
                 .on_click(move |_, _, cx| {
@@ -603,6 +633,7 @@ impl JobRowView {
                 });
                 let folder_btn = Button::new(format!("job-{id}-folder"), "Folder")
                     .size(ButtonSize::Small)
+                    .tab_stop(false)
                     .title("Folder (O)")
                     .disabled(!open)
                     .on_click(move |_, _, cx| {
@@ -627,6 +658,7 @@ impl JobRowView {
                 let retry_popup = self.popup.clone();
                 let retry_btn = Button::new(format!("job-{id}-retry"), "Retry")
                     .size(ButtonSize::Small)
+                    .tab_stop(false)
                     .title("Retry (R)")
                     .disabled(!open)
                     .on_click(move |_, window, cx| {
@@ -652,6 +684,7 @@ impl JobRowView {
                 let retry_popup = self.popup.clone();
                 let retry_btn = Button::new(format!("job-{id}-retry"), "Retry")
                     .size(ButtonSize::Small)
+                    .tab_stop(false)
                     .title("Retry (R)")
                     .disabled(!open)
                     .on_click(move |_, window, cx| {
@@ -672,13 +705,14 @@ impl JobRowView {
 
         if is_running || matches!(job.state, ExportState::Queued) {
             let cancel_popup = self.popup.clone();
-            // CCR 1: Cancel uses kit IconButton (`tab_stop(false)` and 24 px size requested).
+            // CCR 1: Cancel is no Tab stop (`tabindex="-1"`); the 24 px size is requested.
             let cancel_btn = IconButton::new(
                 format!("job-{id}-cancel"),
                 IconName::Cross,
                 format!("Cancel {name}"),
             )
             .quiet()
+            .tab_stop(false)
             .title("Cancel (Del)")
             .disabled(!open)
             .on_click(move |_, _, cx| {
@@ -706,15 +740,38 @@ impl Render for JobRowView {
     }
 }
 
-/// A removed row shown briefly while its exit motion (`queueRowOut`) runs: non-interactive.
+/// A row whose job is gone, drawn in its place while its exit (`queueRowOut`) runs. Its view
+/// stays in [`QueuePopup::rows`] with no input.
 struct LeavingRow {
     id: u64,
-    generation: u64,
-    name: SharedString,
-    target: SharedString,
-    is_new: bool,
-    mark: MarkKind,
+    /// Its place in the list when its job went.
+    slot: usize,
     started: Instant,
+}
+
+/// The ids in the order of the list: the live rows of `ordered`, and each leaving row at its
+/// place (or at the end, when the list became shorter).
+fn merge_display(ordered: &[u64], leaving: &[LeavingRow]) -> Vec<u64> {
+    let mut slots: Vec<(usize, u64)> = leaving.iter().map(|row| (row.slot, row.id)).collect();
+    slots.sort_unstable();
+    let mut out = Vec::with_capacity(ordered.len() + slots.len());
+    let mut slots = slots.into_iter().peekable();
+    let mut live = ordered.iter().copied();
+    loop {
+        if let Some(&(slot, id)) = slots.peek()
+            && slot <= out.len()
+        {
+            out.push(id);
+            slots.next();
+            continue;
+        }
+        match live.next() {
+            Some(id) => out.push(id),
+            None => break,
+        }
+    }
+    out.extend(slots.map(|(_, id)| id));
+    out
 }
 
 /// The popup of the export queue.
@@ -725,13 +782,20 @@ pub struct QueuePopup {
     scroll: ScrollHandle,
     /// The queue is open (not its close motion).
     open: bool,
+    /// The number of the open: each open and close raises it, so the reply of a call from an
+    /// earlier open changes nothing.
+    open_gen: u64,
     /// Ordered IDs of the visible jobs.
     ordered: Vec<u64>,
+    /// The IDs in the order of the list: the jobs of `ordered` and each leaving row in its
+    /// place.
+    display: Vec<u64>,
     /// Number of running + queued jobs at the start of `ordered`.
     open_count: usize,
     /// Number of finished jobs at the end of `ordered`.
     finished_count: usize,
-    /// Cached row views keyed by job ID so a percent step draws only the running row.
+    /// Cached row views keyed by job ID (the jobs and the leaving rows) so a percent step draws
+    /// only the running row.
     rows: HashMap<u64, Entity<JobRowView>>,
     /// The ID of the job with the focus of the list.
     active: Option<u64>,
@@ -744,11 +808,12 @@ pub struct QueuePopup {
     /// Snapshot of header/bar state so `QueuePopup` only notifies itself when structure changes.
     wait_for_game: bool,
     waiting_game: Option<SharedString>,
-    /// Monotonic counter for row entrance animations.
-    motion_gen: u64,
     /// Rows leaving with `queueRowOut` while motion is on.
     leaving: Vec<LeavingRow>,
     _leaving_timer: Option<Task<()>>,
+    /// The list scrolled in the last frame: its rows do not follow the bottom edge of the
+    /// popup.
+    list_scrolls: bool,
     /// Count of `QueuePopup::render` calls (for performance and closed-idle tests).
     draws: u32,
     _subscriptions: Vec<Subscription>,
@@ -785,7 +850,9 @@ impl QueuePopup {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             open: false,
+            open_gen: 0,
             ordered: Vec::new(),
+            display: Vec::new(),
             open_count: 0,
             finished_count: 0,
             rows: HashMap::new(),
@@ -796,9 +863,9 @@ impl QueuePopup {
             _copied_timer: None,
             wait_for_game: false,
             waiting_game: None,
-            motion_gen: 0,
             leaving: Vec::new(),
             _leaving_timer: None,
+            list_scrolls: false,
             draws: 0,
             _subscriptions: subscriptions,
         };
@@ -810,8 +877,12 @@ impl QueuePopup {
     /// and the shell moves the focus).
     pub fn shown(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = open;
-        self.leaving.clear();
+        self.open_gen = self.open_gen.wrapping_add(1);
+        for row in self.leaving.drain(..) {
+            self.rows.remove(&row.id);
+        }
         self._leaving_timer = None;
+        self.display.clone_from(&self.ordered);
         if !open {
             self.copied_id = None;
             self._copied_timer = None;
@@ -822,7 +893,7 @@ impl QueuePopup {
                     let mut next = row.data.clone();
                     next.open = false;
                     next.copied = false;
-                    row.update_row(next, None, cx);
+                    row.update_row(next, cx);
                 });
             }
             cx.notify();
@@ -832,6 +903,8 @@ impl QueuePopup {
         for row in self.rows.values() {
             row.update(cx, |row, _| row.clear_motion());
         }
+        // Svelte mounts a new list at each open: it starts at its top.
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.sync(false, window, cx);
         self.active = self.ordered.first().copied();
         self.sync_active_flags(cx);
@@ -865,7 +938,7 @@ impl QueuePopup {
     /// when the popup layout/header/order changes, so a percent step of 1 job notifies only
     /// that job's [`JobRowView`].
     fn sync(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (wait_for_game, game, raw_jobs, queue_names) = {
+        let (wait_for_game, game, jobs, open_count, finished_count) = {
             let model = self.model.read(cx);
             let wait = model
                 .config(cx)
@@ -881,34 +954,31 @@ impl QueuePopup {
                 }
                 _ => None,
             };
-            let jobs = model.jobs(cx).to_vec();
-            let names = model.queue_names(cx).clone();
-            (wait, game, jobs, names)
+            let names = model.queue_names(cx);
+            let (ordered, open_count, finished_count) =
+                order_jobs(model.jobs(cx), &names.reverted_through);
+            // 1 copy of each shown job with its name: no copy of the list or of the names.
+            let jobs: Vec<(QueuedExport, SharedString)> = ordered
+                .into_iter()
+                .map(|job| (job.clone(), names.job_name(&job.clip_path)))
+                .collect();
+            (wait, game, jobs, open_count, finished_count)
         };
 
-        let (ordered_refs, open_count, finished_count) =
-            order_jobs(&raw_jobs, &queue_names.reverted_through);
-        let next_ids: Vec<u64> = ordered_refs.iter().map(|job| job.id).collect();
-        let has_queued_waiting = ordered_refs
+        let next_ids: Vec<u64> = jobs.iter().map(|(job, _)| job.id).collect();
+        let has_queued_waiting = jobs
             .iter()
             .take(open_count)
-            .any(|job| matches!(job.state, ExportState::Queued) && !job.run_now);
-        let has_running = ordered_refs
+            .any(|(job, _)| matches!(job.state, ExportState::Queued) && !job.run_now);
+        let has_running = jobs
             .iter()
             .take(open_count)
-            .any(|job| matches!(job.state, ExportState::Running { .. }));
+            .any(|(job, _)| matches!(job.state, ExportState::Running { .. }));
         let waiting_game = if wait_for_game && has_queued_waiting && !has_running {
             game
         } else {
             None
         };
-
-        let prev_positions: HashMap<u64, usize> = self
-            .ordered
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| (id, i))
-            .collect();
         let next_set: HashSet<u64> = next_ids.iter().copied().collect();
 
         // Check if a retried job has arrived and should become active.
@@ -938,127 +1008,175 @@ impl QueuePopup {
         }
 
         let animate = live && self.open && kit::motion_on(cx);
-        let mut structure_changed = self.ordered != next_ids
-            || self.open_count != open_count
-            || self.finished_count != finished_count
-            || self.wait_for_game != wait_for_game
-            || self.waiting_game != waiting_game;
+        let now = cx.background_executor().now();
+        let old_display = std::mem::take(&mut self.display);
 
-        // Capture leaving rows for `queueRowOut` before dropping them.
+        // A leaving row whose job came back is a live row again.
+        let mut back = Vec::new();
+        self.leaving.retain(|row| {
+            let gone = !next_set.contains(&row.id);
+            if !gone {
+                back.push(row.id);
+            }
+            gone
+        });
+        for id in back {
+            if let Some(row) = self.rows.get(&id) {
+                row.update(cx, |row, cx| {
+                    row.motion.exit = None;
+                    cx.notify();
+                });
+            }
+        }
+        // The row of a gone job plays its exit in its place (motion on), else it goes at once.
+        let mut added_leaving = false;
         if animate {
-            let now = cx.background_executor().now();
-            let mut added_leaving = false;
-            for &old_id in &self.ordered {
-                if !next_set.contains(&old_id)
-                    && let Some(row) = self.rows.get(&old_id)
-                {
-                    let data = &row.read(cx).data;
-                    let mark = match data.job.state {
-                        ExportState::Running { .. } => MarkKind::Run,
-                        ExportState::Queued => MarkKind::Wait,
-                        ExportState::Done { .. } | ExportState::Transcribed { .. } => MarkKind::Ok,
-                        ExportState::Failed { .. } => MarkKind::Fail,
-                        ExportState::Cancelled => MarkKind::Cancelled,
-                    };
-                    self.motion_gen += 1;
+            for (slot, &id) in old_display.iter().enumerate() {
+                if next_set.contains(&id) || self.leaving.iter().any(|row| row.id == id) {
+                    continue;
+                }
+                if let Some(row) = self.rows.get(&id) {
+                    row.update(cx, |row, cx| row.leave(now, cx));
                     self.leaving.push(LeavingRow {
-                        id: old_id,
-                        generation: self.motion_gen,
-                        name: data.name.clone(),
-                        target: job_target_text(&data.job).into(),
-                        is_new: data.job.kind == JobKind::Export
-                            && data.job.output == ExportOutput::SaveAsNew,
-                        mark,
+                        id,
+                        slot,
                         started: now,
                     });
                     added_leaving = true;
                 }
             }
-            if added_leaving {
-                structure_changed = true;
-                self.schedule_leaving_cleanup(cx);
-            }
         }
-
-        self.rows.retain(|id, _| next_set.contains(id));
+        let leaving = &self.leaving;
+        self.rows
+            .retain(|id, _| next_set.contains(id) || leaving.iter().any(|row| row.id == *id));
 
         let weak = cx.entity().downgrade();
-        let total = ordered_refs.len();
-        for (index, job) in ordered_refs.into_iter().enumerate() {
+        let total = jobs.len();
+        for (index, (job, name)) in jobs.into_iter().enumerate() {
             let id = job.id;
             let row_data = RowData {
-                job: job.clone(),
-                name: queue_names.job_name(&job.clip_path),
+                job,
+                name,
                 active: self.active == Some(id),
                 copied: self.copied_id == Some(id),
                 divider_strong: open_count > 0 && finished_count > 0 && index + 1 == open_count,
                 is_last: index + 1 == total,
                 open: self.open,
             };
-            if let Some(row) = self.rows.get(&id).cloned() {
-                let move_dy = if animate
-                    && let Some(&old_index) = prev_positions.get(&id)
-                    && old_index != index
-                {
-                    Some((old_index as f32 - index as f32) * ROW_HEIGHT)
-                } else {
-                    None
-                };
-                row.update(cx, |row, cx| row.update_row(row_data, move_dy, cx));
+            if let Some(row) = self.rows.get(&id) {
+                row.update(cx, |row, cx| row.update_row(row_data, cx));
             } else {
-                let enter_gen = if animate {
-                    self.motion_gen += 1;
-                    Some(self.motion_gen)
-                } else {
-                    None
-                };
+                let enter = animate.then_some(now);
                 let weak = weak.clone();
-                let entity = cx.new(|cx| JobRowView::new(row_data, enter_gen, weak, window, cx));
+                let entity = cx.new(|cx| JobRowView::new(row_data, enter, weak, window, cx));
                 self.rows.insert(id, entity);
             }
         }
 
+        let structure_changed = self.ordered != next_ids
+            || self.open_count != open_count
+            || self.finished_count != finished_count
+            || self.wait_for_game != wait_for_game
+            || self.waiting_game != waiting_game
+            || added_leaving;
         self.ordered = next_ids;
+        self.display = merge_display(&self.ordered, &self.leaving);
         self.open_count = open_count;
         self.finished_count = finished_count;
         self.wait_for_game = wait_for_game;
         self.waiting_game = waiting_game;
-
-        if focus_new_active && self.open {
-            if let Some(active_id) = self.active
-                && let Some(row) = self.rows.get(&active_id)
-            {
-                let handle = row.read(cx).focus_handle(cx);
-                window.focus(&handle, cx);
-            } else {
-                window.focus(&self.focus, cx);
-            }
+        if animate {
+            self.slide_rows(&old_display, now, cx);
+        }
+        if added_leaving {
+            self.schedule_leaving_cleanup(cx);
         }
 
-        if structure_changed {
+        if focus_new_active && self.open {
+            self.focus_active(window, cx);
+        }
+
+        if structure_changed || self.display != old_display {
             cx.notify();
         }
     }
 
+    /// Slide each live row from its old place on the screen to its new place (`animate:flip`
+    /// of Svelte measures the screen). The popup grows and shrinks from its bottom edge, so
+    /// while the list does not scroll a place counts from the end of the list.
+    fn slide_rows(&self, old_display: &[u64], now: Instant, cx: &mut Context<Self>) {
+        let old_places: HashMap<u64, usize> = old_display
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        let (old_len, new_len) = (old_display.len() as f32, self.display.len() as f32);
+        for (index, id) in self.display.iter().enumerate() {
+            let Some(&old_index) = old_places.get(id) else {
+                continue;
+            };
+            if self.leaving.iter().any(|row| row.id == *id) {
+                continue;
+            }
+            let (old_place, new_place) = if self.list_scrolls {
+                (old_index as f32, index as f32)
+            } else {
+                (old_index as f32 - old_len, index as f32 - new_len)
+            };
+            let dy = (old_place - new_place) * ROW_HEIGHT;
+            if dy.abs() > 0.5
+                && let Some(row) = self.rows.get(id)
+            {
+                row.update(cx, |row, cx| row.slide(dy, now, cx));
+            }
+        }
+    }
+
+    /// Drop the leaving rows at the end of the first exit that runs.
     fn schedule_leaving_cleanup(&mut self, cx: &mut Context<Self>) {
-        let wait = kit::motion_duration(MotionToken::Exit);
+        let Some(first) = self.leaving.iter().map(|row| row.started).min() else {
+            self._leaving_timer = None;
+            return;
+        };
+        let now = cx.background_executor().now();
+        let wait = kit::motion_duration(MotionToken::Exit)
+            .saturating_sub(now.saturating_duration_since(first));
         self._leaving_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            this.update(cx, |popup, cx| {
-                if !popup.open {
-                    return;
-                }
-                let now = cx.background_executor().now();
-                let before = popup.leaving.len();
-                popup
-                    .leaving
-                    .retain(|row| now.saturating_duration_since(row.started) < wait);
-                if popup.leaving.len() != before {
-                    cx.notify();
-                }
-            })
-            .ok();
+            this.update(cx, |popup, cx| popup.prune_leaving(cx)).ok();
         }));
+    }
+
+    /// Drop each leaving row whose exit ended; the rows around it slide into its place. A
+    /// timer that woke before the end of an exit waits again for the rest of it.
+    fn prune_leaving(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let exit = kit::motion_duration(MotionToken::Exit);
+        let mut ended = Vec::new();
+        self.leaving.retain(|row| {
+            let runs = now.saturating_duration_since(row.started) < exit;
+            if !runs {
+                ended.push(row.id);
+            }
+            runs
+        });
+        if !ended.is_empty() {
+            for id in &ended {
+                self.rows.remove(id);
+            }
+            let old_display = std::mem::replace(
+                &mut self.display,
+                merge_display(&self.ordered, &self.leaving),
+            );
+            if kit::motion_on(cx) {
+                self.slide_rows(&old_display, now, cx);
+            }
+            cx.notify();
+        }
+        self.schedule_leaving_cleanup(cx);
     }
 
     fn sync_active_flags(&mut self, cx: &mut Context<Self>) {
@@ -1068,7 +1186,7 @@ impl QueuePopup {
                 if row.data.active != active {
                     let mut next = row.data.clone();
                     next.active = active;
-                    row.update_row(next, None, cx);
+                    row.update_row(next, cx);
                 }
             });
         }
@@ -1091,22 +1209,35 @@ impl QueuePopup {
             .and_then(|id| self.ordered.iter().position(|&item| item == id))
             .unwrap_or(0) as isize;
         let next_index = (current + step).clamp(0, self.ordered.len() as isize - 1) as usize;
-        let next_id = self.ordered[next_index];
-        self.active = Some(next_id);
+        self.active = Some(self.ordered[next_index]);
         self.sync_active_flags(cx);
-        if let Some(row) = self.rows.get(&next_id) {
-            let handle = row.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+        self.focus_active(window, cx);
+    }
+
+    /// Give the focus to the row of the active job and scroll it into view (the root of the
+    /// popup when no job shows).
+    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.active.and_then(|id| self.rows.get(&id)) else {
+            window.focus(&self.focus, cx);
+            return;
+        };
+        let handle = row.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        // A new offset of the scroll handle draws nothing by itself.
+        if let Some(index) = self.display.iter().position(|&id| Some(id) == self.active)
+            && self.reveal_index(index)
+        {
+            cx.notify();
         }
-        self.reveal_index(next_index);
     }
 
     /// Scroll `self.scroll` just enough so row `index` is visible inside the scroll viewport.
-    fn reveal_index(&self, index: usize) {
+    /// `true` when the offset changed.
+    fn reveal_index(&self, index: usize) -> bool {
         let view_h = f32::from(self.scroll.bounds().size.height);
         let max_scroll = f32::from(self.scroll.max_offset().y);
         if view_h <= 0.0 || max_scroll <= 0.5 {
-            return;
+            return false;
         }
         let top = index as f32 * ROW_HEIGHT;
         let bottom = top + ROW_HEIGHT;
@@ -1116,10 +1247,11 @@ impl QueuePopup {
         } else if bottom > current + view_h {
             bottom - view_h
         } else {
-            return;
+            return false;
         };
         let clamped = target.clamp(0.0, max_scroll.max(0.0));
         self.scroll.set_offset(point(px(0.0), px(-clamped)));
+        true
     }
 
     fn job_by_id(&self, id: u64, cx: &App) -> Option<QueuedExport> {
@@ -1143,11 +1275,8 @@ impl QueuePopup {
             ExportState::Transcribed { .. } => job.clip_path.clone(),
             _ => return,
         };
-        self.model.update(cx, |model, cx| {
-            if model.popups(cx).queue {
-                model.toggle_queue(cx);
-            }
-        });
+        // The navigation closes the queue (`AppView::open_route`), and the focus goes to the
+        // editor. A close here first would give the focus back to the Queue button.
         self.app.update(cx, |app, cx| {
             app.navigate(Route::Editor { path }, window, cx)
         });
@@ -1167,10 +1296,12 @@ impl QueuePopup {
         let task = self.model.read(cx).call(cx, move |app| {
             app.copy_to_clipboard(std::slice::from_ref(&path))
         });
+        let open_gen = self.open_gen;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |popup, cx| {
-                if !popup.open {
+                // A reply after a close (or after a close and a new open) changes nothing.
+                if !popup.open || popup.open_gen != open_gen {
                     return;
                 }
                 match result {
@@ -1218,7 +1349,7 @@ impl QueuePopup {
                 if row.data.copied != copied {
                     let mut next = row.data.clone();
                     next.copied = copied;
-                    row.update_row(next, None, cx);
+                    row.update_row(next, cx);
                 }
             });
         }
@@ -1255,20 +1386,21 @@ impl QueuePopup {
             .model
             .read(cx)
             .call(cx, move |app| app.retry_export_job(id));
+        let open_gen = self.open_gen;
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |popup, window, cx| {
-                if !popup.open {
+                // A reply after a close (or after a close and a new open) changes nothing.
+                if !popup.open || popup.open_gen != open_gen {
                     return;
                 }
                 match result {
                     Ok(new_id) => {
-                        if let Some(row) = popup.rows.get(&new_id).cloned() {
+                        if popup.rows.contains_key(&new_id) {
                             popup.active = Some(new_id);
                             popup.pending_retry = None;
                             popup.sync_active_flags(cx);
-                            let handle = row.read(cx).focus_handle(cx);
-                            window.focus(&handle, cx);
+                            popup.focus_active(window, cx);
                         } else {
                             popup.pending_retry = Some(new_id);
                         }
@@ -1349,54 +1481,6 @@ impl QueuePopup {
             .text_color(c.text_tertiary)
             .type_style(font::CAPTION)
             .child("?")
-            .into_any_element()
-    }
-
-    /// Leaving row visual (`queueRowOut`: rightward 8 px slide + fade over `--dur-exit`).
-    fn render_leaving(&self, row: &LeavingRow, cx: &App) -> AnyElement {
-        let c = theme(cx).colors;
-        let id = row.id;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(size::SPACE_2))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .pr(px(size::SPACE_2))
-            .bg(c.surface_raised)
-            .child(Mark::new(format!("job-out-{id}-mark"), row.mark))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(c.text_tertiary)
-                    .child(data(format!("job-out-{id}-name"), row.name.clone())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.0))
-                    .w(px(TARGET_WIDTH))
-                    .overflow_hidden()
-                    .text_color(c.text_tertiary)
-                    .type_style(font::CAPTION)
-                    .child(data(format!("job-out-{id}-target"), row.target.clone()))
-                    .when(row.is_new, |el| {
-                        el.child(KindTag::new(format!("job-out-{id}-new"), "New"))
-                    }),
-            )
-            .child(div().flex_none().w(px(END_WIDTH)))
-            .with_animation(
-                ElementId::NamedInteger("job-exit".into(), row.generation),
-                kit::motion_animation(MotionToken::Exit, true),
-                |el, t| el.opacity(1.0 - t).pl(px(size::SPACE_3 + 8.0 * t)),
-            )
             .into_any_element()
     }
 }
@@ -1511,7 +1595,7 @@ impl Render for QueuePopup {
                 .child(bar.action(run_btn))
         });
 
-        let body: AnyElement = if self.ordered.is_empty() && self.leaving.is_empty() {
+        let body: AnyElement = if self.display.is_empty() {
             div()
                 .id("queue-empty")
                 .debug_selector(|| "queue-empty".into())
@@ -1526,8 +1610,9 @@ impl Render for QueuePopup {
                 .child(text("queue-empty-text", "No exports"))
                 .into_any_element()
         } else {
+            // Each row draws as its own cached view, a leaving row in its place.
             let row_elements: Vec<AnyElement> = self
-                .ordered
+                .display
                 .iter()
                 .filter_map(|id| self.rows.get(id))
                 .map(|row| {
@@ -1541,13 +1626,7 @@ impl Render for QueuePopup {
                         .into_any_element()
                 })
                 .collect();
-            let leaving_elements: Vec<AnyElement> = self
-                .leaving
-                .iter()
-                .map(|row| self.render_leaving(row, cx))
-                .collect();
-            let total_rows = row_elements.len() + leaving_elements.len();
-            let content_h = total_rows as f32 * ROW_HEIGHT;
+            let content_h = row_elements.len() as f32 * ROW_HEIGHT;
             let list = div()
                 .id("queue-list")
                 .debug_selector(|| "queue-list".into())
@@ -1556,9 +1635,9 @@ impl Render for QueuePopup {
                 .flex()
                 .flex_col()
                 .w_full()
-                .children(row_elements)
-                .children(leaving_elements);
-            if content_h > max_list_h {
+                .children(row_elements);
+            self.list_scrolls = content_h > max_list_h;
+            if self.list_scrolls {
                 if open {
                     div()
                         .flex_none()
