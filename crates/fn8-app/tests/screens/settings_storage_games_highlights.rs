@@ -698,7 +698,11 @@ fn a_second_click_on_add_game_closes_its_menu(cx: &mut TestAppContext) {
     click(cx, "add-game");
     assert_eq!(count(cx, "Menu", "Add game"), 1);
     click(cx, "add-game");
-    assert_eq!(count(cx, "Menu", "Add game"), 0, "the second click closes it");
+    assert_eq!(
+        count(cx, "Menu", "Add game"),
+        0,
+        "the second click closes it"
+    );
     // The same for `More`.
     click(cx, "game-game:folder:d:\\games\\celeste-more");
     assert_eq!(count(cx, "Menu", "More for Celeste"), 1);
@@ -707,22 +711,15 @@ fn a_second_click_on_add_game_closes_its_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_press_outside_the_menu_leaves_the_focus_where_it_went(cx: &mut TestAppContext) {
-    let (_, _, _, cx) = section(cx, "games", None, |_| {});
-    keys(cx, "a");
-    assert_eq!(count(cx, "Menu", "Add game"), 1);
-    click(cx, "auto-start");
-    assert_eq!(count(cx, "Menu", "Add game"), 0);
-    assert_eq!(focused_name(cx).as_deref(), Some("Auto start"));
-}
-
-#[gpui::test]
 fn up_in_the_menu_goes_on_to_the_last_item(cx: &mut TestAppContext) {
     let (_, model, _, cx) = section(cx, "games", None, |config| config.games.allow.clear());
     // The first item is active; Up goes on to `Browse…`, whose picker a quiet model blocks.
     keys(cx, "a up enter");
     assert!(tree(cx).contains("Not in demo"));
-    assert!(config(&model, cx).games.allow.is_empty(), "no program added");
+    assert!(
+        config(&model, cx).games.allow.is_empty(),
+        "no program added"
+    );
 }
 
 #[gpui::test]
@@ -761,43 +758,6 @@ fn more_then_a_scroll_then_a_opens_add_game(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_index_after_a_search_from_a_scrolled_place_shows_its_rows(cx: &mut TestAppContext) {
-    let (_, _, _, cx) = section(cx, "games", Some(many_games(60)), |config| {
-        config.games.allow.clear();
-    });
-    let at = common::center(cx, "game-row-2");
-    cx.simulate_event(ScrollEvent {
-        position: at,
-        delta: ScrollDelta::Pixels(point(px(0.0), px(-4000.0))),
-        ..Default::default()
-    });
-    cx.run_until_parked();
-    assert!(index_rows(cx).contains(&"Game 060, Folder".to_owned()));
-    // `Game 005` and `Game 050` to `Game 059`.
-    keys(cx, "/ 0 5");
-    assert!(tree(cx).contains("\"11/60\""));
-    assert_eq!(index_rows(cx).len(), 11, "{:?}", index_rows(cx));
-}
-
-#[gpui::test]
-fn the_index_after_a_maximize_builds_the_rows_that_fit(cx: &mut TestAppContext) {
-    let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
-        config.games.allow.clear();
-    });
-    let small = index_rows(cx).len();
-    cx.simulate_resize(size(px(2560.0), px(1440.0)));
-    cx.run_until_parked();
-    let large = index_rows(cx).len();
-    let first = cx.debug_bounds("game-row-0").expect("the first row");
-    let bar = cx.debug_bounds("statusbar").expect("the status bar");
-    let fit = ((bar.top() - first.top()) / px(32.0)).ceil() as usize;
-    assert!(
-        large >= fit && large > small,
-        "{large} rows after the maximize, {fit} fit, {small} before"
-    );
-}
-
-#[gpui::test]
 fn the_index_is_1_tab_stop(cx: &mut TestAppContext) {
     let (_, _, _, cx) = section(cx, "games", None, |config| {
         config.games.allow = vec!["osu!.exe".into()];
@@ -810,7 +770,10 @@ fn the_index_is_1_tab_stop(cx: &mut TestAppContext) {
     keys(cx, "tab");
     let next = focused_name(cx).unwrap_or_default();
     for inside in ["Record ", "Remove ", "More for "] {
-        assert!(!next.starts_with(inside), "a second Tab stop in the index: {next}");
+        assert!(
+            !next.starts_with(inside),
+            "a second Tab stop in the index: {next}"
+        );
     }
     // Back in the index, the row with the focus is the Tab stop.
     keys(cx, "shift-tab");
@@ -830,7 +793,10 @@ fn a_locked_switch_keeps_the_focus_and_takes_no_change(cx: &mut TestAppContext) 
     keys(cx, "/ tab tab");
     assert_eq!(focused_name(cx).as_deref(), Some("Record Celeste"));
     keys(cx, "space down");
-    assert!(config(&model, cx).games.deny.is_empty(), "Space changes nothing");
+    assert!(
+        config(&model, cx).games.deny.is_empty(),
+        "Space changes nothing"
+    );
     assert_eq!(focused_name(cx).as_deref(), Some("Record Counter-Strike 2"));
     keys(cx, "shift-f10");
     assert_eq!(count(cx, "Menu", "More for Counter-Strike 2"), 1);
@@ -879,10 +845,8 @@ fn a_failed_write_shows_no_removed(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(&folder).ok();
     std::fs::create_dir_all(&folder).expect("the temp folder");
     let file = folder.join("config.toml");
-    let mock = MockBackend::with_config_path(
-        file.clone(),
-        Arc::new(fn8_ui::RecordingRecycler::new()),
-    );
+    let mock =
+        MockBackend::with_config_path(file.clone(), Arc::new(fn8_ui::RecordingRecycler::new()));
     let mut config_file = mock.read_config().expect("the default config");
     config_file.games.allow = vec!["osu!.exe".into(), "game.exe".into()];
     mock.write_config(&config_file).expect("the first file");

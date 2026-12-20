@@ -592,7 +592,8 @@ impl GamesSection {
 
     /// The search and `Off` show `row`.
     fn is_shown(&self, row: &Row) -> bool {
-        matches(row, &self.query) && (!self.off_only || !row.on || self.off_shown.contains(&row.key))
+        matches(row, &self.query)
+            && (!self.off_only || !row.on || self.off_shown.contains(&row.key))
     }
 
     /// The row of the open panel, while it exists.
@@ -687,8 +688,7 @@ impl GamesSection {
         let flush = model.config_flush();
         let written = model.call(cx, move |app| {
             flush.flush(app);
-            app.read_config()
-                .is_ok_and(|config| check(&config.games))
+            app.read_config().is_ok_and(|config| check(&config.games))
         });
         cx.spawn(async move |this, cx| {
             if written.await {
@@ -1267,8 +1267,7 @@ impl GamesSection {
             return;
         };
         self.opener_down = false;
-        let in_menu =
-            window.focused(cx).is_none() || self.menu_focus.contains_focused(window, cx);
+        let in_menu = window.focused(cx).is_none() || self.menu_focus.contains_focused(window, cx);
         if !chosen && in_menu {
             match which {
                 MenuOf::Add => window.focus(&self.add_focus, cx),
@@ -2396,9 +2395,82 @@ mod tests {
                     missing_folders: Vec::new(),
                 };
                 assert!(section.scanned(old, Ok(empty), cx).is_none());
-                assert!(section.scan.as_ref().is_some_and(|scan| !scan.games.is_empty()));
+                assert!(
+                    section
+                        .scan
+                        .as_ref()
+                        .is_some_and(|scan| !scan.games.is_empty())
+                );
             })
         });
+    }
+
+    /// A scan of `count` games of a folder, named `Game 001` and up.
+    fn many_games(count: usize) -> fn8_ui::GameScan {
+        let mut scan = fn8_ui::backend::sample_game_scan();
+        let template = scan.games[0].clone();
+        scan.games = (1..=count)
+            .map(|n| {
+                let mut game = template.clone();
+                game.id = format!("steam:{n}");
+                game.name = format!("Game {n:03}");
+                game
+            })
+            .collect();
+        scan
+    }
+
+    /// The index after a search from a scrolled place builds the rows of the search, with no
+    /// key or pointer event after the change (GPUI clamps the offset and notifies nobody).
+    #[gpui::test]
+    fn the_index_after_a_shrink_builds_its_rows(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                section.scan = Some(many_games(60));
+                let at = gpui::point(gpui::px(0.0), gpui::px(-1500.0));
+                section.list.set_offset(at);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                // `Game 005` and `Game 050` to `Game 059`.
+                section.query = "05".into();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(section.read_with(cx, |section, _| section.built.len()), 11);
+    }
+
+    /// The index after a maximize builds the rows that now fit, with no key or pointer event.
+    #[gpui::test]
+    fn the_index_after_a_resize_builds_the_rows_that_fit(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                section.scan = Some(many_games(200));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let small = section.read_with(cx, |section, _| section.built.len());
+        cx.simulate_resize(gpui::size(gpui::px(2560.0), gpui::px(1440.0)));
+        cx.run_until_parked();
+        let (large, view) = section.read_with(cx, |section, _| {
+            (
+                section.built.len(),
+                f32::from(section.list.bounds().size.height),
+            )
+        });
+        assert!(
+            large as f32 >= view / super::ROW_PX && large > small,
+            "{large} rows in {view} px after the maximize, {small} before"
+        );
     }
 
     #[test]
@@ -2411,10 +2483,7 @@ mod tests {
         };
         assert_eq!(
             own_text(&own),
-            format!(
-                "Custom settings: {}, Mic off, Discord on",
-                clip_length(60)
-            )
+            format!("Custom settings: {}, Mic off, Discord on", clip_length(60))
         );
     }
 }
