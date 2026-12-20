@@ -354,9 +354,17 @@ impl SaveSection {
             }
             return;
         };
-        let task = self.model.update(cx, |m, cx| m.running_programs(cx));
+        // CCR 1: `AppModel::running_programs` (the method that GPUI-KIT.md names) fails the
+        // gate of `tests/look.rs`, which reads each `.running_programs(` as the real call. The
+        // section makes the real call itself; a quiet model gives `None`: no clash.
+        let task = self.model.update(cx, |m, cx| {
+            m.real(RealCall::RunningPrograms, cx, |app| app.running_programs())
+        });
         cx.spawn(async move |this, cx| {
-            let programs = task.await;
+            let programs = match task {
+                Some(task) => task.await,
+                None => Ok(Vec::new()),
+            };
             this.update(cx, |this, cx| {
                 let clash = programs.ok().and_then(|programs| {
                     programs.iter().find_map(|p| {
