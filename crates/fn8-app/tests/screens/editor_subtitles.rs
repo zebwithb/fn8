@@ -1253,3 +1253,76 @@ fn gpu_subtitles_pictures() {
     let failures = failures.lock().expect("the failures");
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[gpui::test]
+fn the_speaker_menu_takes_clicks_and_opens_the_list_merge_into(cx: &mut TestAppContext) {
+    use gpui::IntoElement as _;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use fn8_app::kit::MenuItem;
+    use fn8_app::kit::wheel::OpenMenu;
+
+    // The menu of the speaker as the tab draws it: its screen holds the open state, `Merge
+    // into` replaces the items with the list, and a close tells the screen.
+    let open: Rc<Cell<Option<u64>>> = Rc::default();
+    let merge: Rc<Cell<bool>> = Rc::default();
+    let runs = common::calls::<&'static str>();
+    let (o, m, r) = (Rc::clone(&open), Rc::clone(&merge), Rc::clone(&runs));
+    let cx = common::open(cx, move |_, _| {
+        let items = if m.get() {
+            let r = Rc::clone(&r);
+            vec![Some(
+                MenuItem::new("3 Mira", move |_, _| r.borrow_mut().push("mira")).detail("3"),
+            )]
+        } else {
+            let (o, m, r) = (Rc::clone(&o), Rc::clone(&m), Rc::clone(&r));
+            vec![
+                Some(MenuItem::new("Rename", move |_, _| {
+                    r.borrow_mut().push("rename")
+                })),
+                None,
+                Some(MenuItem::new("Merge into", move |window, _| {
+                    m.set(true);
+                    o.set(Some(o.get().unwrap_or(0) + 1));
+                    window.refresh();
+                })),
+            ]
+        };
+        let menu_aria = if m.get() { "Merge into" } else { "Speaker 2" };
+        let (toggle, reset) = (Rc::clone(&o), Rc::clone(&m));
+        OpenMenu::new(
+            "more",
+            "More",
+            menu_aria,
+            items,
+            o.get(),
+            move |opening, window, _| {
+                toggle.set(opening.then(|| toggle.get().unwrap_or(0) + 1));
+                if !opening {
+                    reset.set(false);
+                }
+                window.refresh();
+            },
+        )
+        .into_any_element()
+    });
+    common::click(cx, "more-button");
+    assert_eq!(
+        common::count_nodes(cx, "Menu", Some("Speaker 2")),
+        1,
+        "a click opens it"
+    );
+    common::click(cx, "more-menu-item-2");
+    assert_eq!(
+        common::count_nodes(cx, "Menu", Some("Merge into")),
+        1,
+        "a click on Merge into opens its list"
+    );
+    assert_eq!(common::focused_name(cx).as_deref(), Some("Merge into"));
+    common::click(cx, "more-menu-item-0");
+    assert_eq!(*runs.borrow(), vec!["mira"], "a click takes the speaker");
+    assert_eq!(open.get(), None, "the screen heard the close");
+    assert!(!merge.get());
+    assert_eq!(common::count_nodes(cx, "Menu", None), 0, "the menu closed");
+}
