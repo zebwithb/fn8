@@ -2133,17 +2133,37 @@ fn a_newer_read_keeps_the_over_bar_of_an_older_one(cx: &mut TestAppContext) {
     );
 }
 
-/// WP-GP23 O8: a held Del (repeats before the reply) deletes 1 batch, not card after card.
+/// WP-GP23 O8: a held Del (its repeats before and after the reply of the delete) deletes 1
+/// batch, not card after card; after its release, the next press deletes again.
 #[gpui::test]
 fn a_held_del_deletes_1_batch(cx: &mut TestAppContext) {
     let (mock, model, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
     let clips = mock_clips(&mock);
     focus(cx, &library, &clips[0].path);
-    // The key repeats with no release, and the delete answers after the repeats.
+    // The press, and 2 repeats before the reply.
     cx.simulate_keystrokes("delete delete delete");
     cx.run_until_parked();
     assert_eq!(mock_clips(&mock).len(), clips.len() - 1, "1 clip went");
     assert_eq!(snack(cx, &model).as_deref(), Some("Deleted"));
+    let name = common::focused_name(cx).expect("a focused card");
+    assert!(
+        name.starts_with(&name_of(&clips[1])),
+        "the next card: {name}"
+    );
+    // More repeats after the reply, with the focus on the next card.
+    cx.simulate_keystrokes("delete delete");
+    cx.run_until_parked();
+    assert_eq!(
+        mock_clips(&mock).len(),
+        clips.len() - 1,
+        "a repeat of the held key deleted the next card"
+    );
+    // The release; a new press deletes the next card.
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("delete").expect("a key"),
+    });
+    common::keys(cx, "delete");
+    assert_eq!(mock_clips(&mock).len(), clips.len() - 2, "a new press");
 }
 
 /// WP-GP23 item 3 (a): the Library draws only for a value that it shows: not for a status
@@ -2906,9 +2926,19 @@ async fn wheel_steps(cx: &mut gpui::AsyncApp) -> gpui::Result<Vec<f64>> {
                 }),
                 cx,
             );
+            let draws = card_draws_now(&library, cx);
             let start = std::time::Instant::now();
             window.draw(cx).clear(cx);
-            start.elapsed().as_secs_f64() * 1000.0
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            let (cards, drawn) = (
+                library.read(cx).grid().visible_cards(),
+                card_draws_now(&library, cx),
+            );
+            println!(
+                "wheel step: {ms:.2} ms, {cards} cards in view, {} card draws",
+                drawn.saturating_sub(draws)
+            );
+            ms
         })?;
         times.push(ms);
         cx.background_executor()
@@ -2917,4 +2947,14 @@ async fn wheel_steps(cx: &mut gpui::AsyncApp) -> gpui::Result<Vec<f64>> {
     }
     any.update(cx, |_, window, _| window.remove_window())?;
     Ok(times)
+}
+
+/// The sum of the draws of the cards in view now.
+fn card_draws_now(library: &Entity<LibraryView>, cx: &gpui::App) -> u64 {
+    let library = library.read(cx);
+    library
+        .shown()
+        .iter()
+        .filter_map(|clip| library.card_draws(&clip.path, cx))
+        .sum()
 }

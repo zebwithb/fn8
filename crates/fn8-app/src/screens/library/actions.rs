@@ -892,8 +892,9 @@ impl LibraryView {
     }
 
     pub(super) fn on_delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        // A held Del repeats: while the delete of the first press runs, the repeats do nothing.
-        if self.removing {
+        // A held Del repeats: from its press to its release (`on_key_up`), and while the
+        // delete of a press runs, a repeat deletes nothing more.
+        if self.removing || self.delete_down {
             return;
         }
         let targets = self.targets(window, cx);
@@ -901,7 +902,16 @@ impl LibraryView {
             cx.propagate();
             return;
         }
+        self.delete_down = true;
         self.remove(targets, window, cx);
+    }
+
+    /// A key went up: Del was released, the next press deletes again. The key goes on to
+    /// its control.
+    pub(super) fn on_key_up(&mut self, event: &gpui::KeyUpEvent) {
+        if event.keystroke.key == "delete" {
+            self.delete_down = false;
+        }
     }
 
     /// Shift+F10 and the ContextMenu key: the `...` menu of the focused card (`menuPath` of

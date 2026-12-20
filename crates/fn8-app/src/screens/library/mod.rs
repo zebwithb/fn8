@@ -329,8 +329,11 @@ pub struct LibraryView {
     fits: HashMap<PathBuf, FitJob>,
     last_deleted: Vec<PathBuf>,
     last_kept: Vec<PathBuf>,
-    /// A delete runs: a held Del deletes 1 batch, not card after card.
+    /// A delete runs: a second delete waits for its reply.
     removing: bool,
+    /// Del is down (from its press to its release): its repeats delete nothing more, so a
+    /// held Del deletes 1 batch, not card after card.
+    delete_down: bool,
     save_error: Option<String>,
     over_notice: Option<LibraryClip>,
     fit_error: Option<LibraryClip>,
@@ -463,6 +466,8 @@ impl Screen for LibraryView {
                     this.load_stills(window, cx);
                 } else {
                     this.stop_preview(window, cx);
+                    // A key that goes up in another window sends no release here.
+                    this.delete_down = false;
                 }
             }),
             // A hidden window (minimized, the tray) can skip the loss of the focus.
@@ -541,6 +546,7 @@ impl Screen for LibraryView {
             last_deleted: Vec::new(),
             last_kept: Vec::new(),
             removing: false,
+            delete_down: false,
             save_error: None,
             over_notice: None,
             fit_error: None,
@@ -613,6 +619,7 @@ impl Screen for LibraryView {
         self.stop_preview(window, cx);
         self.menu.close(window, cx);
         self.menu_due = false;
+        self.delete_down = false;
         // The frames at 1 s that load stop.
         self.still_stop
             .store(true, std::sync::atomic::Ordering::Relaxed);

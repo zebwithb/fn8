@@ -317,6 +317,9 @@ impl Render for LibraryView {
             .on_action(cx.listener(Self::on_select_last))
             .on_action(cx.listener(Self::on_page_up))
             .on_action(cx.listener(Self::on_page_down))
+            .capture_key_up(
+                cx.listener(|this, event: &gpui::KeyUpEvent, _, _| this.on_key_up(event)),
+            )
             .flex()
             .flex_row()
             .min_h_0()
