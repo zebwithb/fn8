@@ -1,4 +1,4 @@
-# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G, WP-GP0H, WP-GP0L)
+# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G, WP-GP0H, WP-GP0L, WP-GP0M)
 
 The GPUI window of fn8 costs a fraction of the Tauri app in the measures that an agent can take. With Settings open and idle at 2560 x 1440 in a hidden window, it is 1 process with 122 MB of private memory, against 8 processes and 339 MB for the Tauri app. It draws 0 frames while nothing changes, and it uses no GPU time while idle. The idle cost of a visible window is not measured: only the owner opens the window, and `fn8-app.exe --stats` measures it then.
 
@@ -10,20 +10,20 @@ The test fails above its limits: more than 0 frames in the 10 s, more than 0 % o
 
 ## Numbers
 
-The runs were on 2026-12-19 and 2026-12-20 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0L, the last round before the screen packages. The run of WP-GP0H gave 122.3 MB of private memory, 0 frames, 6.25 ms of CPU time each second and 623 ms to the first frame; the run of WP-GP0G gave 122.2 MB, 0 frames, 9.4 ms and 646 ms; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms.
+The runs were on 2026-12-19 and 2026-12-20 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0M, the closing pass before the screen packages. The run of WP-GP0L gave 122.2 MB of private memory, 0 frames, 6.25 ms of CPU time each second and 492 ms to the first frame; the run of WP-GP0H gave 122.3 MB, 0 frames, 6.25 ms and 623 ms; the run of WP-GP0G gave 122.2 MB, 0 frames, 9.4 ms and 646 ms; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms.
 
 | Measurement | GPUI base (`fn8-app`) | Tauri app (`fn8-ui.exe`) |
 |---|---|---|
 | Processes | 1 | 8 |
-| Settings idle, 2560 x 1440: private memory | 122.2 MB | 339 MB |
+| Settings idle, 2560 x 1440: private memory | 122.4 MB | 339 MB |
 | Settings idle: working set | 80.5 MB | 475 MB |
 | Frames drawn while idle, 10 s, with a paint message each 16 ms | 0 | not measured |
-| CPU time for each second, idle, with the paint messages | 6.25 ms average, 31.25 ms highest second | not measured |
+| CPU time for each second, idle, with the paint messages | 9.38 ms average, 31.25 ms highest second | not measured |
 | GPU engine use, idle | 13 engine instances, 0 % in each of 13 samples | not measured |
-| Start of the process to the end of the first frame | 492 ms | not measured |
-| Size of the release exe | 28.3 MB (28,349,952 bytes; WP-GP0H: 27,685,376) | 13.5 MB, plus the WebView2 runtime of Windows |
+| Start of the process to the end of the first frame | 472 ms | not measured |
+| Size of the release exe | 28.5 MB (28,474,368 bytes; WP-GP0L: 28,349,952) | 13.5 MB, plus the WebView2 runtime of Windows |
 
-The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second (WP-GP0G). The highest second of the WP-GP0L run is 2 steps of the 15.6 ms clock of `GetProcessTimes`; the average stays at 6.25 ms.
+The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second (WP-GP0G). The highest second of the WP-GP0M run is 2 steps of the 15.6 ms clock of `GetProcessTimes`; the average of 9.38 ms is 6 steps in 10 s (WP-GP0L: 4 steps).
 
 ## What the numbers mean
 
