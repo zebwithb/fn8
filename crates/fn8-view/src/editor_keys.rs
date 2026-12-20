@@ -1,9 +1,10 @@
 //! The Keys list of the editor (`design/v2/spec.md` sections 6, 15.10, 16.12, 18.15, 20.11 and
 //! 24): one row for each key and what it does. The keys of the subtitles follow the row of T.
+//! B and Shift+B (the marks of the mark key, WP-MD6) follow N and Shift+N: M is Mute player.
 //! The Rust form of `ui/src/lib/editor_keys.ts`.
 
 /// The rows of the Keys list of the editor, in their order: the key and what it does.
-pub const EDITOR_KEYS: [(&str, &str); 28] = [
+pub const EDITOR_KEYS: [(&str, &str); 30] = [
     ("Space", "Play"),
     ("Left/Right", "1 s"),
     (",/.", "1 frame"),
@@ -22,6 +23,8 @@ pub const EDITOR_KEYS: [(&str, &str); 28] = [
     ("M", "Mute player"),
     ("N", "Next highlight"),
     ("Shift+N", "Previous highlight"),
+    ("B", "Next mark"),
+    ("Shift+B", "Previous mark"),
     ("K", "Keep"),
     ("Ctrl+Z", "Undo"),
     ("Ctrl+Y", "Redo"),
@@ -139,6 +142,9 @@ mod tests {
         assert_eq!(owner["s"], "Split");
         assert_eq!(owner["PageUp"], "Prev/Next");
         assert_eq!(owner["PageDown"], "Prev/Next");
+        // The marks of the mark key (WP-MD6): B, because M is Mute player.
+        assert_eq!(owner["b"], "Next mark");
+        assert_eq!(owner["Shift+b"], "Previous mark");
     }
 
     #[test]

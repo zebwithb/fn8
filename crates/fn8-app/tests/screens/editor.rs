@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fn8_app::screens::editor::timeline::{
-    Lane, LaneSound, MixControl, MixSound, TimelinePart, filmstrip, lanes_of, length_title,
-    speed_text, usable_tracks,
+    Lane, LaneSound, MixControl, MixSound, TimelinePart, TransportView, filmstrip, lanes_of,
+    length_title, speed_text, usable_tracks,
 };
 use fn8_app::screens::editor::{
     EditorEvent, EditorOrder, EditorState, EditorView, Lanes, Selection, Workspace, meta_text,
@@ -744,12 +744,26 @@ fn a_frame_of_the_player_draws_no_row_no_tools_row_and_no_header(cx: &mut TestAp
         state, view, cx, ..
     } = common::editor_app(cx);
     let part = timeline(cx, &view);
-    let header = editor(cx, &view).read_with(cx, |editor, _| editor.header().clone());
+    let editor_view = editor(cx, &view);
+    let header = editor_view.read_with(cx, |editor, _| editor.header().clone());
+    let tabs = editor_view.read_with(cx, |editor, _| editor.tabs().clone());
+    let panel = editor_view
+        .read_with(cx, |editor, _| editor.parts().panel.clone())
+        .downcast::<fn8_app::screens::editor::panel::PanelPart>()
+        .expect("the tab Export");
     cx.simulate_accessibility_activation();
     cx.run_until_parked();
     let events = state_events(cx, &state);
     let before = part.read_with(cx, |part, cx| part.draws(cx));
     let header_before = header.read_with(cx, |header, _| header.draws());
+    let others = |cx: &mut VisualTestContext| {
+        (
+            tabs.read_with(cx, |tabs, _| tabs.draws()),
+            panel.read_with(cx, |panel, _| panel.draws()),
+            part.read_with(cx, |part, cx| part.head_draws(cx)),
+        )
+    };
+    let others_before = others(cx);
     let frames = frame_number(cx);
     // 60 frames of the player, each in its own window frame.
     for frame in 1..=60 {
@@ -782,6 +796,12 @@ fn a_frame_of_the_player_draws_no_row_no_tools_row_and_no_header(cx: &mut TestAp
         header.read_with(cx, |header, _| header.draws()) - header_before,
         0,
         "the header drew"
+    );
+    // Acceptance 5: the tabs, the tab content and the heads of the rows draw 0 times too.
+    assert_eq!(
+        others(cx),
+        others_before,
+        "the tabs, the tab Export or the heads drew"
     );
 }
 
@@ -923,16 +943,30 @@ fn space_plays_the_test_clip_and_does_nothing_for_a_clip_with_no_file(cx: &mut T
 }
 
 #[gpui::test]
-fn the_export_length_has_its_details_in_the_tooltip(_cx: &mut TestAppContext) {
-    let mut edits = ClipEdits::new(30_000);
-    edits = split_at(&edits, 10_000.0, 16.0).expect("a split");
-    edits = toggle_remove(&edits, 12_000.0).expect("removed");
-    edits = set_speed(&edits, 2_000.0, Speed::Double).expect("a speed");
+fn the_export_length_has_its_details_in_the_tooltip(cx: &mut TestAppContext) {
+    let mut sample = ClipEdits::new(30_000);
+    sample = split_at(&sample, 10_000.0, 16.0).expect("a split");
+    sample = toggle_remove(&sample, 12_000.0).expect("removed");
+    sample = set_speed(&sample, 2_000.0, Speed::Double).expect("a speed");
     assert_eq!(
-        length_title(&edits),
+        length_title(&sample),
         "Export: 5.0 s. Selection: 0:00.0 to 0:30.0. Removed: 20.0 s. Speed: 1 part."
     );
     assert_eq!(speed_text(Speed::Half), "0.5x");
+    // The transport keeps the tip of the edits that show, and changes it with each edit (not
+    // with each frame of the player).
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    let transport = timeline(cx, &view)
+        .read_with(cx, |part, _| part.transport())
+        .downcast::<TransportView>()
+        .expect("the transport");
+    seek(cx, &state, 10_000.0);
+    keys(cx, "s x");
+    let shown = transport.read_with(cx, |transport, _| transport.length_tip().to_string());
+    assert_eq!(shown, length_title(&edits(cx, &state)));
+    assert!(shown.contains("Removed:"), "{shown}");
 }
 
 /// A lane of a constant level for the tests of the sound.
@@ -1327,20 +1361,28 @@ fn u_on_the_tab_export_starts_the_subtitles_of_a_clip_with_none(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn shift_1_to_3_as_windows_sends_them_mute_the_lanes(cx: &mut TestAppContext) {
+fn shift_1_to_3_mute_the_lanes_and_the_keys_at_and_hash_mute_none(cx: &mut TestAppContext) {
     let EditorApp { state, cx, .. } = common::editor_app(cx);
     let lanes = state.read_with(cx, |state, _| lanes_of(state));
     assert!(lanes.len() >= 3, "3 lanes");
-    // Windows sends the shifted character with no Shift: `!`, `@`, `#` on a US layout.
-    keys(cx, "! @ #");
-    let edits = edits(cx, &state);
-    for lane in &lanes[..3] {
-        let muted = match lane {
-            Lane::Mix => edits.mix_muted,
-            Lane::Track(id) => fn8_view::edits::track_mix(&edits, *id).muted,
-        };
-        assert!(muted, "{lane:?}");
-    }
+    let muted = |cx: &mut VisualTestContext| {
+        let edits = edits(cx, &state);
+        lanes[..3]
+            .iter()
+            .map(|lane| match lane {
+                Lane::Mix => edits.mix_muted,
+                Lane::Track(id) => fn8_view::edits::track_mix(&edits, *id).muted,
+            })
+            .collect::<Vec<_>>()
+    };
+    // `#` and `@` have keys of their own on a UK and a German layout (`#` with no Shift on a
+    // UK layout, `@` with AltGr on a German one): they are no Shift+digit and mute no lane.
+    keys(cx, "# @ !");
+    assert_eq!(muted(cx), [false, false, false], "a character muted a lane");
+    // The place of the key: the test platform sends `shift-1`; on Windows the binding takes
+    // the character that Shift gives on that key of the layout (`KeyBinding::load`).
+    keys(cx, "shift-1 shift-2 shift-3");
+    assert_eq!(muted(cx), [true, true, true]);
 }
 
 #[gpui::test]
@@ -1891,6 +1933,8 @@ enum Shot {
     Workspace,
     /// The same workspace with the video and the sound lanes folded (a video row of 20 px).
     Folded,
+    /// 2 presses of the mark key: 2 ticks in the top edge of the video row.
+    Marks,
 }
 
 impl Shot {
@@ -1903,6 +1947,7 @@ impl Shot {
             Shot::Crop => "crop",
             Shot::Workspace => "workspace",
             Shot::Folded => "folded",
+            Shot::Marks => "marks",
         }
     }
 
@@ -1915,7 +1960,7 @@ impl Shot {
             };
             let frame = 1000.0 / 60.0;
             match self {
-                Shot::Clip => {}
+                Shot::Clip | Shot::Marks => {}
                 Shot::Cuts => {
                     edits = fn8_view::edits::set_handles(&edits, 2_000.0, 26_000.0).expect("trim");
                     edits = split_at(&edits, 10_000.0, frame).expect("split");
@@ -1982,6 +2027,12 @@ impl Shot {
                         cx,
                     );
                     state.select(Selection::Line(0), cx);
+                }
+                Shot::Marks => {
+                    if let Some(mut card) = state.card().cloned() {
+                        card.meta.bookmarks = vec![8_500, 21_000];
+                        state.update_card(card, cx);
+                    }
                 }
                 _ => {}
             }
@@ -2180,7 +2231,7 @@ async fn play(
     height: u32,
     clip: std::path::PathBuf,
     cx: &mut gpui::AsyncApp,
-) -> gpui::Result<Vec<PlaySecond>> {
+) -> gpui::Result<(Vec<PlaySecond>, [u64; 6])> {
     let (window, editor) = editor_window(width, height, true, cx).await?;
     let any: gpui::AnyWindowHandle = window.into();
     settled(any, cx).await?;
@@ -2208,6 +2259,8 @@ async fn play(
         })
     };
     let mut seconds = Vec::new();
+    let draws = |cx: &mut gpui::AsyncApp| window.update(cx, |_, _, cx| part_draws(&editor, cx));
+    let mut parts = [0; 6];
     let (mut before, mut frames) = stats(cx)?;
     let mut cpu = cpu_ms();
     let hz: u64 = std::env::var("FN8_EDITOR_PAINT_HZ")
@@ -2241,13 +2294,45 @@ async fn play(
             });
         }
         (before, frames, cpu) = (now, drawn, cpu_now);
+        if second + 1 == PLAY_WARM_UP {
+            parts = draws(cx)?;
+        }
+    }
+    let after = draws(cx)?;
+    for (part, now) in parts.iter_mut().zip(after) {
+        *part = now - *part;
     }
     window.update(cx, |_, _, cx| {
         let state = editor.read(cx).state().clone();
         state.update(cx, |state, cx| state.set_playing(false, cx));
     })?;
     any.update(cx, |_, window, _| window.remove_window())?;
-    Ok(seconds)
+    Ok((seconds, parts))
+}
+
+/// The names of [`part_draws`].
+const PARTS: [&str; 6] = ["rows", "tools", "heads", "header", "tabs", "tab Export"];
+
+/// The draws of the cached parts of the editor so far (acceptance 5): the rows, the tools row,
+/// the heads of the rows, the header, the tabs and the tab `Export`.
+fn part_draws(editor: &Entity<EditorView>, cx: &gpui::App) -> [u64; 6] {
+    let editor = editor.read(cx);
+    let timeline = editor.timeline().read(cx);
+    let (rows, tools, _) = timeline.draws(cx);
+    let panel = editor
+        .parts()
+        .panel
+        .clone()
+        .downcast::<fn8_app::screens::editor::panel::PanelPart>()
+        .map_or(0, |panel| panel.read(cx).draws());
+    [
+        rows,
+        tools,
+        timeline.head_draws(cx),
+        editor.header().read(cx).draws(),
+        editor.tabs().read(cx).draws(),
+        panel,
+    ]
 }
 
 /// The GPU run of the editor, in hidden windows only, under 60 s. `FN8_EDITOR_GPU=pictures`
@@ -2287,7 +2372,17 @@ fn gpu_editor() {
                 if mode == "play" {
                     for (width, height) in [(1280, 800), (2560, 1440)] {
                         match play(width, height, clip.clone(), cx).await {
-                            Ok(seconds) => {
+                            Ok((seconds, parts)) => {
+                                // Acceptance 5 on the GPU: the frames of the player draw no
+                                // cached part of the editor.
+                                for (name, drawn) in PARTS.iter().zip(parts) {
+                                    if drawn > 0 {
+                                        all.push(format!(
+                                            "play {width}x{height}: the {name} drew {drawn} times"
+                                        ));
+                                    }
+                                }
+                                println!("play {width}x{height}: the parts drew {parts:?} times");
                                 println!("play {width}x{height}: second, shown, dropped, window frames, paints, CPU ms");
                                 for (index, s) in seconds.iter().enumerate() {
                                     println!(
@@ -2311,14 +2406,20 @@ fn gpu_editor() {
                                     cpu / n
                                 );
                                 let drawn: u64 = seconds.iter().map(|s| s.window_frames).sum();
-                                all.extend(play_failures(width, height, n, shown, dropped, drawn));
+                                all.extend(play_failures(
+                                    width,
+                                    height,
+                                    n,
+                                    (shown, dropped, drawn),
+                                    cpu / n,
+                                ));
                             }
                             Err(error) => all.push(format!("play {width}x{height}: {error:#}")),
                         }
                     }
                 } else {
                     let states: &[Shot] = if mode == "pictures2" {
-                        &[Shot::Crop, Shot::Workspace]
+                        &[Shot::Crop, Shot::Workspace, Shot::Marks]
                     } else {
                         &[Shot::Clip, Shot::Cuts, Shot::Speed, Shot::Text]
                     };
@@ -2354,18 +2455,24 @@ fn gpu_editor() {
 }
 
 /// The limits of a play run of the 60 fps test clip in an active window: at least 58 pictures
-/// shown each second, at most 1 % of the frames dropped, and at most 1.1 window frames for each
-/// shown picture (the playhead moves in the draw of the picture).
+/// shown each second, at most 1 % of the frames dropped, at most 1.1 window frames for each
+/// shown picture (the playhead moves in the draw of the picture), and at most 480 ms of CPU
+/// time each second at 1280 x 800 and 528 ms at 2560 x 1440 (the limits of WP-GP6).
 fn play_failures(
     width: u32,
     height: u32,
     seconds: f64,
-    shown: u64,
-    dropped: u64,
-    drawn: u64,
+    (shown, dropped, drawn): (u64, u64, u64),
+    cpu_ms: f64,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     let name = format!("play {width}x{height}");
+    let cpu_limit = if width > 1280 { 528.0 } else { 480.0 };
+    if cpu_ms > cpu_limit {
+        failures.push(format!(
+            "{name}: {cpu_ms:.0} ms CPU each second, limit {cpu_limit:.0}"
+        ));
+    }
     if (shown as f64) < 58.0 * seconds {
         failures.push(format!(
             "{name}: {shown} shown in {seconds} s, limit 58 each second"
@@ -2380,4 +2487,288 @@ fn play_failures(
         ));
     }
     failures
+}
+
+#[gpui::test]
+fn a_failed_favorite_that_ends_after_a_leave_shows_nothing(cx: &mut TestAppContext) {
+    use fn8_ui::Backend as _;
+    let EditorApp {
+        mock,
+        model,
+        view,
+        path,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    // The file goes behind the back of the editor: the call of F fails.
+    mock.delete_clip(&path).expect("the mock deletes the clip");
+    let snack = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, cx| model.snack(cx).map(|s| s.text.to_string()))
+    };
+    // F, and the Library before its reply: the reply shows nothing on the Library.
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(fn8_app::screens::editor::Favorite), cx);
+        view.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    assert_ne!(
+        snack(cx).as_deref(),
+        Some("Failed"),
+        "a late reply showed Failed"
+    );
+}
+
+// ---------- The second round (WP-GP21) ----------
+
+/// Give the card of the open clip the presses of the mark key `marks` (ms).
+fn with_bookmarks(cx: &mut VisualTestContext, state: &Entity<EditorState>, marks: Vec<u32>) {
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let mut card = state.card().cloned().expect("the card");
+            card.meta.bookmarks = marks;
+            state.update_card(card, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn b_and_shift_b_go_to_the_marks_of_the_mark_key_and_a_tick_seeks(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    with_bookmarks(cx, &state, vec![21_000, 8_500, 27_300]);
+    seek(cx, &state, 0.0);
+    // B: the next mark; a second press goes on (`stepMark`).
+    keys(cx, "b");
+    assert_eq!(playhead(cx, &state), 8_500.0);
+    keys(cx, "b");
+    assert_eq!(playhead(cx, &state), 21_000.0);
+    keys(cx, "shift-b");
+    assert_eq!(playhead(cx, &state), 8_500.0);
+    // Before the first mark Shift+B does nothing.
+    keys(cx, "shift-b");
+    assert_eq!(playhead(cx, &state), 8_500.0);
+    // A tick for each mark: a button with the time, and a click moves the playhead there.
+    assert_eq!(count_nodes(cx, "Button", Some("Mark at 0:08.5")), 1);
+    assert_eq!(count_nodes(cx, "Button", Some("Mark at 0:27.3")), 1);
+    common::click(cx, "bookmark-2");
+    assert_eq!(playhead(cx, &state), 27_300.0);
+}
+
+#[gpui::test]
+fn a_pointer_over_the_bars_and_the_heads_draws_no_row(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    with_speakers(cx, &state);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let clip = state.clip().cloned().expect("the clip");
+            let edits = state.edits().cloned().expect("the edits");
+            let (next, _) = fn8_view::edits::add_text(
+                &edits,
+                20_000.0,
+                clip.width,
+                clip.height,
+                clip.duration_ms,
+            )
+            .expect("a text item");
+            state.commit(Some(next), None, cx);
+        });
+    });
+    cx.run_until_parked();
+    let part = timeline(cx, &view);
+    let rows = |cx: &mut VisualTestContext| part.read_with(cx, |part, cx| part.draws(cx).0);
+    let heads = |cx: &mut VisualTestContext| part.read_with(cx, |part, cx| part.head_draws(cx));
+    let (rows_before, heads_before) = (rows(cx), heads(cx));
+    // A sweep over the 4 bars of the lines and the bar of the text item, then over the mute and
+    // the volume of lane 1.
+    for selector in [
+        "line-bar-0",
+        "line-bar-1",
+        "line-bar-2",
+        "line-bar-3",
+        "text-bar-0",
+        "lane-mute-1",
+        "lane-gain-1",
+    ] {
+        let at = common::center(cx, selector);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    cx.run_until_parked();
+    let (rows_after, heads_after) = (rows(cx), heads(cx));
+    println!(
+        "a sweep over 5 bars and 2 head controls: the rows drew {} times, the heads {} times",
+        rows_after - rows_before,
+        heads_after - heads_before
+    );
+    assert_eq!(rows_after, rows_before, "the rows drew for the pointer");
+    assert!(
+        heads_after - heads_before <= 4,
+        "the heads drew {} times",
+        heads_after - heads_before
+    );
+}
+
+#[gpui::test]
+fn the_sound_of_a_clip_is_asked_for_when_its_player_opens(cx: &mut TestAppContext) {
+    let EditorApp { view, cx, .. } = common::editor_app(cx);
+    let part = timeline(cx, &view);
+    let _player = open_sample(cx, &part);
+    // `onloadeddata`: the decode starts with the player, so the first play has its sound (a
+    // quiet model decodes nothing and opens no output).
+    assert!(part.read_with(cx, |part, _| part.sound_asked()));
+    assert!(!part.read_with(cx, |part, _| part.has_sound()));
+}
+
+#[gpui::test]
+fn a_drag_of_a_split_over_a_fast_part_keeps_1_stretched_copy(_cx: &mut TestAppContext) {
+    let fast = |split: f64| {
+        let edits = split_at(&ClipEdits::new(4_000), split, 16.0).expect("a split");
+        set_speed(&edits, 3_500.0, Speed::Double).expect("a speed")
+    };
+    let control = Arc::new(Mutex::new(MixControl {
+        segments: output_segments(&fast(1_000.0)),
+        gains: vec![1.0],
+        volume: 1.0,
+    }));
+    let mut sound = MixSound::new(vec![lane(0.4, 4.0)], Arc::clone(&control));
+    let mut samples = vec![0.0; 2 * 800];
+    // 20 steps of a drag of the split: each step makes the fast part another segment.
+    for step in 0..20 {
+        control.lock().expect("the control").segments =
+            output_segments(&fast(1_000.0 + f64::from(step) * 40.0));
+        sound.seek(3.0, 2.0);
+        sound.fill(&mut samples);
+    }
+    assert_eq!(
+        sound.stretched_parts(),
+        1,
+        "a stretched copy of each step stayed"
+    );
+}
+
+#[gpui::test]
+fn a_drag_of_a_handle_ends_when_another_clip_opens(cx: &mut TestAppContext) {
+    use fn8_ui::Backend as _;
+    let EditorApp {
+        mock,
+        state,
+        view,
+        path,
+        duration,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    let other = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .into_iter()
+        .map(|clip| clip.meta.path)
+        .find(|clip| *clip != path)
+        .expect("a second clip");
+    let body = cx.debug_bounds("filmstrip").expect("the filmstrip");
+    let x_of = |ms: f64| body.origin.x + body.size.width * (ms / duration) as f32;
+    let handle = common::center(cx, "handle-start");
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+    // Another clip opens (Page Down, the queue) while the button is still down.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path: other }, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let start = edits(cx, &state).start_ms;
+    cx.simulate_mouse_move(
+        point(x_of(5_000.0), handle.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        edits(cx, &state).start_ms,
+        start,
+        "the drag of the clip before trimmed this clip"
+    );
+}
+
+#[gpui::test]
+fn the_cross_of_a_split_goes_with_its_split_at_an_undo(cx: &mut TestAppContext) {
+    let EditorApp { state, cx, .. } = common::editor_app(cx);
+    seek(cx, &state, 10_000.0);
+    keys(cx, "s");
+    // The playhead leaves the split (it lies over the pin).
+    seek(cx, &state, 20_000.0);
+    let pin = cx.debug_bounds("split-0").expect("the split");
+    cx.simulate_mouse_move(pin.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    let cross = cx.debug_bounds("split-remove-0").expect("the cross");
+    cx.simulate_mouse_move(
+        point(cross.center().x, cross.origin.y + px(3.0)),
+        None,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    // Ctrl+Z takes the split from under the pointer, the pointer leaves, Ctrl+Y brings the
+    // split back: its cross shows only with the pointer on it.
+    keys(cx, "ctrl-z");
+    cx.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    cx.run_until_parked();
+    keys(cx, "ctrl-y");
+    assert!(cx.debug_bounds("split-0").is_some(), "the split is back");
+    assert!(
+        cx.debug_bounds("split-remove-0").is_none(),
+        "the cross shows with no pointer on it"
+    );
+}
+
+#[gpui::test]
+fn a_bar_drag_after_a_line_went_moves_the_line_of_the_press(cx: &mut TestAppContext) {
+    let EditorApp {
+        state,
+        duration,
+        cx,
+        ..
+    } = common::editor_app(cx);
+    with_speakers(cx, &state);
+    let body = cx.debug_bounds("subs-body").expect("the subtitle lane");
+    let x_of = |ms: f64| body.origin.x + body.size.width * (ms / duration) as f32;
+    let bar = common::center(cx, "line-bar-3");
+    cx.simulate_mouse_down(bar, MouseButton::Left, Modifiers::none());
+    // After the press a line before it goes (a typed line that went empty).
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let next = state
+                .edits()
+                .and_then(|edits| fn8_view::subtitles::remove_line(edits, 1));
+            state.commit(next, None, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_move(
+        point(bar.x + (x_of(1_000.0) - x_of(0.0)), bar.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.simulate_mouse_up(bar, MouseButton::Left, Modifiers::none());
+    let lines = edits(cx, &state).subtitles.expect("the lines").lines;
+    let words: Vec<(String, u32)> = lines
+        .iter()
+        .map(|line| (line.text(), line.start_ms))
+        .collect();
+    assert_eq!(words.len(), 3, "{words:?}");
+    assert_eq!(words[0], ("push".to_owned(), 1_000), "{words:?}");
+    assert_eq!(words[1], ("rotate".to_owned(), 9_000), "{words:?}");
+    assert_eq!(words[2].0, "one left");
+    // The line of the press moved by about 1 s (the steps of a frame).
+    assert!(
+        (15_950..=16_050).contains(&words[2].1),
+        "the line of the press did not move: {words:?}"
+    );
 }

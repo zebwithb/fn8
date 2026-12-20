@@ -12,20 +12,21 @@
 //! [`EditorState::versions`], where `Copy` of the header ([`super::save`]) reads them.
 //!
 //! The shell keeps the editor after the user leaves it. While the editor does not show
-//! ([`editor_shows`]), no observer, timer or prediction of the panel acts; a reply of a call
-//! that the user started on another clip (a raised count of the opens) changes nothing of the
-//! clip that shows now.
+//! ([`EditorState::shown`]), no observer, timer or prediction of the panel acts; a reply of a
+//! call that the user started on another clip (another open, [`EditorState::opens`]) changes
+//! nothing of the clip that shows now.
 //!
 //! The rules of the versions of a clip that the panel and `Copy` share are the free functions
 //! of this file: [`main_state`] (`saveState` of `Editor.svelte`), [`after_flush`] (each call
 //! after the stored edits, `flushEdits`), [`keep_now`], [`queue_save`] and [`copied_snack`].
 //! The texts and the rules come from `fn8_view` (`versions`, `format`, `edits`, `budget`).
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use fn8_types::clip::ClipMeta;
@@ -45,14 +46,15 @@ use fn8_view::format::{
 };
 use fn8_view::versions::{JobState, RenderKey, SaveFacts, SaveState, render_key, save_state};
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Toggled, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative,
+    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Toggled,
+    Window, div, point, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};
 use crate::icons::IconName;
+use crate::kit::bars::Meter;
 use crate::kit::hatch::Hatch;
 use crate::kit::number::{NumberField, NumberFieldEvent, NumberSpec};
 use crate::kit::{
@@ -60,7 +62,7 @@ use crate::kit::{
     Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, data, text,
 };
 use crate::model::{AppModel, PartKind, Snack, SnackAction, SnackBadge};
-use crate::shell::{AppView, Route};
+use crate::shell::AppView;
 use crate::theme::{font, motion, size, theme};
 
 /// A later prediction waits this long after the last change (`PREDICT_DELAY_MS`).
@@ -356,6 +358,26 @@ pub fn percent_of(job: Option<&QueuedExport>) -> u32 {
     }
 }
 
+/// The jobs of a clip as the panel and `Copy` show them: the ID, the output, the state and the
+/// percent of each job of the clip.
+pub type ClipJobs = Vec<(u64, ExportOutput, std::mem::Discriminant<ExportState>, u32)>;
+
+/// The jobs of the clip at `path` ([`ClipJobs`]): a percent step of a job of another clip
+/// gives the same value, so the editor compares it before it reads its edits again.
+pub fn clip_jobs(jobs: &[QueuedExport], path: Option<&PathBuf>) -> ClipJobs {
+    jobs.iter()
+        .filter(|job| Some(&job.clip_path) == path)
+        .map(|job| {
+            (
+                job.id,
+                job.output,
+                std::mem::discriminant(&job.state),
+                percent_of(Some(job)),
+            )
+        })
+        .collect()
+}
+
 /// The edits of the screen are valid for the clip.
 fn valid(state: &EditorState) -> bool {
     state.clip().is_some()
@@ -417,14 +439,6 @@ pub fn failure_snack(error: &str) -> Snack {
     Snack::new(Some(IconName::Cross), export_failure(error).title)
 }
 
-/// The editor shows (its route is open): the shell keeps the editor and its parts after the
-/// user leaves it, and a kept part does not act while another screen shows.
-// CCR 5: the editor state has no `shown()` and sends no event at the leave; the route of the
-// app view stands in for it (called only outside an update of the app view).
-pub fn editor_shows(app: &Entity<AppView>, cx: &App) -> bool {
-    matches!(app.read(cx).route(), Route::Editor { .. })
-}
-
 /// The clip is in the list Highlights (`isListed`).
 pub fn listed(state: &EditorState) -> bool {
     state
@@ -433,43 +447,91 @@ pub fn listed(state: &EditorState) -> bool {
         .is_some_and(|highlight| highlight.listed)
 }
 
+/// The keeps of the listed clips that run now, by path: a second `Keep` of the same clip (K,
+/// then Ctrl+S before the reply) waits for the first one and moves no file a second time.
+#[derive(Default)]
+struct Keeps(HashMap<PathBuf, Rc<KeepRun>>);
+
+impl Global for Keeps {}
+
+/// 1 keep that runs: its result, and the waits for it.
+#[derive(Default)]
+struct KeepRun {
+    done: std::cell::Cell<Option<bool>>,
+    waits: std::cell::RefCell<Vec<Waker>>,
+}
+
+impl KeepRun {
+    /// The end of the keep: each wait goes on with `kept`.
+    fn end(&self, kept: bool) {
+        self.done.set(Some(kept));
+        for wait in self.waits.take() {
+            wait.wake();
+        }
+    }
+
+    /// Wait for the end of the keep.
+    async fn wait(self: Rc<Self>) -> bool {
+        std::future::poll_fn(move |cx| match self.done.get() {
+            Some(kept) => Poll::Ready(kept),
+            None => {
+                self.waits.borrow_mut().push(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
 /// `Keep` (K, spec sections 20.5 and 20.7, `keepNow`): the clip moves to the list Clips, after
 /// the stored edits, and the state follows it to its new path ([`EditorState::moved`]). `true`
 /// for a clip that is not listed and after the move of the clip that the state still has;
-/// `false` after a failure (the snackbar `Failed` while the editor shows) and when the state
-/// has another clip at the reply (the move of the file stays, the state of the other clip does
-/// not change).
-pub fn keep_now(
-    model: &Entity<AppModel>,
-    app: &Entity<AppView>,
-    state: &Entity<EditorState>,
-    cx: &mut App,
-) -> Task<bool> {
+/// `false` after a failure (the snackbar `Failed` while the editor shows the open of the call)
+/// and when the state has another clip at the reply (the move of the file stays, the state of
+/// the other clip does not change). A keep of the clip while 1 runs gives the result of the
+/// one that runs (1 guard for K and for `Save`).
+pub fn keep_now(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) -> Task<bool> {
     let (true, Some(path)) = (listed(state.read(cx)), state.read(cx).path().cloned()) else {
         return Task::ready(true);
     };
+    if let Some(run) = cx.default_global::<Keeps>().0.get(&path).cloned() {
+        return cx.spawn(async move |_| run.wait().await);
+    }
+    let run = Rc::new(KeepRun::default());
+    cx.default_global::<Keeps>()
+        .0
+        .insert(path.clone(), Rc::clone(&run));
     let from = path.clone();
+    let opens = state.read(cx).opens();
     let keep = after_flush(model, state, cx, move |app| app.keep_clip(&path));
-    let (model, app, state) = (model.clone(), app.clone(), state.clone());
-    cx.spawn(async move |cx| match keep.await {
-        Ok(kept) => cx.update(|cx| {
-            state.update(cx, |state, cx| {
-                if state.path() != Some(&from) {
-                    return false;
-                }
-                state.moved(&from, kept, cx);
-                true
-            })
-        }),
-        Err(error) => {
-            tracing::warn!("{error}");
-            cx.update(|cx| {
-                if editor_shows(&app, cx) {
-                    show(&model, Snack::new(Some(IconName::Cross), "Failed"), cx);
-                }
-            });
-            false
-        }
+    let (model, state) = (model.clone(), state.clone());
+    cx.spawn(async move |cx| {
+        let kept = match keep.await {
+            Ok(kept) => cx.update(|cx| {
+                state.update(cx, |state, cx| {
+                    if state.path() != Some(&from) {
+                        return false;
+                    }
+                    state.moved(&from, kept, cx);
+                    true
+                })
+            }),
+            Err(error) => {
+                tracing::warn!("{error}");
+                cx.update(|cx| {
+                    let state = state.read(cx);
+                    if state.shown() && state.opens() == opens {
+                        show(&model, Snack::new(Some(IconName::Cross), "Failed"), cx);
+                    }
+                });
+                false
+            }
+        };
+        cx.update(|cx| {
+            cx.default_global::<Keeps>().0.remove(&from);
+        });
+        run.end(kept);
+        kept
     })
 }
 
@@ -504,8 +566,14 @@ pub fn queue_save(
 }
 
 /// The snackbar of a copy of the original (`copiedSnack`): `Over N MB` with `Fit` when it is
-/// larger than its limit, else `Copied` with Ctrl+V.
-pub fn copied_snack(state: &Entity<EditorState>, bytes: u64, limit: Option<u64>) -> Snack {
+/// larger than its limit, else `Copied` with Ctrl+V. `Fit` sets the target only while the
+/// editor shows the open `opens` of the copy: it changes no other clip.
+pub fn copied_snack(
+    state: &Entity<EditorState>,
+    opens: u64,
+    bytes: u64,
+    limit: Option<u64>,
+) -> Snack {
     match limit {
         Some(limit) if bytes > limit => {
             let mut snack = Snack::new(
@@ -521,7 +589,11 @@ pub fn copied_snack(state: &Entity<EditorState>, bytes: u64, limit: Option<u64>)
             let mut fit = SnackAction::new(
                 "Fit",
                 Rc::new(move |_, cx| {
-                    state.update(cx, |state, cx| state.set_target(target, cx));
+                    state.update(cx, |state, cx| {
+                        if state.shown() && state.opens() == opens {
+                            state.set_target(target, cx);
+                        }
+                    });
                 }),
             );
             fit.primary = true;
@@ -540,10 +612,12 @@ pub fn copied() -> Snack {
 }
 
 /// Put `paths` on the clipboard (`copy` of `Editor.svelte`): the snackbar of the copy, or
-/// `Failed`.
+/// `Failed`. `opens`: the open of the editor that the copy belongs to (the `Fit` of its
+/// snackbar).
 fn copy_files(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
+    opens: u64,
     paths: Vec<std::path::PathBuf>,
     bytes: u64,
     limit: Option<u64>,
@@ -555,7 +629,7 @@ fn copy_files(
     let (model, state) = (model.clone(), state.clone());
     cx.spawn(async move |cx| {
         let snack = match task.await {
-            Ok(()) => copied_snack(&state, bytes, limit),
+            Ok(()) => copied_snack(&state, opens, bytes, limit),
             Err(_) => Snack::new(Some(IconName::Cross), "Failed"),
         };
         cx.update(|cx| show(&model, snack, cx));
@@ -725,13 +799,7 @@ type MainShown = Option<(SaveState, u32)>;
 /// The part of the editor for the tab `Export` of the right panel.
 pub struct PanelPart {
     model: Entity<AppModel>,
-    app: Entity<AppView>,
     state: Entity<EditorState>,
-    /// The count of the opens of a clip: a reply of a call that started before the newest open
-    /// changes nothing of the clip that shows now.
-    // CCR 6: the editor state has no count of its opens; each part counts the `Clip` events
-    // with no card.
-    opens: u64,
     /// The fields of the clip were set from its card and the config.
     ready: bool,
     custom: Custom,
@@ -763,8 +831,9 @@ pub struct PanelPart {
     /// either is on and `Quick cut` is on.
     quick_cut_hover: bool,
     quick_cut_focus: bool,
-    /// The jobs of `Quick cut` whose end the panel shows, also after another clip opened.
-    quick_jobs: Vec<ExportFollower>,
+    /// The jobs of `Quick cut` whose end the panel shows, also after another clip opened, each
+    /// with the open of its click.
+    quick_jobs: Vec<(ExportFollower, u64)>,
     /// The done Save jobs of the clip that the panel took.
     seen_done: HashSet<u64>,
     advanced: Option<bool>,
@@ -772,8 +841,11 @@ pub struct PanelPart {
     game_running: bool,
     /// What the main button showed at the last draw: a step of another job draws nothing.
     main_shown: MainShown,
-    /// The content of the panel is higher than its box: it scrolls, and the buttons stay.
-    scrolls: bool,
+    /// The jobs of the clip at the last list of the queue ([`clip_jobs`]): a percent step of a
+    /// job of another clip copies no list and no edits.
+    jobs_seen: Option<ClipJobs>,
+    /// The lists of the queue that the panel read in full (a change of a job of the clip).
+    job_reads: u64,
     scroll: ScrollHandle,
     draws: u64,
     _subscriptions: Vec<Subscription>,
@@ -782,7 +854,7 @@ pub struct PanelPart {
 impl EditorPart for PanelPart {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         state: Entity<EditorState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -828,9 +900,7 @@ impl EditorPart for PanelPart {
         let game = game_running(&model, cx);
         let mut part = Self {
             model,
-            app,
             state,
-            opens: 0,
             ready: false,
             custom,
             limit,
@@ -858,7 +928,8 @@ impl EditorPart for PanelPart {
             advanced: None,
             game_running: game,
             main_shown: None,
-            scrolls: false,
+            jobs_seen: None,
+            job_reads: 0,
             scroll: ScrollHandle::new(),
             draws: 0,
             _subscriptions: subscriptions,
@@ -878,12 +949,14 @@ impl PanelPart {
 
     /// The count of the prediction calls of the backend so far (1 call predicts the 4
     /// targets): a drag of a trim gives 1 call when it rests.
+    #[doc(hidden)]
     pub fn prediction_calls(&self) -> u64 {
         self.calls
     }
 
     /// The asks of a prediction so far (each copies the edits of the clip): a change of the
     /// config while another screen shows asks nothing.
+    #[doc(hidden)]
     pub fn prediction_asks(&self) -> u64 {
         self.asks
     }
@@ -897,18 +970,28 @@ impl PanelPart {
     }
 
     /// The draws of the panel so far: a frame of the player draws none.
+    #[doc(hidden)]
     pub fn draws(&self) -> u64 {
         self.draws
     }
 
-    /// The content of the panel is higher than its box and scrolls; the buttons stay in view.
+    /// The content of the panel is higher than its box and scrolls (the scroll range of the
+    /// last layout); the buttons stay in view.
+    #[doc(hidden)]
     pub fn scrolls(&self) -> bool {
-        self.scrolls
+        self.scroll.max_offset().y > px(0.5)
     }
 
-    /// The editor shows (see [`editor_shows`]).
+    /// The lists of the queue that the panel read in full: a step of a job of another clip
+    /// reads none.
+    #[doc(hidden)]
+    pub fn job_reads(&self) -> u64 {
+        self.job_reads
+    }
+
+    /// The editor shows (between its open and its leave).
     fn shows(&self, cx: &App) -> bool {
-        editor_shows(&self.app, cx)
+        self.state.read(cx).shown()
     }
 
     /// The selected target, once the clip is known.
@@ -984,10 +1067,10 @@ impl PanelPart {
         cx.notify();
     }
 
-    /// A new clip opens: nothing of the last clip stays. A job of `Quick cut` keeps its
-    /// snackbar; a reply of a call of the last clip changes nothing (`opens`).
+    /// A new clip opens: nothing of the last clip stays, and the tab starts at its top. A job
+    /// of `Quick cut` keeps its snackbar; a reply of a call of the last clip changes nothing
+    /// ([`EditorState::opens`]).
     fn reset(&mut self, cx: &mut Context<Self>) {
-        self.opens += 1;
         self.ready = false;
         self.found = Found::default();
         self.run.fetch_add(1, Ordering::SeqCst);
@@ -1003,8 +1086,21 @@ impl PanelPart {
         self.quick_cut_hover = false;
         self.quick_cut_focus = false;
         self.main_shown = None;
+        self.jobs_seen = None;
         self.seen_done.clear();
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
+    }
+
+    /// The user left the editor, or the tab `Subtitles` took the place of the tab: the
+    /// pointer and the focus are no longer on `Quick cut` (its range goes from the timeline),
+    /// and `Queued` of `Save as new` ends.
+    fn hide(&mut self, cx: &mut Context<Self>) {
+        self.quick_cut_hover = false;
+        self.quick_cut_focus = false;
+        self.new_shown = false;
+        self.new_timer = None;
+        self.sync_quick_cut(cx);
     }
 
     /// The maximum of `Limit` follows `Advanced` while the panel stays open, and the Custom
@@ -1101,6 +1197,13 @@ impl PanelPart {
             EditorEvent::Clip if self.state.read(cx).card().is_none() => self.reset(cx),
             EditorEvent::Order(order) => return self.on_order(*order, cx),
             EditorEvent::Versions => return cx.notify(),
+            EditorEvent::Left => return self.hide(cx),
+            EditorEvent::Workspace => {
+                if self.state.read(cx).workspace() != super::Workspace::Export {
+                    self.hide(cx);
+                }
+                return;
+            }
             EditorEvent::Clip
             | EditorEvent::Card
             | EditorEvent::Loaded
@@ -1175,24 +1278,26 @@ impl PanelPart {
         if self.quick_jobs.is_empty() && self.save_job.is_none() && !self.shows(cx) {
             return;
         }
-        let jobs: Vec<QueuedExport> = self.model.read(cx).jobs(cx).to_vec();
         // The jobs of `Quick cut` show their end also after another clip opened or after a
         // leave (`quickCut` of `Editor.svelte` awaits its job, lines 1187 to 1209): the model
         // shows no snackbar for a claimed job.
-        let mut ended = Vec::new();
-        self.quick_jobs
-            .retain_mut(|follower| match follower.apply_jobs(&jobs) {
-                Some(FollowUpdate::Progress { .. }) | None => true,
-                Some(update) => {
-                    ended.push(update);
-                    false
-                }
-            });
-        for update in ended {
-            self.quick_cut_update(update, cx);
+        if !self.quick_jobs.is_empty() {
+            let jobs: Vec<QueuedExport> = self.model.read(cx).jobs(cx).to_vec();
+            let mut ended = Vec::new();
+            self.quick_jobs
+                .retain_mut(|(follower, opens)| match follower.apply_jobs(&jobs) {
+                    Some(FollowUpdate::Progress { .. }) | None => true,
+                    Some(update) => {
+                        ended.push((update, *opens));
+                        false
+                    }
+                });
+            for (update, opens) in ended {
+                self.quick_cut_update(update, opens, cx);
+            }
         }
         if let Some(id) = self.save_job
-            && jobs.iter().any(|job| job.id == id)
+            && self.model.read(cx).jobs(cx).iter().any(|job| job.id == id)
         {
             self.save_job = None;
             self.saving = false;
@@ -1200,25 +1305,40 @@ impl PanelPart {
         if !self.shows(cx) {
             return;
         }
+        // A step of a job of another clip changes nothing that the panel shows.
+        let seen = clip_jobs(self.model.read(cx).jobs(cx), self.state.read(cx).path());
+        if self.jobs_seen.as_ref() == Some(&seen) {
+            return;
+        }
+        self.jobs_seen = Some(seen);
+        self.job_reads += 1;
         // A done Save of this clip is its new edited version: the card and the state of Save
         // follow it (`seenDone`).
         let path = self.state.read(cx).path().cloned();
         if self.ready
             && let Some(path) = path
         {
-            for job in &jobs {
+            let done: Vec<QueuedExport> = self
+                .model
+                .read(cx)
+                .jobs(cx)
+                .iter()
+                .filter(|job| {
+                    matches!(job.state, ExportState::Done { .. })
+                        && job.output == ExportOutput::Save
+                        && job.clip_path == path
+                        && !self.seen_done.contains(&job.id)
+                })
+                .cloned()
+                .collect();
+            for job in done {
+                self.seen_done.insert(job.id);
                 let ExportState::Done { clip, .. } = &job.state else {
                     continue;
                 };
-                if job.output != ExportOutput::Save
-                    || job.clip_path != path
-                    || !self.seen_done.insert(job.id)
-                {
-                    continue;
-                }
                 let clip = (**clip).clone();
                 self.state.update(cx, |state, cx| {
-                    let key = job_key(state, job);
+                    let key = job_key(state, &job);
                     state.update_card(clip, cx);
                     state.update_versions(|versions| versions.rendered = Some(key), cx);
                 });
@@ -1455,13 +1575,13 @@ impl PanelPart {
             return;
         }
         self.saving = true;
-        let opens = self.opens;
-        let keep = keep_now(&self.model, &self.app, &self.state, cx);
+        let opens = self.state.read(cx).opens();
+        let keep = keep_now(&self.model, &self.state, cx);
         cx.spawn(async move |this, cx| {
             let kept = keep.await;
             let Ok(add) = this.update(cx, |this, cx| {
                 // Another clip opened during the Keep: nothing of it changes.
-                if this.opens != opens {
+                if this.state.read(cx).opens() != opens {
                     return None;
                 }
                 if !kept {
@@ -1488,7 +1608,7 @@ impl PanelPart {
             };
             let added = add.await;
             this.update(cx, |this, cx| {
-                if this.opens != opens {
+                if this.state.read(cx).opens() != opens {
                     return;
                 }
                 // The job is in the list after the next list of the queue: until then the
@@ -1523,7 +1643,7 @@ impl PanelPart {
             return;
         }
         self.saving_new = true;
-        let opens = self.opens;
+        let opens = self.state.read(cx).opens();
         let add = after_flush(&self.model, &self.state, cx, move |app| {
             app.queue_export(request)
         });
@@ -1531,7 +1651,7 @@ impl PanelPart {
             let added = add.await;
             this.update(cx, |this, cx| {
                 // Another clip opened: its button does not show `Queued`.
-                if this.opens != opens {
+                if this.state.read(cx).opens() != opens {
                     return;
                 }
                 this.saving_new = false;
@@ -1561,8 +1681,9 @@ impl PanelPart {
     }
 
     /// `Original` (spec section 16.4 rule 5): the Save jobs of the clip stop, the edited
-    /// version goes, and the edits stay. A reply after another clip opened changes only the
-    /// list of the reverted clips, not the clip that shows.
+    /// version goes, and the edits stay. The reply changes the card while the editor has the
+    /// clip of the call (also after it opened the clip again); else only the list of the
+    /// reverted clips.
     fn revert(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let (Some(path), true) = (
@@ -1571,7 +1692,6 @@ impl PanelPart {
         ) else {
             return;
         };
-        let opens = self.opens;
         let source = path.clone();
         let task = self
             .model
@@ -1596,7 +1716,7 @@ impl PanelPart {
                     back.meta.limit_bytes,
                     false,
                 ));
-                if this.opens == opens {
+                if this.state.read(cx).path() == Some(&path) {
                     this.state.update(cx, |state, cx| {
                         state.update_card(back, cx);
                         state.update_versions(|versions| versions.rendered = None, cx);
@@ -1638,6 +1758,7 @@ impl PanelPart {
             .model
             .read(cx)
             .call(cx, move |app| app.queue_export(request));
+        let opens = self.state.read(cx).opens();
         cx.spawn(async move |this, cx| {
             let added = task.await;
             this.update(cx, |this, cx| match added {
@@ -1651,9 +1772,9 @@ impl PanelPart {
                         .or_else(|| follower.apply_initial_jobs(&jobs));
                     match update {
                         Some(FollowUpdate::Progress { .. }) | None => {
-                            this.quick_jobs.push(follower);
+                            this.quick_jobs.push((follower, opens));
                         }
-                        Some(update) => this.quick_cut_update(update, cx),
+                        Some(update) => this.quick_cut_update(update, opens, cx),
                     }
                 }
                 Err(error) => {
@@ -1668,7 +1789,8 @@ impl PanelPart {
     }
 
     /// A job of `Quick cut` ended: `Saved` with `New` and `Copy`, or the title of its error.
-    fn quick_cut_update(&mut self, update: FollowUpdate, cx: &mut Context<Self>) {
+    /// `opens`: the open of the editor of the click (the `Fit` of the snackbar of the copy).
+    fn quick_cut_update(&mut self, update: FollowUpdate, opens: u64, cx: &mut Context<Self>) {
         let snack = match update {
             FollowUpdate::Progress { .. } => return,
             FollowUpdate::Done { clip } => {
@@ -1683,6 +1805,7 @@ impl PanelPart {
                         copy_files(
                             &model,
                             &state,
+                            opens,
                             vec![made.path.clone()],
                             made.bytes,
                             made.limit_bytes,
@@ -1803,12 +1926,9 @@ impl Render for PanelPart {
         let estimate =
             matches!(self.custom_target(cx), ExportTarget::Quality { .. }) && kind == Kind::Custom;
         let notice = self.notice(kind, limit, cx);
-        let c = theme(cx).colors;
 
         // The content above the buttons: it scrolls in a box that is lower than it, and the
         // buttons stay in view below it.
-        let content_height = Rc::new(Cell::new(0.0f32));
-        let measured = Rc::clone(&content_height);
         let mut content = div()
             .relative()
             .flex()
@@ -1825,7 +1945,6 @@ impl Render for PanelPart {
             TIP_SMOOTH_MISSING
         };
         let s = self.state.clone();
-        let smooth_edits = edits.clone();
         content = content.child(
             div()
                 .flex()
@@ -1840,12 +1959,14 @@ impl Render for PanelPart {
                             // Without the helper files the switch can only turn Smooth off.
                             .disabled(!self.smooth_available && !edits.smooth)
                             .on_change(move |on, _, cx| {
-                                let next = ClipEdits {
-                                    smooth: *on,
-                                    ..smooth_edits.clone()
-                                };
+                                // The edits of the state at the click, not of the last draw.
+                                let on = *on;
                                 s.update(cx, |state, cx| {
-                                    state.commit(Some(next), None, cx);
+                                    let next = state.edits().map(|edits| ClipEdits {
+                                        smooth: on,
+                                        ..edits.clone()
+                                    });
+                                    state.commit(next, None, cx);
                                 });
                             }),
                     ),
@@ -1866,61 +1987,14 @@ impl Render for PanelPart {
             content =
                 content.child(InfoBar::new("notice", notice.kind, notice.title).tip(notice.tip));
         }
-        let content = content.child(
-            canvas(
-                move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+        // The content scrolls only while it is higher than its box: then the bar shows, and the
+        // area is a Tab stop with the name `Export`; a content that fits keeps its full width.
+        let upper = div().flex().flex_col().flex_1().min_h_0().child(
+            ScrollArea::new("export-scroll")
+                .track(&self.scroll)
+                .bar_when_scrolls("Export")
+                .child(content),
         );
-        // CCR 4: the kit scroll area always shows its bar; the panel uses it only while its
-        // content is higher than its box, so a panel that fits keeps its full width.
-        let scrolls = self.scrolls;
-        let me = cx.entity().downgrade();
-        let upper = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .map(|el| {
-                if scrolls {
-                    el.child(
-                        ScrollArea::new("export-scroll")
-                            .track(&self.scroll)
-                            .child(content),
-                    )
-                } else {
-                    el.child(content)
-                }
-            })
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let need = content_height.get() > f32::from(bounds.size.height) + 0.5;
-                        if need != scrolls {
-                            let me = me.clone();
-                            window.defer(cx, move |_, cx| {
-                                me.update(cx, |panel, cx| {
-                                    if panel.scrolls != need {
-                                        panel.scrolls = need;
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
 
         let can_export = valid
             && prediction.is_some_and(|p| p.video_bitrate.is_some())
@@ -1930,8 +2004,7 @@ impl Render for PanelPart {
         let main_state = main.as_ref().map_or(SaveState::Nothing, |main| main.state);
         let percent = percent_of(main.as_ref().and_then(|main| main.save_job.as_ref()));
         self.main_shown = main.as_ref().map(|main| (main.state, percent));
-        // `.btn-state`: the symbol and the word at the left; a spacer before the meter.
-        // CCR 2: the kit has no state look (no hover, the default cursor, a 12 px symbol).
+        // `.btn-state`: the symbol and the word at the left, the meter at the right.
         let save_button = match main_state {
             SaveState::Save | SaveState::Nothing => Button::new("save", "Save")
                 .kind(ButtonKind::Primary)
@@ -1942,41 +2015,27 @@ impl Render for PanelPart {
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             SaveState::Saved => Button::new("save", "Saved")
                 .size(ButtonSize::Large)
-                .block()
-                .icon(IconName::Check)
-                .extra(div().flex_1()),
+                .state()
+                .icon(IconName::Check),
             SaveState::Queued => Button::new("save", "Queued")
                 .size(ButtonSize::Large)
-                .block()
+                .state()
                 .icon(IconName::More)
-                .aria("Save: queued")
-                .extra(div().flex_1()),
+                .aria("Save: queued"),
             SaveState::Running => Button::new("save", format!("{percent}%"))
                 .size(ButtonSize::Large)
-                .block()
+                .state()
                 .icon(IconName::Play)
                 .aria(format!("Save: running, {percent}%"))
-                .extra(div().flex_1())
                 .extra(
-                    div()
-                        .w(px(56.0))
-                        .h(px(8.0))
-                        .border(px(size::LINE))
-                        .border_color(c.stroke_control)
-                        .bg(c.sunken)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(percent.min(100) as f32 / 100.0))
-                                .bg(c.text),
-                        ),
+                    Meter::new("save-meter", "Export progress", f64::from(percent.min(100)))
+                        .decorative(),
                 ),
         };
         let new_button = if self.new_shown {
             Button::new("save-as-new", "Queued")
-                .block()
+                .state()
                 .icon(IconName::Check)
-                .extra(div().flex_1())
         } else {
             Button::new("save-as-new", "Save as new")
                 .block()
@@ -2141,7 +2200,6 @@ impl PanelPart {
                     .border(px(size::LINE))
                     .border_color(c.stroke)
                     .when(checked, |el| el.bg(c.selected))
-                    .when(!checked, |el| el.hover(|s| s.bg(c.surface_hover)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.set_kind(row, cx)))
                     .on_key_down(cx.listener(
@@ -2249,8 +2307,6 @@ impl PanelPart {
             .border_t_0()
             .border_color(c.text);
         if advanced {
-            // CCR 3: `.custom-fields > .segmented` fills the row with 3 equal cells; the kit
-            // `Segmented` keeps its natural width.
             fields = fields.child(
                 Segmented::new(
                     "size-mode",
@@ -2262,6 +2318,7 @@ impl PanelPart {
                     ],
                     Some(custom.mode),
                 )
+                .block()
                 .on_change(cx.listener(|this, mode: &CustomMode, _, cx| {
                     this.custom.mode = *mode;
                     this.custom_changed(cx);
@@ -2511,10 +2568,13 @@ impl PanelPart {
         );
         meter
             .child(
-                figure(mb(bytes), format!("/{} MB", limit_mb(limit))).child(Mark::new(
-                    "size-mark",
-                    if over { MarkKind::Fail } else { MarkKind::Ok },
-                )),
+                figure(mb(bytes), format!("/{} MB", limit_mb(limit))).child(
+                    Mark::new(
+                        "size-mark",
+                        if over { MarkKind::Fail } else { MarkKind::Ok },
+                    )
+                    .large(),
+                ),
             )
             .child(bar)
             .child(
