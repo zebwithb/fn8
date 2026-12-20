@@ -71,6 +71,7 @@ pub mod bars;
 pub mod card;
 pub mod findings;
 pub mod hatch;
+pub mod key_recorder;
 pub mod keycap;
 pub mod level;
 pub mod lost_bar;
