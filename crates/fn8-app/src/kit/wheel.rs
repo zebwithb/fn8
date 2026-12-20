@@ -503,7 +503,9 @@ impl ColorControl {
             }))
             .child(face)
             .child(side);
-        div().absolute().top_0().left_0().size_0().child(
+        // `.wheel-pop` has `right: 0`: the right edge of the popover is at the right edge of
+        // `Wheel`.
+        div().absolute().top_0().right_0().size_0().child(
             deferred(
                 anchored()
                     .position_mode(AnchoredPositionMode::Local)

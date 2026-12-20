@@ -10,6 +10,7 @@
 //! stored edits, commits the lines, and ends the hold (spec section 18.12 rule 4).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use fn8_subtitles::ModelState;
 use fn8_types::edit::{
@@ -17,14 +18,14 @@ use fn8_types::edit::{
     VoiceTrack,
 };
 use fn8_ui::types::{ExportState, JobKind, QueuedExport, SpeakerChange, SubtitlesStart};
-use fn8_ui::{AppEvent, UiEvent};
 use fn8_view::format::{clock, gb};
 use fn8_view::speakers::{
     LineFilter, filtered_lines, lane_speakers, next_of_speaker, over_limit, previous_of_speaker,
     speaker_swatches,
 };
 use fn8_view::subtitles::{
-    PALETTE, SUBTITLES_FAILED, download_percent, failed_tip, model_bytes, set_words, voices_of,
+    PALETTE, SUBTITLES_FAILED, download_percent, failed_tip, model_bytes, remove_line, set_words,
+    voices_of,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
@@ -37,7 +38,7 @@ use super::speakers::{
     self as lines, current_speaker, label_of, own_name, selected_line, subtitles_of,
 };
 use super::state::RenamePlace;
-use super::{EditorEvent, EditorPart, EditorState, Selection, Workspace};
+use super::{EditorEvent, EditorOrder, EditorPart, EditorState, Selection, Workspace};
 use crate::icons::IconName;
 use crate::kit::bars::ProgressBar;
 use crate::kit::speaker_name::{SpeakerCell, SpeakerName, SpeakerNameEvent};
@@ -47,7 +48,7 @@ use crate::kit::{
     MenuButton, MenuItem, ScrollArea, Segment, Segmented, Select, StyleExt as _, TextInput,
     TextInputEvent, data, key, text,
 };
-use crate::model::{AppModel, PartKind, Snack};
+use crate::model::{AppModel, ModelKind, PartKind, Snack};
 use crate::shell::AppView;
 use crate::theme::{font, size, theme};
 
@@ -71,6 +72,8 @@ pub const TIP_NO_VOICE: &str =
     "This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles.";
 /// The tooltip of the missing font.
 pub const TIP_FONT_MISSING: &str = "This font is not on this PC, so fn8 uses Cascadia Mono";
+/// The width of the name cell of a row of the style (`.sub-style`).
+pub const STYLE_NAME_WIDTH: f32 = 88.0;
 
 /// The state of the tab `Subtitles` (spec section 18.5, `SubtitlesState`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,10 +181,12 @@ struct Typing {
 /// The part of the editor for the tab `Subtitles` of the right panel.
 pub struct SubtitlesPart {
     model: Entity<AppModel>,
-    _app: Entity<AppView>,
+    app: Entity<AppView>,
     state: Entity<EditorState>,
     list_focus: FocusHandle,
     scroll: ScrollHandle,
+    /// The scroll of the whole tab, when its box is lower than its content.
+    tab_scroll: ScrollHandle,
     name: Entity<SpeakerName>,
     highlight: Entity<ColorControl>,
     color: Entity<ColorControl>,
@@ -191,15 +196,21 @@ pub struct SubtitlesPart {
     fonts_read: bool,
     /// The subtitles jobs of this clip whose end the part took.
     seen_jobs: HashSet<u64>,
-    /// A click on `Download` of the tab: the job starts when the model is ready.
-    start_after_download: bool,
-    /// A click on `Download` of the info bar `Voice model`: the voice split starts when the
-    /// model is ready (spec section 22.11).
-    split_after_download: bool,
+    /// A click on `Download` of the tab for this clip: its job starts when the model is ready
+    /// and the editor still shows the clip (spec section 18.5 rule 2).
+    start_after_download: Option<PathBuf>,
+    /// A click on `Download` of the info bar `Voice model` for this clip: the voice split
+    /// starts when the model is ready and the editor still shows the clip (spec section 22.11).
+    split_after_download: Option<PathBuf>,
+    /// The workspace `Subtitles` shows (the tab of a clip with subtitles): the voices are read
+    /// each time it opens.
+    in_workspace: bool,
     /// The `More` menu of the speaker shows the list `Merge into`.
     merge_open: bool,
     /// The generation of the open speaker menu ([`OpenMenu`]).
     menu_generation: u64,
+    /// The count of the frames that the tab drew (a test reads it).
+    draws: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -254,7 +265,11 @@ impl EditorPart for SubtitlesPart {
                 this.models_changed(cx);
                 cx.notify();
             }),
-            AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
+            AppModel::observe_in(&model, PartKind::Config, window, cx, |this, window, cx| {
+                // The name of the owner is in the config.
+                this.sync(window, cx);
+                cx.notify();
+            }),
             AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
             cx.subscribe_in(&name, window, Self::on_name),
             cx.subscribe(&highlight, |this, _, change: &ColorChange, cx| {
@@ -278,10 +293,11 @@ impl EditorPart for SubtitlesPart {
         ];
         Self {
             model,
-            _app: app,
+            app,
             state,
             list_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+            tab_scroll: ScrollHandle::new(),
             name,
             highlight,
             color,
@@ -289,17 +305,32 @@ impl EditorPart for SubtitlesPart {
             fonts: Vec::new(),
             fonts_read: false,
             seen_jobs: HashSet::new(),
-            start_after_download: false,
-            split_after_download: false,
+            start_after_download: None,
+            split_after_download: None,
+            in_workspace: false,
             merge_open: false,
             menu_generation: 0,
+            draws: 0,
             _subscriptions: subscriptions,
         }
     }
 }
 
 impl SubtitlesPart {
-    /// A change of the shared state.
+    /// The count of the frames that the tab drew.
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
+    /// The clip of the state while the editor shows it. The shell keeps this view after the
+    /// user leaves the editor: `None` then, and no observer, task or reply acts.
+    fn shown_clip(&self, cx: &App) -> Option<PathBuf> {
+        let path = self.state.read(cx).path()?;
+        lines::shows(&self.app, path, cx).then(|| path.clone())
+    }
+
+    /// A change of the shared state. The tab draws again only for a change of what it shows:
+    /// a frame of the player, a seek, the lanes, the export and the caret draw nothing here.
     fn on_state(
         &mut self,
         _: &Entity<EditorState>,
@@ -309,9 +340,13 @@ impl SubtitlesPart {
     ) {
         match event {
             EditorEvent::Clip => {
-                // The ended jobs of the queue are older than this clip of the editor.
+                // Each value starts again; the ended jobs of the queue are older than this clip
+                // of the editor, and a download of the clip before starts nothing here.
                 self.typing = None;
                 self.merge_open = false;
+                self.start_after_download = None;
+                self.split_after_download = None;
+                self.in_workspace = false;
                 self.seen_jobs = self
                     .model
                     .read(cx)
@@ -322,6 +357,15 @@ impl SubtitlesPart {
                     })
                     .map(|job| job.id)
                     .collect();
+            }
+            EditorEvent::Loaded => {
+                // A job that ended before the stored edits came is taken now.
+                self.jobs_changed(cx);
+                self.workspace_changed(cx);
+            }
+            EditorEvent::Edits => {
+                self.follow_words(cx);
+                self.workspace_changed(cx);
             }
             EditorEvent::Workspace => self.workspace_changed(cx),
             EditorEvent::Editing => self.editing_changed(window, cx),
@@ -338,34 +382,94 @@ impl SubtitlesPart {
                     self.merge_open = false;
                 }
             }
-            EditorEvent::Order(_) | EditorEvent::Seek(_) | EditorEvent::Picture => return,
-            _ => {}
+            EditorEvent::Order(EditorOrder::StartSubtitles) => {
+                self.start_order(cx);
+                return;
+            }
+            EditorEvent::Card
+            | EditorEvent::Transcript
+            | EditorEvent::Speaker
+            | EditorEvent::LineFilter
+            | EditorEvent::Rename
+            | EditorEvent::Voices => {}
+            EditorEvent::Moved { .. }
+            | EditorEvent::Seek(_)
+            | EditorEvent::Playing(_)
+            | EditorEvent::Lanes
+            | EditorEvent::Target
+            | EditorEvent::QuickCut
+            | EditorEvent::PreviewFont
+            | EditorEvent::Caret
+            | EditorEvent::Picture
+            | EditorEvent::Versions
+            | EditorEvent::Order(_) => return,
         }
-        self.sync(window, cx);
+        if matches!(
+            event,
+            EditorEvent::Selection | EditorEvent::Speaker | EditorEvent::Edits
+        ) {
+            self.close_lost_menu(cx);
+        }
+        if matches!(
+            event,
+            EditorEvent::Clip
+                | EditorEvent::Loaded
+                | EditorEvent::Edits
+                | EditorEvent::Selection
+                | EditorEvent::Speaker
+                | EditorEvent::Rename
+                | EditorEvent::Voices
+        ) {
+            self.sync(window, cx);
+        }
         cx.notify();
+    }
+
+    /// The speaker block went away (no selected line and no chosen speaker) while its `More`
+    /// menu was open: the menu closes, so the next selected line does not open it.
+    fn close_lost_menu(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.speaker_menu() && current_speaker(state).is_none() {
+            self.merge_open = false;
+            self.state
+                .update(cx, |state, cx| state.set_speaker_menu(false, cx));
+        }
+    }
+
+    /// U on the tab `Export` of a clip with no subtitles (`toggleTab`): `Start`, unless a job of
+    /// the clip waits or runs.
+    fn start_order(&mut self, cx: &mut Context<Self>) {
+        let has = self
+            .state
+            .read(cx)
+            .edits()
+            .is_some_and(|edits| edits.subtitles.is_some());
+        if !has && !self.job_pending(cx) {
+            self.start(cx);
+        }
     }
 
     /// The controls of the speaker and of the style follow the edits and the state.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = own_name(&self.model, cx);
         let state = self.state.read(cx);
-        let subtitles = subtitles_of(state).cloned();
-        let current = current_speaker(state);
-        let rename = state.rename();
-        let voices = state.voices().to_vec();
-        if let Some(style) = subtitles.as_ref().map(|s| s.style.clone()) {
-            let line = style.kind == SubtitleKind::Line;
-            self.highlight.update(cx, |control, cx| {
-                control.set_value(&style.highlight, window, cx);
-                control.set_disabled(line, window, cx);
-            });
-        }
-        let Some(speaker) = current
-            .and_then(|n| subtitles.as_ref()?.speaker(n))
-            .cloned()
-        else {
+        let Some(subtitles) = subtitles_of(state) else {
             return;
         };
+        let (highlight, line) = (
+            subtitles.style.highlight.clone(),
+            subtitles.style.kind == SubtitleKind::Line,
+        );
+        let speaker = current_speaker(state).and_then(|n| subtitles.speaker(n).cloned());
+        let rename = state.rename();
+        self.highlight.update(cx, |control, cx| {
+            control.set_value(&highlight, window, cx);
+            control.set_disabled(line, window, cx);
+        });
+        let Some(speaker) = speaker else {
+            return;
+        };
+        let voices = self.state.read(cx).voices().to_vec();
         let name = speaker.label(&own);
         let typing =
             rename.is_some_and(|r| r.place == RenamePlace::Panel && r.speaker == speaker.number);
@@ -419,13 +523,18 @@ impl SubtitlesPart {
         }
     }
 
-    /// The tab `Subtitles` opened: the fonts of Windows (the first time) and the voices that
-    /// fn8 remembers (each time the workspace opens).
+    /// The tab `Subtitles` opened: the fonts of Windows (the first time). The workspace opened
+    /// (the tab of a clip with subtitles, also when the lines arrive while the tab shows): the
+    /// voices that fn8 remembers (`Editor.svelte` line 1533).
     fn workspace_changed(&mut self, cx: &mut Context<Self>) {
-        if self.state.read(cx).workspace() != Workspace::Subtitles {
-            return;
-        }
-        if !self.fonts_read {
+        let state = self.state.read(cx);
+        let (tab, workspace) = (
+            state.workspace() == Workspace::Subtitles,
+            state.in_workspace(),
+        );
+        let opened = workspace && !self.in_workspace;
+        self.in_workspace = workspace;
+        if tab && !self.fonts_read {
             self.fonts_read = true;
             let task = self.model.read(cx).call(cx, |app| app.font_families());
             cx.spawn(async move |this, cx| match task.await {
@@ -441,7 +550,7 @@ impl SubtitlesPart {
             })
             .detach();
         }
-        if self.state.read(cx).in_workspace() {
+        if opened {
             lines::read_voices(&self.model, &self.state, cx);
         }
     }
@@ -555,8 +664,9 @@ impl SubtitlesPart {
         });
     }
 
-    /// The keys of the typing (spec section 18.9): Shift+Enter splits, Up and Down go to the
-    /// next line of the list and keep the typing.
+    /// The keys of the typing (spec section 18.9): Shift+Enter splits at the caret, Up and Down
+    /// go to the next line of the list and keep the typing (spec section 18.9 rule 1; Svelte
+    /// ends it there). A typed line with no words goes away on that path.
     fn typing_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let shift = event.keystroke.modifiers.shift;
         match key(event) {
@@ -567,18 +677,28 @@ impl SubtitlesPart {
             }
             Some(arrow @ ("up" | "down")) if !shift => {
                 cx.stop_propagation();
-                if let Some(next) = self.step(if arrow == "down" { 1 } else { -1 }, cx) {
-                    lines::select_line(&self.state, next, cx);
-                    self.state
-                        .update(cx, |state, cx| state.set_editing(true, cx));
+                let Some(mut next) = self.step(if arrow == "down" { 1 } else { -1 }, cx) else {
+                    return;
+                };
+                if let Some(typing) = self.typing.take_if(|t| t.draft.trim().is_empty()) {
+                    self.state.update(cx, |state, cx| {
+                        let gone = state.edits().and_then(|e| remove_line(e, typing.line));
+                        if state.commit(gone, None, cx) && next > typing.line {
+                            next -= 1;
+                        }
+                    });
                 }
+                lines::select_line(&self.state, next, cx);
+                self.state
+                    .update(cx, |state, cx| state.set_editing(true, cx));
             }
             _ => {}
         }
     }
 
     /// Backspace at the start of the typed line joins it with the line before of its speaker;
-    /// Delete at its end joins the next line (spec section 18.9).
+    /// Delete at its end joins the next line (spec section 18.9). The field shows the joined
+    /// words ([`Self::follow_words`]).
     fn edge_key(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let Some(typing) = self.typing.as_ref() else {
             return false;
@@ -602,6 +722,33 @@ impl SubtitlesPart {
         };
         lines::join_line(&self.state, target, cx);
         true
+    }
+
+    /// The words of the typed line changed outside the field (a join with Delete or `Join`, an
+    /// undo): the field and its draft show the new words, with the caret at the end, as the
+    /// `value` of the Svelte field does. A change that the typing made itself changes nothing,
+    /// and neither does an empty field (its line keeps its words until the typing ends).
+    fn follow_words(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.typing.as_ref().map(|t| t.line) else {
+            return;
+        };
+        let Some(words) = subtitles_of(self.state.read(cx))
+            .and_then(|s| s.lines.get(at))
+            .map(|l| l.text())
+        else {
+            return;
+        };
+        let Some(typing) = self.typing.as_mut() else {
+            return;
+        };
+        let typed = typing.draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        if typed.is_empty() || typed == words {
+            return;
+        }
+        typing.draft = words.clone();
+        typing
+            .input
+            .update(cx, |input, cx| input.set_text(words, cx));
     }
 
     /// The line before (`-1`) or after (`1`) the selected line in the list of the filter
@@ -685,7 +832,17 @@ impl SubtitlesPart {
     /// transcript, and the lines that the job wrote. The store waits while the part reads them,
     /// so a store of the editor never replaces the lines of the job. A `Split voices` job wrote
     /// new speakers into the lines of the edits: they come back as 1 undo step.
+    ///
+    /// Only while the editor shows the clip: the kept view of a left editor takes no job end
+    /// (the next open reads the clip again), and a job that ends before the stored edits came
+    /// waits for them ([`EditorEvent::Loaded`]).
     fn jobs_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown_clip(cx) else {
+            return;
+        };
+        if self.state.read(cx).edits().is_none() {
+            return;
+        }
         let Some(job) = self.job(cx).cloned() else {
             return;
         };
@@ -697,67 +854,84 @@ impl SubtitlesPart {
         let ExportState::Transcribed { written, .. } = job.state else {
             return;
         };
-        let path = job.clip_path.clone();
         let split = job.kind == JobKind::SplitVoices;
         if written {
             self.state.update(cx, |state, _| state.hold_store(true));
         }
+        let read = shown.clone();
         let task = self.model.read(cx).call(cx, move |app| {
-            let transcript = app.clip_transcript(&path);
-            let stored = written.then(|| app.get_clip_edits(&path));
+            let transcript = app.clip_transcript(&read);
+            let stored = written.then(|| app.get_clip_edits(&read));
             (transcript, stored)
         });
-        let state = self.state.clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let (transcript, stored) = task.await;
-            state.update(cx, |state, cx| {
-                match transcript {
-                    Ok(transcript) => state.set_transcript(transcript, cx),
-                    Err(error) => tracing::warn!("cannot read the transcript: {error}"),
+            this.update(cx, |this, cx| {
+                // A late reply (another clip, or the user left) changes nothing. The hold of a
+                // left clip stays until the next open, which drops the change that waits, so
+                // older edits never replace the lines of the job.
+                if this.shown_clip(cx).as_ref() != Some(&shown) {
+                    return;
                 }
-                let subtitles = match stored {
-                    Some(Ok(stored)) => stored.and_then(|edits| edits.subtitles),
-                    Some(Err(error)) => {
-                        tracing::warn!("cannot read the stored edits: {error}");
-                        None
+                this.state.update(cx, |state, cx| {
+                    match transcript {
+                        Ok(transcript) => state.set_transcript(transcript, cx),
+                        Err(error) => tracing::warn!("cannot read the transcript: {error}"),
                     }
-                    None => None,
-                };
-                if let (Some(subtitles), Some(edits)) = (subtitles, state.edits().cloned())
-                    && (split || edits.subtitles.is_none())
-                {
-                    state.commit(Some(with_subtitles(&edits, Some(subtitles))), None, cx);
-                    state.select(Selection::None, cx);
-                    state.choose_speaker(None, cx);
-                }
-                state.hold_store(false);
-            });
+                    let subtitles = match stored {
+                        Some(Ok(stored)) => stored.and_then(|edits| edits.subtitles),
+                        Some(Err(error)) => {
+                            tracing::warn!("cannot read the stored edits: {error}");
+                            None
+                        }
+                        None => None,
+                    };
+                    if let (Some(subtitles), Some(edits)) = (subtitles, state.edits().cloned())
+                        && (split || edits.subtitles.is_none())
+                    {
+                        state.commit(Some(with_subtitles(&edits, Some(subtitles))), None, cx);
+                        state.select(Selection::None, cx);
+                        state.choose_speaker(None, cx);
+                    }
+                    state.hold_store(false);
+                });
+            })
+            .ok();
         })
         .detach();
     }
 
     /// A download that the user started here ended: the job of the clip or the voice split
-    /// starts with no second click.
+    /// starts with no second click, if the editor still shows that clip (spec section 18.5
+    /// rule 2).
     fn models_changed(&mut self, cx: &mut Context<Self>) {
         let models = self.model.read(cx).models(cx);
-        if self.start_after_download
+        let shown = self.shown_clip(cx);
+        if self.start_after_download.is_some()
             && !matches!(models.speech, Some(ModelState::Downloading { .. }))
         {
-            self.start_after_download = false;
+            let clicked = self.start_after_download.take();
             let has = self
                 .state
                 .read(cx)
                 .edits()
                 .is_some_and(|e| e.subtitles.is_some());
-            if matches!(models.speech, Some(ModelState::Ready { .. })) && !has {
+            if matches!(models.speech, Some(ModelState::Ready { .. }))
+                && !has
+                && shown.is_some()
+                && clicked == shown
+            {
                 self.start(cx);
             }
         }
-        if self.split_after_download
+        if self.split_after_download.is_some()
             && !matches!(models.voice, Some(ModelState::Downloading { .. }))
         {
-            self.split_after_download = false;
-            if matches!(models.voice, Some(ModelState::Ready { .. })) {
+            let clicked = self.split_after_download.take();
+            if matches!(models.voice, Some(ModelState::Ready { .. }))
+                && shown.is_some()
+                && clicked == shown
+            {
                 self.split_voices(cx);
             }
         }
@@ -773,7 +947,8 @@ impl SubtitlesPart {
     }
 
     /// `Start` (U, spec section 18.4): the lines of the stored transcript at once, or a job of
-    /// the queue. The edits go to the disk first, so the job keeps them.
+    /// the queue. The edits go to the disk first, so the job keeps them. A reply that comes
+    /// after the user left the clip changes nothing.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         let ready = matches!(
             self.model.read(cx).models(cx).speech,
@@ -787,11 +962,12 @@ impl SubtitlesPart {
         }
         let flush = self.state.update(cx, |state, cx| state.flush(cx));
         let model = self.model.clone();
-        let state = self.state.clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let answer = match flush.await {
                 Ok(()) => {
-                    let request = fn8_ui::types::SubtitlesRequest { clip_path: path };
+                    let request = fn8_ui::types::SubtitlesRequest {
+                        clip_path: path.clone(),
+                    };
                     model
                         .read_with(cx, |model, cx| {
                             model.call(cx, move |app| app.start_subtitles(request))
@@ -802,14 +978,24 @@ impl SubtitlesPart {
             };
             match answer {
                 Ok(SubtitlesStart::Transcript { edits: stored }) => {
-                    state.update(cx, |state, cx| {
-                        if let (Some(subtitles), Some(edits)) =
-                            (stored.subtitles, state.edits().cloned())
-                            && edits.subtitles.is_none()
-                        {
-                            state.commit(Some(with_subtitles(&edits, Some(subtitles))), None, cx);
+                    this.update(cx, |this, cx| {
+                        if this.shown_clip(cx).as_ref() != Some(&path) {
+                            return;
                         }
-                    });
+                        this.state.update(cx, |state, cx| {
+                            if let (Some(subtitles), Some(edits)) =
+                                (stored.subtitles, state.edits().cloned())
+                                && edits.subtitles.is_none()
+                            {
+                                state.commit(
+                                    Some(with_subtitles(&edits, Some(subtitles))),
+                                    None,
+                                    cx,
+                                );
+                            }
+                        });
+                    })
+                    .ok();
                 }
                 Ok(SubtitlesStart::Queued { .. }) => {}
                 Err(error) => {
@@ -823,42 +1009,44 @@ impl SubtitlesPart {
         .detach();
     }
 
-    /// `Download` of the tab: the model, then the job of this clip with no second click.
+    /// `Download` of the tab: the model, then the job of this clip with no second click. The
+    /// model takes the state of the reply unless a newer event of the model came
+    /// ([`AppModel::model_action`]).
     fn download(&mut self, cx: &mut Context<Self>) {
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, |app| app.download_subtitle_model());
-        cx.spawn(async move |this, cx| {
-            let model = task.await;
-            this.update(cx, |this, cx| {
-                this.start_after_download = true;
-                // CCR 3: the state of a download that the reply gives goes into the part
-                // `Models` as its event does (`app.model = model` of `Editor.svelte`).
-                this.model.update(cx, |m, cx| {
-                    m.handle_event(AppEvent::Ui(UiEvent::SubtitleModel { model }), cx);
-                });
-                this.models_changed(cx);
-            })
-            .ok();
-        })
-        .detach();
+        self.download_model(ModelKind::Speech, cx);
     }
 
     /// `Download` of the info bar `Voice model`: the model, then the voice split.
     fn download_voice(&mut self, cx: &mut Context<Self>) {
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, |app| app.download_voice_model());
+        self.download_model(ModelKind::Voice, cx);
+    }
+
+    /// The download of model `which` for the clip of the state; the start after it waits for
+    /// the end of the download ([`Self::models_changed`]).
+    fn download_model(&mut self, which: ModelKind, cx: &mut Context<Self>) {
+        let Some(path) = self.state.read(cx).path().cloned() else {
+            return;
+        };
+        let task = self.model.update(cx, |model, cx| match which {
+            ModelKind::Speech => {
+                model.model_action(which, cx, |app| Ok(app.download_subtitle_model()))
+            }
+            ModelKind::Voice => model.model_action(which, cx, |app| Ok(app.download_voice_model())),
+        });
         cx.spawn(async move |this, cx| {
-            let model = task.await;
+            if let Err(error) = task.await {
+                tracing::warn!("cannot download the model: {error}");
+                return;
+            }
             this.update(cx, |this, cx| {
-                this.split_after_download = true;
-                // CCR 3: as for the speech model.
-                this.model.update(cx, |m, cx| {
-                    m.handle_event(AppEvent::Ui(UiEvent::VoiceModel { model }), cx);
-                });
+                // Another clip opened while the call ran: nothing starts for it.
+                if this.state.read(cx).path() != Some(&path) {
+                    return;
+                }
+                match which {
+                    ModelKind::Speech => this.start_after_download = Some(path),
+                    ModelKind::Voice => this.split_after_download = Some(path),
+                }
                 this.models_changed(cx);
             })
             .ok();
@@ -1385,17 +1573,22 @@ impl SubtitlesPart {
                 }
             });
         let c = theme(cx).colors;
+        // `.sub-style` is a grid of 2 columns: each row is 1 setting, its name cell 88 px wide
+        // and its control at the end, both on the middle line of the row.
         let name_cell = |id: &str, word: &str, help: Option<Help>| {
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(size::SPACE_2))
+                .w(px(STYLE_NAME_WIDTH))
                 .child(label(id, word, cx))
                 .children(help)
         };
         let control = |child: AnyElement| {
             div()
                 .flex()
+                .flex_1()
                 .items_center()
                 .justify_end()
                 .gap(px(size::SPACE_2))
@@ -1457,27 +1650,26 @@ impl SubtitlesPart {
                 ),
             ),
         ];
-        let mut names = div().flex().flex_col().gap(px(size::SPACE_2));
-        let mut controls = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(size::SPACE_2));
-        for (name, control) in rows {
-            // Each row is as high as its control: the name centers on it.
-            names = names.child(name.min_h(px(size::CONTROL_HEIGHT)));
-            controls = controls.child(control.min_h(px(size::CONTROL_HEIGHT)));
-        }
+        let rows = rows.into_iter().enumerate().map(|(index, (name, control))| {
+            div()
+                .id(("sub-style-row", index))
+                .flex()
+                .items_center()
+                .gap(px(size::SPACE_2))
+                .min_h(px(size::CONTROL_HEIGHT))
+                .child(name.debug_selector(move || format!("sub-style-name-{index}")))
+                .child(control.debug_selector(move || format!("sub-style-control-{index}")))
+        });
         div()
             .id("sub-style")
+            .debug_selector(|| "sub-style".to_owned())
             .role(Role::Group)
             .aria_label("Style")
             .flex()
+            .flex_col()
             .flex_none()
             .gap(px(size::SPACE_2))
-            .child(names)
-            .child(controls)
+            .children(rows)
             .into_any_element()
     }
 
@@ -2069,7 +2261,9 @@ impl SubtitlesPart {
             .debug_selector(|| "sub-list".to_owned())
             .role(Role::ListBox)
             .aria_label("Lines")
-            .key_context(crate::kit::CONTROL)
+            // The list keeps Space, Enter, Up and Down (`Editor.svelte` lines 1329 and 1352 to
+            // 1360): Left, Right, Page Up and Page Down stay keys of the editor.
+            .key_context(crate::kit::PRESS)
             .track_focus(&self.list_focus)
             .relative()
             .flex_1()
@@ -2088,6 +2282,7 @@ impl SubtitlesPart {
 
 impl Render for SubtitlesPart {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         let state = self.state.read(cx);
         let transcript_lines = state.transcript().map(|t| t.lines.len());
         let has = state.edits().is_some_and(|e| e.subtitles.is_some());
@@ -2099,15 +2294,23 @@ impl Render for SubtitlesPart {
         } else {
             self.draw_empty(tab, cx)
         };
+        // The root fills the box of the panel, which pads it (`.panel`: 12 px above and below,
+        // 16 px at each side, a gap of 12 px). A box lower than the content scrolls the tab; a
+        // higher box gives the list of the lines the room that is left.
         div()
             .id("subtitles-tab")
-            .flex()
-            .flex_col()
+            .debug_selector(|| "subtitles-tab".to_owned())
             .size_full()
-            .min_h_0()
-            .gap(px(size::SPACE_4))
-            .p(px(size::SPACE_6))
-            .children(children)
+            .overflow_y_scroll()
+            .track_scroll(&self.tab_scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_full()
+                    .gap(px(size::SPACE_3))
+                    .children(children),
+            )
     }
 }
 

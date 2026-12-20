@@ -28,7 +28,7 @@ use gpui::{
 };
 
 use super::speakers as lines;
-use super::{EditorEvent, EditorPart, EditorState};
+use super::{EditLine, EditorEvent, EditorPart, EditorState, TogglePlay};
 use crate::kit::wheel::hex_color;
 use crate::kit::{CONTROL, data, key, picture_area, tip_view};
 use crate::model::AppModel;
@@ -64,6 +64,9 @@ struct Measured {
     /// The pieces of each placed line, and the width of each of its words.
     pieces: HashMap<usize, (Pieces, Vec<f32>)>,
     space: f32,
+    /// The placed lines have 2 or more speakers: a group of 1 word in Word pop keeps the
+    /// color of its speaker (section 22.8 rule 8).
+    several: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,12 +122,13 @@ impl EditorPart for VideoSubsPart {
     ) -> Self {
         let playhead = state.read(cx).playhead().clone();
         let subscriptions = vec![
+            // The part does not show the selection: only a change of what it draws counts.
             cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
                 EditorEvent::Edits | EditorEvent::Loaded | EditorEvent::Clip => {
                     this.edits_version += 1;
                     this.refresh(window, cx, true);
                 }
-                EditorEvent::PreviewFont | EditorEvent::Picture | EditorEvent::Selection => {
+                EditorEvent::PreviewFont | EditorEvent::Picture => {
                     this.refresh(window, cx, true);
                 }
                 _ => {}
@@ -163,19 +167,21 @@ impl VideoSubsPart {
         };
         self.blocks
             .iter()
-            .map(|block| {
-                let line = &subtitles.lines[block.shown.line];
-                block
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|&w| line.words[w].text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+            .filter_map(|block| {
+                let line = subtitles.lines.get(block.shown.line)?;
+                Some(
+                    block
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .filter_map(|&w| line.words.get(w).map(|w| w.text.as_str()))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
             })
             .collect()
     }
@@ -206,16 +212,15 @@ impl VideoSubsPart {
     }
 
     /// The font of the subtitles now: the previewed font, else the font of the style.
-    fn font(&self, cx: &App) -> String {
+    fn font<'a>(&self, cx: &'a App) -> &'a str {
         let state = self.state.read(cx);
         state
             .preview_font()
-            .map(str::to_owned)
             .or_else(|| {
                 state
                     .edits()
                     .and_then(|e| e.subtitles.as_ref())
-                    .map(|s| s.style.font.clone())
+                    .map(|s| s.style.font.as_str())
             })
             .unwrap_or_default()
     }
@@ -228,20 +233,28 @@ impl VideoSubsPart {
         font
     }
 
-    /// Measure the lines again when the edits, the font or the size changed.
+    /// Measure the lines again when the edits, the font or the size changed. A frame of the
+    /// player with the same measure allocates nothing.
     fn measure(&mut self, window: &Window, cx: &App) {
         let em = self.em(cx);
         let width = f32::from(self.state.read(cx).picture_size().width);
         let (_, frame_w) = self.frame(cx);
-        let key = MeasureKey {
-            edits: self.edits_version,
-            font: self.font(cx),
-            em,
-            export_w: frame_w as f32 * width,
-        };
-        if self.measured.as_ref().is_some_and(|m| m.key == key) {
+        let export_w = frame_w as f32 * width;
+        let font = self.font(cx);
+        if self.measured.as_ref().is_some_and(|m| {
+            m.key.edits == self.edits_version
+                && m.key.em == em
+                && m.key.export_w == export_w
+                && m.key.font == font
+        }) {
             return;
         }
+        let key = MeasureKey {
+            edits: self.edits_version,
+            font: font.to_owned(),
+            em,
+            export_w,
+        };
         let state = self.state.read(cx);
         let Some(edits) = state.edits() else {
             self.measured = None;
@@ -275,10 +288,15 @@ impl VideoSubsPart {
         };
         let space = measure(" ").max(em * 0.3);
         let mut list = HashMap::new();
+        let mut several = false;
         if let Some(subtitles) = &edits.subtitles {
             let max = WIDTH_LIMIT as f32 * key.export_w;
+            let mut first = None;
             for entry in &placed {
-                let line = &subtitles.lines[entry.line];
+                let Some(line) = subtitles.lines.get(entry.line) else {
+                    continue;
+                };
+                several |= *first.get_or_insert(line.speaker) != line.speaker;
                 let widths: Vec<f32> = line.words.iter().map(|w| measure(&w.text)).collect();
                 let rows = if entry.shared { 1 } else { 2 };
                 let found = pieces(subtitles.style.kind, &widths, space, max, rows);
@@ -291,6 +309,7 @@ impl VideoSubsPart {
             kept,
             pieces: list,
             space,
+            several,
         });
     }
 
@@ -308,22 +327,12 @@ impl VideoSubsPart {
         }
         let ms = state.playhead_ms(cx);
         let shown = shown_at(edits, ms, &measured.placed, &measured.kept);
-        // The placed lines have 2 or more speakers: a group of 1 word in Word pop keeps the
-        // color of its speaker (section 22.8 rule 8).
-        let several = {
-            let mut speakers: Vec<u8> = measured
-                .placed
-                .iter()
-                .map(|p| subtitles.lines[p.line].speaker)
-                .collect();
-            speakers.sort_unstable();
-            speakers.dedup();
-            speakers.len() > 1
-        };
         shown
             .into_iter()
-            .map(|entry| {
-                let line = &subtitles.lines[entry.line];
+            .filter_map(|entry| {
+                // A line of other edits than the measure gives no block (never an index past
+                // the end of the lines).
+                let line = subtitles.lines.get(entry.line)?;
                 let list = measured
                     .pieces
                     .get(&entry.line)
@@ -331,7 +340,7 @@ impl VideoSubsPart {
                     .unwrap_or_default();
                 let rows = piece_at(line, list, ms).to_vec();
                 let words: usize = rows.iter().map(Vec::len).sum();
-                let highlight = if several && words == 1 {
+                let highlight = if measured.several && words == 1 {
                     entry.color.clone()
                 } else {
                     entry
@@ -342,12 +351,12 @@ impl VideoSubsPart {
                 let now = (subtitles.style.kind == SubtitleKind::Pop)
                     .then_some(entry.current_word)
                     .flatten();
-                Block {
+                Some(Block {
                     shown: entry,
                     rows,
                     now,
                     highlight,
-                }
+                })
             })
             .collect()
     }
@@ -385,13 +394,25 @@ impl VideoSubsPart {
             })
     }
 
-    /// The arrow keys move the position: 1% a step, 10% with Shift.
-    fn on_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// The keys of the focused block: the arrow keys move the position, 1% a step and 10% with
+    /// Shift; Space plays and Enter types the selected line, as from the editor
+    /// (`VideoSubs.svelte` lets them reach the window).
+    fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (dx, dy) = match key(event) {
             Some("left") => (-1.0, 0.0),
             Some("right") => (1.0, 0.0),
             Some("up") => (0.0, -1.0),
             Some("down") => (0.0, 1.0),
+            Some("space") if !event.keystroke.modifiers.modified() => {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(TogglePlay), cx);
+                return;
+            }
+            Some("enter") if !event.keystroke.modifiers.modified() => {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(EditLine), cx);
+                return;
+            }
             _ => return,
         };
         cx.stop_propagation();
@@ -427,6 +448,13 @@ impl VideoSubsPart {
                             let Some(drag) = this.drag else {
                                 return;
                             };
+                            // The button is up: a release that this part did not see (a press
+                            // and a release in 1 frame, Alt+Tab) ends the drag.
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                this.drag = None;
+                                cx.notify();
+                                return;
+                            }
                             let dx =
                                 f64::from(f32::from(event.position.x - drag.from.x) / export_w);
                             let dy = f64::from(f32::from(event.position.y - drag.from.y) / height);
@@ -493,6 +521,8 @@ impl Render for VideoSubsPart {
         let blocks: Vec<_> = self
             .blocks
             .iter()
+            // `blocks_now` of this draw gave only lines of these edits.
+            .filter(|block| block.shown.line < subtitles.lines.len())
             .map(|block| {
                 let index = block.shown.line;
                 let line = &subtitles.lines[index];
@@ -531,7 +561,7 @@ impl Render for VideoSubsPart {
                 // 1 layer of the rows: the edge layers first, then the text.
                 let layer = |dx: f32, dy: f32, edge_layer: bool, id: &str| {
                     let rows = block.rows.iter().enumerate().map(|(r, row)| {
-                        let words = row.iter().map(|&w| {
+                        let words = row.iter().filter_map(|&w| {
                             let word_color = if edge_layer {
                                 edge
                             } else if Some(w) == block.now {
@@ -539,9 +569,8 @@ impl Render for VideoSubsPart {
                             } else {
                                 color
                             };
-                            div()
-                                .text_color(word_color)
-                                .child(line.words[w].text.clone())
+                            let word = line.words.get(w)?;
+                            Some(div().text_color(word_color).child(word.text.clone()))
                         });
                         div()
                             .id(SharedString::from(format!("{id}-row-{r}")))

@@ -11,6 +11,7 @@
 //! is 1 commit, so 1 undo step. This part runs the orders of the keys `SplitLine` (Shift+Enter),
 //! `JoinLine` (J), `HideSpeaker` (H, Shift+H) and `MoveLine` (1 to 7).
 
+use std::path::Path;
 use std::rc::Rc;
 
 use fn8_types::edit::{ClipEdits, SubtitleLine, Subtitles};
@@ -29,7 +30,7 @@ use super::{EditorEvent, EditorOrder, EditorPart, EditorState, Selection, Speake
 use crate::icons::IconName;
 use crate::kit::{Button, Help, Segment, Segmented, StyleExt as _, data};
 use crate::model::{AppModel, PartKind, Snack, SnackAction};
-use crate::shell::AppView;
+use crate::shell::{AppView, Route};
 use crate::theme::{font, size, theme};
 
 /// The help of the cells of the speakers.
@@ -37,11 +38,20 @@ pub const TIP_SPEAKER_KEYS: &str =
     "A key from 1 to 7 moves the selected line to that speaker, and New adds a speaker.";
 
 /// `subtitles.own_name`: the name of speaker 1 of the `Mic` track.
-pub fn own_name(model: &Entity<AppModel>, cx: &App) -> String {
+pub(super) fn own_name(model: &Entity<AppModel>, cx: &App) -> String {
     model
         .read(cx)
         .config(cx)
         .map_or_else(|| "You".to_owned(), |c| c.subtitles.own_name.clone())
+}
+
+/// The editor shows the clip at `path` now: the route of the window is the editor of that
+/// clip. The shell keeps the views of the editor after the user leaves it, so an observer, a
+/// task or a reply of a part acts only while this is true.
+// CCR 5: `AppModel::editor_clip(&self) -> Option<&Path>` (the field that `set_editor_clip`
+// writes) gives the same answer with no read of the app view.
+pub(super) fn shows(app: &Entity<AppView>, path: &Path, cx: &App) -> bool {
+    matches!(app.read(cx).route(), Route::Editor { path: shown } if shown == path)
 }
 
 /// The subtitles of the edits.
@@ -82,8 +92,9 @@ pub fn label_of(subtitles: Option<&Subtitles>, number: u8, own_name: &str) -> St
 
 /// Select subtitle line `index` (`selectLine`, spec section 18.9): the playhead moves to its
 /// start when it is outside the line, and a line that the filter does not show sets the
-/// filter to `All` (spec section 22.12 rule 5). The chosen speaker ends.
-pub fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
+/// filter to `All` (spec section 22.12 rule 5). The chosen speaker ends, and so do the typing
+/// of a text item and of another line (the tab `Subtitles` removes a typed line with no words).
+pub(super) fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
     state.update(cx, |state, cx| {
         let Some(line) = subtitles_of(state)
             .and_then(|s| s.lines.get(index))
@@ -104,8 +115,12 @@ pub fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
 }
 
 /// A click on the name of a speaker (spec section 22.6): the speaker is the current speaker,
-/// and no line is selected (`chooseSpeaker`).
-pub fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
+/// and no line is selected (`chooseSpeaker`); the typing of a line ends.
+#[expect(
+    dead_code,
+    reason = "the call of a lane name in `timeline.rs` replaces its copy at the join (CCR 12 of WP-GP6)"
+)]
+pub(super) fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.select(Selection::None, cx);
         state.choose_speaker(Some(number), cx);
@@ -113,9 +128,10 @@ pub fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
 }
 
 /// One change of the speakers (`changeSpeakers`, the command `edit_speakers`): the engine gives
-/// the new edits and the line to select, and the state commits them as 1 undo step. An answer
-/// for edits that changed in the meantime is dropped (`None`).
-pub fn change_speakers(
+/// the new edits and the line to select, and the state commits them as 1 undo step (`key`:
+/// changes with the same key in a short time make 1 step). An answer for edits that changed in
+/// the meantime (another edit, another clip) is dropped (`None`).
+pub(super) fn change_speakers(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
     change: SpeakerChange,
@@ -152,19 +168,21 @@ pub fn change_speakers(
     })
 }
 
-/// The key or the cell of a speaker (`moveLineTo`, spec section 22.7): the selected line goes
-/// to speaker `number`. The first free number makes a new speaker; the number of its own
-/// speaker makes the line sure; another number does nothing. The line stays selected; with a
-/// filter of another speaker, the next line of the list is selected.
-pub fn move_line_to(
+/// The key or the cell of a speaker, or the drop of a bar in a speaker lane (`moveLineTo`, spec
+/// section 22.7): line `index` (`None`: the selected line) goes to speaker `number`. The first
+/// free number makes a new speaker; the number of its own speaker makes the line sure; another
+/// number does nothing. The moved line is selected; with a filter of another speaker, the next
+/// line of the list is selected.
+pub(super) fn move_line_to(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
+    index: Option<usize>,
     number: u8,
     cx: &mut App,
 ) {
     let (index, filter, next) = {
         let state = state.read(cx);
-        let Some(index) = selected_line(state) else {
+        let Some(index) = index.or_else(|| selected_line(state)) else {
             return;
         };
         let Some(subtitles) = subtitles_of(state) else {
@@ -412,10 +430,10 @@ pub fn merge_speakers(
 }
 
 /// The end of the typing of the name of speaker `number` (`endRename`, spec section 22.6): a
-/// voice of the list (`voice`), a typed name, or Esc (both `None`). The owner's name is
-/// `subtitles.own_name`: the engine writes the config, so the model reads it again. The voices
-/// are read again after a change.
-pub fn end_rename(
+/// voice of the list (`voice`), a typed name, or Esc (both `None`), in the panel or in a lane.
+/// The owner's name is `subtitles.own_name`: the engine writes the config, so the model reads
+/// it again. The voices are read again after a change.
+pub(super) fn end_rename(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
     number: u8,
@@ -440,7 +458,7 @@ pub fn end_rename(
             if name.trim() == speaker.label(&own) {
                 return;
             }
-            let owner = speaker.number == 1 && speaker.source == fn8_types::edit::VoiceTrack::Mic;
+            let owner = speaker.is_owner();
             (
                 SpeakerChange::Rename {
                     speaker: number,
@@ -465,8 +483,8 @@ pub fn end_rename(
     .detach();
 }
 
-/// Read the voices that fn8 remembers into the state (the workspace opens).
-pub fn read_voices(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) {
+/// Read the voices that fn8 remembers into the state (the workspace opens; a name changed).
+pub(super) fn read_voices(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) {
     let task = model.read(cx).call(cx, |app| app.list_voices());
     let state = state.clone();
     cx.spawn(async move |cx| {
@@ -517,11 +535,41 @@ fn free_number(edits: Option<&ClipEdits>) -> Option<u8> {
         .and_then(fn8_subtitles::speakers::first_free)
 }
 
+/// `Split` can split the selected line: before the word of the caret while the user types,
+/// else at the playhead (`canSplit` of `Editor.svelte`).
+fn split_ready(state: &EditorState, cx: &App) -> bool {
+    selected(state).is_some_and(|line| {
+        let word = if state.editing() {
+            state.caret_word()
+        } else {
+            split_word_at(line, state.playhead_ms(cx))
+        };
+        can_split_at(line, word)
+    })
+}
+
+/// `Split` and Shift+Enter: the selected line splits before the word of the caret while the
+/// user types (the typing goes on in the new line), else at the playhead. Each value is read
+/// at the press.
+fn split_now(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) {
+    let typing = state.read(cx).editing();
+    let at = if typing {
+        state.read(cx).caret_word()
+    } else {
+        None
+    };
+    split_selected_line(model, state, at, typing, cx);
+}
+
 /// The part of the editor for the tools row `Line`.
 pub struct SpeakersPart {
     model: Entity<AppModel>,
     _app: Entity<AppView>,
     state: Entity<EditorState>,
+    /// `Split` is on: the playhead moves it, so the row draws again only when it changes.
+    can_split: bool,
+    /// The count of the frames that the row drew (a test reads it).
+    draws: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -533,9 +581,9 @@ impl EditorPart for SpeakersPart {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let playhead = state.read(cx).playhead().clone();
         let subscriptions = vec![
-            // The row draws again for a change of what it shows; the playhead only moves the
-            // place of `Split` at the playhead, which a press reads when it comes.
+            // The row draws again for a change of what it shows.
             cx.subscribe(&state, |this, _, event, cx| match event {
                 EditorEvent::Order(order) => this.order(*order, cx),
                 EditorEvent::Edits
@@ -547,28 +595,43 @@ impl EditorPart for SpeakersPart {
                 | EditorEvent::Clip => cx.notify(),
                 _ => {}
             }),
+            // A frame of the player moves the place of `Split`: the row draws again only when
+            // `Split` turns on or off.
+            cx.observe(&playhead, |this, _, cx| {
+                let state = this.state.read(cx);
+                if !state.in_workspace() {
+                    return;
+                }
+                let ready = split_ready(state, cx);
+                if ready != this.can_split {
+                    this.can_split = ready;
+                    cx.notify();
+                }
+            }),
             AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
         ];
         Self {
             model,
             _app: app,
             state,
+            can_split: false,
+            draws: 0,
             _subscriptions: subscriptions,
         }
     }
 }
 
 impl SpeakersPart {
+    /// The count of the frames that the row drew.
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
     /// An order of a key of the editor (`onWindowKey` of `Editor.svelte`).
     fn order(&mut self, order: EditorOrder, cx: &mut Context<Self>) {
         let (model, state) = (self.model.clone(), self.state.clone());
         match order {
-            EditorOrder::SplitLine => {
-                let s = state.read(cx);
-                let at = if s.editing() { s.caret_word() } else { None };
-                let typing = s.editing();
-                split_selected_line(&model, &state, at, typing, cx);
-            }
+            EditorOrder::SplitLine => split_now(&model, &state, cx),
             EditorOrder::JoinLine => {
                 if let Some(index) = selected_line(state.read(cx)) {
                     join_line(&state, index, cx);
@@ -581,26 +644,39 @@ impl SpeakersPart {
             // In the tab Subtitles the keys 1 to 7 are the speakers, also with no subtitles:
             // then they do nothing (spec section 22.14 rule 1).
             EditorOrder::MoveLine(number) if state.read(cx).in_workspace() => {
-                move_line_to(&model, &state, number, cx);
+                move_line_to(&model, &state, None, number, cx);
             }
-            _ => {}
+            // The orders of the tab `Export` (WP-GP7) and `StartSubtitles`, which the tab
+            // `Subtitles` runs.
+            EditorOrder::Save
+            | EditorOrder::SaveAsNew
+            | EditorOrder::Copy
+            | EditorOrder::Keep
+            | EditorOrder::Target(_)
+            | EditorOrder::StartSubtitles
+            | EditorOrder::HideSpeaker { .. }
+            | EditorOrder::MoveLine(_) => {}
         }
     }
 }
 
 impl Render for SpeakersPart {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         let c = theme(cx).colors;
         let own = own_name(&self.model, cx);
+        let can_split = split_ready(self.state.read(cx), cx);
+        self.can_split = can_split;
         let state = self.state.read(cx);
+        // The root fills the box of its cache: the whole width, 1 row of controls.
         let row = div()
             .id("tools-line")
             .role(Role::Toolbar)
             .aria_label("Line")
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(size::SPACE_2))
+            .w_full()
             .h(px(size::CONTROL_HEIGHT))
             .whitespace_nowrap();
         if !state.in_workspace() {
@@ -609,17 +685,6 @@ impl Render for SpeakersPart {
         let subtitles = subtitles_of(state);
         let line = selected(state).cloned();
         let index = selected_line(state);
-        let editing = state.editing();
-        let split_word = line.as_ref().and_then(|line| {
-            if editing {
-                state.caret_word()
-            } else {
-                split_word_at(line, state.playhead_ms(cx))
-            }
-        });
-        let can_split = line
-            .as_ref()
-            .is_some_and(|line| can_split_at(line, split_word));
         let can_join = index.is_some_and(|i| next_of_speaker(subtitles, i).is_some());
         let free = free_number(state.edits());
         let can_undo = state.can_undo();
@@ -645,7 +710,7 @@ impl Render for SpeakersPart {
         let split = {
             let (model, state) = (model.clone(), state.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                split_selected_line(&model, &state, split_word, editing, cx);
+                split_now(&model, &state, cx);
             }
         };
         let join = {
@@ -665,7 +730,7 @@ impl Render for SpeakersPart {
         let to = {
             let (model, state) = (model.clone(), state.clone());
             move |number: &u8, _: &mut Window, cx: &mut App| {
-                move_line_to(&model, &state, *number, cx);
+                move_line_to(&model, &state, None, *number, cx);
             }
         };
         let new = {
@@ -682,18 +747,28 @@ impl Render for SpeakersPart {
             None => "A clip has 7 speakers at most".into(),
         };
         row.child(
-            Button::new("line-split", "Split")
-                .hint("Shift+Enter")
-                .title("Split this line at the caret (Shift+Enter)")
-                .disabled(!can_split)
-                .on_click(split),
-        )
-        .child(
-            Button::new("line-join", "Join")
-                .hint("J")
-                .title("Join with the next line of this speaker (J)")
-                .disabled(!can_join)
-                .on_click(join),
+            // `Split` and `Join` take no focus at a press (`onpointerdown={preventDefault}`,
+            // `Editor.svelte` lines 1905 and 1913): a typed line keeps its typing (spec
+            // section 18.9 rule 2), so `Split` splits at the caret.
+            div()
+                .flex()
+                .items_center()
+                .gap(px(size::SPACE_2))
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                .child(
+                    Button::new("line-split", "Split")
+                        .hint("Shift+Enter")
+                        .title("Split this line at the caret (Shift+Enter)")
+                        .disabled(!can_split)
+                        .on_click(split),
+                )
+                .child(
+                    Button::new("line-join", "Join")
+                        .hint("J")
+                        .title("Join with the next line of this speaker (J)")
+                        .disabled(!can_join)
+                        .on_click(join),
+                ),
         )
         .child(
             Button::new("line-remove", "Remove")
