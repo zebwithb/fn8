@@ -158,14 +158,12 @@ pub fn order_jobs<'a>(
         jobs.iter()
             .filter(|job| matches!(job.state, ExportState::Running { .. })),
     );
-    ordered.extend(
-        jobs.iter()
-            .filter(|job| matches!(job.state, ExportState::Queued) && job.kind != JobKind::AutoSubtitles),
-    );
-    ordered.extend(
-        jobs.iter()
-            .filter(|job| matches!(job.state, ExportState::Queued) && job.kind == JobKind::AutoSubtitles),
-    );
+    ordered.extend(jobs.iter().filter(|job| {
+        matches!(job.state, ExportState::Queued) && job.kind != JobKind::AutoSubtitles
+    }));
+    ordered.extend(jobs.iter().filter(|job| {
+        matches!(job.state, ExportState::Queued) && job.kind == JobKind::AutoSubtitles
+    }));
     let open_count = ordered.len();
     ordered.extend(
         jobs.iter()
@@ -255,12 +253,7 @@ impl JobRowView {
     }
 
     /// Update the row data; notify only when the visible data or motion changed.
-    fn update_row(
-        &mut self,
-        next: RowData,
-        move_dy: Option<f32>,
-        cx: &mut Context<Self>,
-    ) {
+    fn update_row(&mut self, next: RowData, move_dy: Option<f32>, cx: &mut Context<Self>) {
         let mut changed = false;
         if self.data != next {
             self.data = next;
@@ -294,34 +287,50 @@ impl JobRowView {
         let popup = self.popup.clone();
         if plain && key == "down" {
             cx.stop_propagation();
-            popup
-                .update(cx, |popup, cx| popup.move_active(1, window, cx))
-                .ok();
+            window.defer(cx, move |window, cx| {
+                popup
+                    .update(cx, |popup, cx| popup.move_active(1, window, cx))
+                    .ok();
+            });
         } else if plain && key == "up" {
             cx.stop_propagation();
-            popup
-                .update(cx, |popup, cx| popup.move_active(-1, window, cx))
-                .ok();
+            window.defer(cx, move |window, cx| {
+                popup
+                    .update(cx, |popup, cx| popup.move_active(-1, window, cx))
+                    .ok();
+            });
         } else if plain && key == "enter" && self.focus.is_focused(window) {
             // Enter opens the clip only when the row itself has focus, not a child button.
             cx.stop_propagation();
-            popup
-                .update(cx, |popup, cx| popup.open_job(id, window, cx))
-                .ok();
+            window.defer(cx, move |window, cx| {
+                popup
+                    .update(cx, |popup, cx| popup.open_job(id, window, cx))
+                    .ok();
+            });
         } else if mods.control && !mods.alt && !mods.platform && !mods.shift && key == "c" {
             cx.stop_propagation();
-            popup.update(cx, |popup, cx| popup.copy_job(id, cx)).ok();
+            window.defer(cx, move |_, cx| {
+                popup.update(cx, |popup, cx| popup.copy_job(id, cx)).ok();
+            });
         } else if plain && key == "o" {
             cx.stop_propagation();
-            popup.update(cx, |popup, cx| popup.open_job_folder(id, cx)).ok();
+            window.defer(cx, move |_, cx| {
+                popup
+                    .update(cx, |popup, cx| popup.open_job_folder(id, cx))
+                    .ok();
+            });
         } else if plain && key == "r" {
             cx.stop_propagation();
-            popup
-                .update(cx, |popup, cx| popup.retry_job(id, window, cx))
-                .ok();
+            window.defer(cx, move |window, cx| {
+                popup
+                    .update(cx, |popup, cx| popup.retry_job(id, window, cx))
+                    .ok();
+            });
         } else if plain && key == "delete" {
             cx.stop_propagation();
-            popup.update(cx, |popup, cx| popup.cancel_job(id, cx)).ok();
+            window.defer(cx, move |_, cx| {
+                popup.update(cx, |popup, cx| popup.cancel_job(id, cx)).ok();
+            });
         }
     }
 
@@ -522,16 +531,11 @@ impl JobRowView {
                     "Subtitles progress"
                 };
                 end = end
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(ProgressBar::new(
-                                format!("job-{id}-progress"),
-                                progress_name,
-                                f64::from(percent),
-                            )),
-                    )
+                    .child(div().flex_1().min_w_0().child(ProgressBar::new(
+                        format!("job-{id}-progress"),
+                        progress_name,
+                        f64::from(percent),
+                    )))
                     .child(
                         div()
                             .flex()
@@ -600,7 +604,9 @@ impl JobRowView {
                             .ok();
                     });
                 end = end
-                    .child(SizeBadge::new(format!("job-{id}-size"), badge_text, over).edited(edited))
+                    .child(
+                        SizeBadge::new(format!("job-{id}-size"), badge_text, over).edited(edited),
+                    )
                     .child(copy_btn)
                     .child(folder_btn);
             }
@@ -1096,7 +1102,12 @@ impl QueuePopup {
     }
 
     fn job_by_id(&self, id: u64, cx: &App) -> Option<QueuedExport> {
-        self.rows.get(&id).map(|row| row.read(cx).data.job.clone())
+        self.model
+            .read(cx)
+            .jobs(cx)
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
     }
 
     fn open_job(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1113,8 +1124,9 @@ impl QueuePopup {
                 model.toggle_queue(cx);
             }
         });
-        self.app
-            .update(cx, |app, cx| app.navigate(Route::Editor { path }, window, cx));
+        self.app.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path }, window, cx)
+        });
     }
 
     fn copy_job(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -1125,17 +1137,14 @@ impl QueuePopup {
             return;
         };
         let path = clip.meta.path;
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.copy_to_clipboard(std::slice::from_ref(&path)));
+        let task = self.model.read(cx).call(cx, move |app| {
+            app.copy_to_clipboard(std::slice::from_ref(&path))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |popup, cx| match result {
                 Ok(()) => popup.mark_copied(id, cx),
-                Err(error) => popup
-                    .model
-                    .update(cx, |model, cx| model.fail(&error, cx)),
+                Err(error) => popup.model.update(cx, |model, cx| model.fail(&error, cx)),
             })
             .ok();
         })
@@ -1358,7 +1367,8 @@ impl Render for QueuePopup {
         } else {
             0.0
         };
-        let max_list_h = (max_popup_h - HEAD_HEIGHT - size::LINE * 2.0 - waiting_space).max(ROW_HEIGHT);
+        let max_list_h =
+            (max_popup_h - HEAD_HEIGHT - size::LINE * 2.0 - waiting_space).max(ROW_HEIGHT);
 
         let wait_help: AnyElement = if open {
             Help::new("queue-wait-help", "Wait for game", TIP_WAIT_FOR_GAME)
@@ -1463,7 +1473,12 @@ impl Render for QueuePopup {
                 .filter_map(|id| self.rows.get(id))
                 .map(|row| {
                     AnyView::from(row.clone())
-                        .cached(StyleRefinement::default().flex_none().w_full().h(px(ROW_HEIGHT)))
+                        .cached(
+                            StyleRefinement::default()
+                                .flex_none()
+                                .w_full()
+                                .h(px(ROW_HEIGHT)),
+                        )
                         .into_any_element()
                 })
                 .collect();
@@ -1490,7 +1505,11 @@ impl Render for QueuePopup {
                         .flex_none()
                         .w_full()
                         .h(px(max_list_h))
-                        .child(ScrollArea::new("queue-scroll").track(&self.scroll).child(list))
+                        .child(
+                            ScrollArea::new("queue-scroll")
+                                .track(&self.scroll)
+                                .child(list),
+                        )
                         .into_any_element()
                 } else {
                     div()
@@ -1507,8 +1526,8 @@ impl Render for QueuePopup {
         };
 
         div()
-            .id("queue")
-            .debug_selector(|| "queue".into())
+            .id("queue-popup")
+            .debug_selector(|| "queue-popup".into())
             .role(Role::Dialog)
             .aria_label("Queue")
             .when(open, |el| {
