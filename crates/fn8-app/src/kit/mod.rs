@@ -46,8 +46,9 @@
 //! - [`text`], [`data`]: a visible text. `data` marks a name, a number or a path (the check of
 //!   the words skips it). [`StyleExt::type_style`]: a step of the type scale.
 //! - [`Button`], [`IconButton`], [`Icon`], [`Help`], [`Switch`], [`Segmented`], [`Select`],
-//!   [`Menu`] with [`MenuButton`], [`Slider`], [`TextInput`], [`ScrollArea`], [`ListTabs`],
-//!   [`SnackbarView`], [`InfoBar`], [`SizeBadge`], [`Mark`], [`KeysList`], [`KindTag`].
+//!   [`Menu`] with [`MenuButton`] and [`MenuHandle`], [`Slider`], [`TextInput`],
+//!   [`ScrollArea`], [`ListTabs`], [`PanelTabs`], [`SnackbarView`], [`InfoBar`], [`SizeBadge`],
+//!   [`Mark`], [`KeysList`], [`KindTag`].
 //! - [`VirtualGrid`], [`Thumb`], [`ThumbCache`]: a grid with sections that draws only the rows
 //!   in view, and the thumbnail pictures in a cache that follows the visible cards.
 //! - The modules that the screen packages fill: [`card`] (WP-GP5), [`wheel`] (WP-GP8),
@@ -66,6 +67,7 @@ mod scroll;
 mod select;
 mod slider;
 mod switch;
+mod tabs;
 
 pub mod bars;
 pub mod card;
@@ -80,7 +82,9 @@ pub mod speaker_name;
 pub mod update_bar;
 pub mod wheel;
 
-pub use button::{Button, ButtonKind, ButtonSize, Icon, IconButton};
+pub use button::{
+    BUSY_DESCRIPTION, Button, ButtonKind, ButtonSize, COMPACT_HEIGHT, Icon, IconButton,
+};
 pub(crate) use button::{tip_view, transparent};
 pub use grid::{
     GridHandle, GridSection, THUMB_CACHE_BYTES, THUMB_CACHE_SIZE, Thumb, ThumbCache, VirtualGrid,
@@ -88,14 +92,15 @@ pub use grid::{
 };
 pub use help::{Help, Placement, Tip};
 pub use info::{InfoBar, KeysList, KindTag, Mark, MarkKind, SizeBadge, SnackbarView};
-pub use input::{InputLook, TextInput, TextInputEvent};
-pub use menu::{Menu, MenuButton, MenuItem};
+pub use input::{Backspace, Delete, InputLook, TextInput, TextInputEvent};
+pub use menu::{Menu, MenuButton, MenuHandle, MenuItem};
 pub use motion::motion_on;
 pub(crate) use motion::{animation as motion_animation, duration as motion_duration};
 pub use scroll::ScrollArea;
 pub use select::{ListTabs, Select};
 pub use slider::Slider;
 pub use switch::{Segment, Segmented, Switch};
+pub use tabs::PanelTabs;
 
 use std::sync::Arc;
 

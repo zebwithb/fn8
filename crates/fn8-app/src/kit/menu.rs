@@ -16,10 +16,11 @@ use std::time::Instant;
 
 use fn8_view::motion::MotionToken;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnimationExt as _, App, Bounds, Div, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Toggled, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    Anchor, AnchoredPositionMode, AnimationExt as _, App, AppContext as _, Bounds, Div, ElementId,
+    Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Toggled, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::button::OnClick;
@@ -58,6 +59,8 @@ pub struct MenuItem {
     pub detail: Option<SharedString>,
     /// The user cannot select the item: gray, skipped by the keys.
     pub disabled: bool,
+    /// A tooltip of the item, for example the whole path of a program.
+    pub title: Option<SharedString>,
     /// The action of the item. The menu closes first.
     pub run: Run,
 }
@@ -74,6 +77,7 @@ impl MenuItem {
             checked: None,
             detail: None,
             disabled: false,
+            title: None,
             run: Rc::new(run),
         }
     }
@@ -101,6 +105,12 @@ impl MenuItem {
         self.disabled = disabled;
         self
     }
+
+    /// A tooltip of the item (the whole path of a program of `Add game`).
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
 }
 
 /// The open state of a menu: whether it shows, the item with the focus, and the bounds of its
@@ -121,6 +131,9 @@ pub(crate) struct MenuState {
     pub(crate) asked: bool,
     /// A picture opened the menu by force once ([`super::Select::open`]).
     pub(crate) forced: bool,
+    /// Code opened the menu ([`MenuHandle::open`]): the next frame puts the focus on the
+    /// first item of the items of that frame.
+    pub(crate) reset: bool,
 }
 
 impl MenuState {
@@ -174,6 +187,10 @@ pub(crate) fn open_menu(
     window.focus(menu_focus, cx);
 }
 
+/// A close callback: `true` after an item ran, `false` after Esc, Tab, a press outside or a
+/// click on the opener.
+pub(crate) type OnClose = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 /// The ways to the opener and the preview that a close needs.
 #[derive(Clone)]
 pub(crate) struct Closer {
@@ -181,14 +198,52 @@ pub(crate) struct Closer {
     pub(crate) menu_focus: FocusHandle,
     pub(crate) opener: FocusHandle,
     pub(crate) on_active: Option<OnActive>,
+    pub(crate) on_close: Option<OnClose>,
 }
 
 impl Closer {
+    /// The ways of a menu with no preview and no close callback.
+    pub(crate) fn new(
+        state: Entity<MenuState>,
+        menu_focus: FocusHandle,
+        opener: FocusHandle,
+    ) -> Self {
+        Self {
+            state,
+            menu_focus,
+            opener,
+            on_active: None,
+            on_close: None,
+        }
+    }
+
     /// Close the menu, end a preview, and give the focus back to the opener when the focus is
-    /// still in the menu (a press outside can put it on another control).
+    /// still in the menu (a press outside can put it on another control). The close callback
+    /// hears `false`.
     pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
+        if self.shut(window, cx)
+            && let Some(on_close) = self.on_close.as_ref()
+        {
+            on_close(false, window, cx);
+        }
+    }
+
+    /// Close the menu and run the action of an item. The close callback hears `true`, unless
+    /// the action opened the menu again (`Merge into` shows its own items in its place).
+    pub(crate) fn run_item(&self, run: &Run, window: &mut Window, cx: &mut App) {
+        self.shut(window, cx);
+        run(window, cx);
+        if !self.state.read(cx).open
+            && let Some(on_close) = self.on_close.as_ref()
+        {
+            on_close(true, window, cx);
+        }
+    }
+
+    /// Close the menu with no callback: `false` when it was closed.
+    fn shut(&self, window: &mut Window, cx: &mut App) -> bool {
         if !self.state.read(cx).open {
-            return;
+            return false;
         }
         let now = cx.background_executor().now();
         self.state.update(cx, |state, cx| {
@@ -203,6 +258,7 @@ impl Closer {
         if window.focused(cx).is_none() || self.menu_focus.contains_focused(window, cx) {
             window.focus(&self.opener, cx);
         }
+        true
     }
 }
 
@@ -398,9 +454,11 @@ impl RenderOnce for Menu {
                                 }
                             })
                             .on_click(move |_, window, cx| {
-                                closer.close(window, cx);
-                                run(window, cx);
+                                closer.run_item(&run, window, cx);
                             })
+                    })
+                    .when_some(item.title.clone().filter(|_| !closing), |el, title| {
+                        el.tooltip(move |_, cx| super::tip_view(title.clone(), cx))
                     })
                     .map(|el| match &item.detail {
                         Some(detail) => el
@@ -470,8 +528,7 @@ impl RenderOnce for Menu {
                                     && !item.disabled
                                 {
                                     let run = item.run.clone();
-                                    key_closer.close(window, cx);
-                                    run(window, cx);
+                                    key_closer.run_item(&run, window, cx);
                                 }
                                 return;
                             }
@@ -590,18 +647,108 @@ pub(crate) fn below(opener: Bounds<Pixels>, end: bool, menu: Menu) -> impl IntoE
     )
 }
 
+/// The open state of a menu that the screen keeps ([`MenuButton::track`]): the screen opens
+/// the menu from code (Shift+F10, the ContextMenu key, a right click on a row, a key such as
+/// `A`), asks whether it is open, and gives the focus to its opener. Create it once, in the
+/// `new` of the view.
+#[derive(Clone)]
+pub struct MenuHandle {
+    state: Entity<MenuState>,
+    opener: FocusHandle,
+    menu_focus: FocusHandle,
+}
+
+impl MenuHandle {
+    /// A closed menu.
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            state: cx.new(|_| MenuState::default()),
+            opener: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
+        }
+    }
+
+    /// Open the menu with the focus on its first item (the checked one, else the first that is
+    /// not disabled) of the items of the next frame. A menu that is open opens again with the
+    /// items of the next frame: an item that replaces the items (`Merge into`) calls it in its
+    /// action. Call it outside a draw (a key, a click, a task).
+    pub fn open(&self, window: &mut Window, cx: &mut App) {
+        let now = cx.background_executor().now();
+        self.state.update(cx, |state, cx| {
+            state.open = true;
+            state.reset = true;
+            state.opener_down = false;
+            state.changed = Some(now);
+            cx.notify();
+        });
+        window.focus(&self.menu_focus, cx);
+    }
+
+    /// [`Self::open`] during a draw: the menu shows in this frame, and the focus moves to it
+    /// after the frame (a focus during a draw does not hold).
+    pub(crate) fn open_in_draw(&self, window: &mut Window, cx: &mut App) {
+        let now = cx.background_executor().now();
+        self.state.update(cx, |state, _| {
+            state.open = true;
+            state.reset = true;
+            state.opener_down = false;
+            state.changed = Some(now);
+        });
+        let focus = self.menu_focus.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
+
+    /// Close the menu from code, with no close callback. The focus goes back to the opener
+    /// when it is in the menu.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        Closer::new(
+            self.state.clone(),
+            self.menu_focus.clone(),
+            self.opener.clone(),
+        )
+        .shut(window, cx);
+    }
+
+    /// The menu is open (its close motion does not count).
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.state.read(cx).open
+    }
+
+    /// The focus handle of the opener (the `...`, the word button or the select).
+    pub fn opener(&self) -> &FocusHandle {
+        &self.opener
+    }
+}
+
+/// The opener of a [`MenuButton`].
+enum Opener {
+    /// The `...` button (`.icon-btn`), or with `cell` the `...` of a card (`.thumb-cell`).
+    Icon { cell: bool },
+    /// A select (`.select`) that shows this value.
+    Select(SharedString),
+    /// A button with words (`Add game`).
+    Word(Box<super::Button>),
+}
+
 /// The `...` button of a card or a toolbar, with its menu; or, with [`MenuButton::select`], a
 /// button with the look of a select whose menu has separators, data with a detail and
-/// disabled items (Settings > Clip > GPU, `Settings.svelte` lines 805 to 824).
+/// disabled items (Settings > Clip > GPU, `Settings.svelte` lines 805 to 824); or, with
+/// [`MenuButton::word`], a button with words (`Add game` of Settings > Games).
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
     aria: SharedString,
+    menu_name: Option<SharedString>,
     items: Vec<Option<MenuItem>>,
     icon: IconName,
     end: bool,
     disabled: bool,
-    select: Option<SharedString>,
+    opener: Opener,
+    handle: Option<MenuHandle>,
+    on_close: Option<OnClose>,
+    on_toggle: Option<OnClose>,
+    open_with: Option<Run>,
+    tab_stop: bool,
 }
 
 impl MenuButton {
@@ -614,11 +761,17 @@ impl MenuButton {
         Self {
             id: id.into(),
             aria: aria.into(),
+            menu_name: None,
             items,
             icon: IconName::More,
             end: false,
             disabled: false,
-            select: None,
+            opener: Opener::Icon { cell: false },
+            handle: None,
+            on_close: None,
+            on_toggle: None,
+            open_with: None,
+            tab_stop: true,
         }
     }
 
@@ -639,35 +792,132 @@ impl MenuButton {
     /// their check marks, details, separators and disabled state. The menu opens above the
     /// button when the window has no room below it.
     pub fn select(mut self, value: impl Into<SharedString>) -> Self {
-        self.select = Some(value.into());
+        self.opener = Opener::Select(value.into());
+        self
+    }
+
+    /// The opener is `button`, a button with words (`Add game` with its symbol, its hint and
+    /// its tooltip). The menu sets its focus handle, `aria-expanded`, the pressed look while
+    /// the menu is open, and its click, which opens or closes the menu; a click of the button
+    /// itself is replaced. The name of the menu is the name `aria` of [`MenuButton::new`].
+    pub fn word(mut self, button: super::Button) -> Self {
+        self.opener = Opener::Word(Box::new(button));
+        self
+    }
+
+    /// The `...` has the look of a cell on a picture (`.thumb-cell`: 22 px, the scrim fill,
+    /// no frame): the `...` of a Library card.
+    pub fn cell(mut self) -> Self {
+        if let Opener::Icon { .. } = self.opener {
+            self.opener = Opener::Icon { cell: true };
+        }
+        self
+    }
+
+    /// The name of the menu for a screen reader when it is not the name of the button (the
+    /// menu of `More` of a speaker is `Speaker 2: Mira`, then `Merge into`).
+    pub fn menu_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.menu_name = Some(name.into());
+        self
+    }
+
+    /// The open state lives in `handle`, which the screen keeps: it opens the menu from code
+    /// ([`MenuHandle::open`]) and reads [`MenuHandle::is_open`]. The items may change while
+    /// the menu is open: each frame shows the items of that frame.
+    pub fn track(mut self, handle: &MenuHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Called once after each close of the menu: `true` after an item ran (unless the item
+    /// opened the menu again), `false` after Esc, Tab, a press outside or a click on the
+    /// opener. A close by code ([`MenuHandle::close`]) calls nothing. The focus is on the
+    /// opener then (after a press outside: where the press put it).
+    pub fn on_close(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(Rc::new(f));
+        self
+    }
+
+    /// A click on the closed opener calls `f` in place of opening the menu: the screen reads
+    /// its items first (the programs of `Add game`) and then opens it with
+    /// [`MenuHandle::open`]. A click on the open opener still closes it.
+    pub fn open_with(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.open_with = Some(Rc::new(f));
+        self
+    }
+
+    /// `false`: the opener takes no Tab stop (`tabindex="-1"`); its click stays.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+
+    /// After each click on the opener: `true` when it opened the menu, `false` when it closed
+    /// it ([`super::wheel::OpenMenu`]).
+    pub(crate) fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Rc::new(f));
         self
     }
 }
 
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
-            MenuState::default()
-        });
         let button_id = child_id(&self.id, "button");
-        let opener = use_focus(&button_id, window, cx);
-        let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
-        let closer = Closer {
-            state: state.clone(),
-            menu_focus,
-            opener: opener.clone(),
-            on_active: None,
+        let (state, opener, menu_focus) = match self.handle.as_ref() {
+            Some(handle) => (
+                handle.state.clone(),
+                handle.opener.clone(),
+                handle.menu_focus.clone(),
+            ),
+            None => (
+                window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
+                    MenuState::default()
+                }),
+                use_focus(&button_id, window, cx),
+                use_focus(&child_id(&self.id, "menu"), window, cx),
+            ),
         };
+        if self.handle.is_some() {
+            // A handle of the screen is no keyed state: the view that draws the menu draws
+            // again at each change of it (an open from code, a close).
+            let watched = state.clone();
+            window.use_keyed_state(child_id(&self.id, "menu-watch"), cx, move |window, cx| {
+                let view = window.current_view();
+                App::observe(cx, &watched, move |_, cx| cx.notify(view))
+            });
+        }
+        let mut closer = Closer::new(state.clone(), menu_focus, opener.clone());
+        closer.on_close = self.on_close.clone();
+        let first = first_active(&self.items);
+        // Code opened the menu, or its items changed under it: the focus goes to the first
+        // item of the items of this frame.
+        let count = self.items.len();
+        if state.read(cx).reset || (state.read(cx).open && state.read(cx).active >= count) {
+            state.update(cx, |state, _| {
+                state.reset = false;
+                state.active = first;
+                state.scroll.scroll_to_item(first);
+            });
+        }
         let open = state.read(cx).open && !self.disabled;
         let shown = open || state.read(cx).closing(cx);
-        let first = first_active(&self.items);
         let click_closer = closer.clone();
+        let open_with = self.open_with.clone();
+        let on_toggle = self.on_toggle.clone();
         let on_click: OnClick = Rc::new(move |_, window, cx| {
-            toggle_menu(&click_closer, first, window, cx);
+            let opening = !click_closer.state.read(cx).open;
+            match open_with.as_ref() {
+                Some(open_with) if opening => open_with(window, cx),
+                _ => toggle_menu(&click_closer, first, window, cx),
+            }
+            if let Some(on_toggle) = on_toggle.as_ref() {
+                on_toggle(opening, window, cx);
+            }
         });
         let opener_bounds = opener_place(&state, shown, window, cx);
-        let select = self.select.clone().map(|value| {
-            super::select::select_button(
+        let menu_name = self.menu_name.clone().unwrap_or_else(|| self.aria.clone());
+        let button = match self.opener {
+            Opener::Select(value) => super::select::select_button(
                 &self.id,
                 self.aria.clone(),
                 value,
@@ -675,29 +925,32 @@ impl RenderOnce for MenuButton {
                 self.disabled,
                 super::Look::Rest,
                 &opener,
+                self.tab_stop,
                 &closer,
                 first,
                 window,
                 cx,
             )
-        });
-        let menu = shown.then(|| {
-            Menu::new(
-                child_id(&self.id, "menu"),
-                self.aria.clone(),
-                self.items,
-                closer,
-            )
-        });
-        let button = match select {
-            Some(select) => select.into_any_element(),
-            None => IconButton::new(button_id, self.icon, self.aria.clone())
+            .into_any_element(),
+            Opener::Word(button) => button
                 .with_focus(opener)
+                .tab_stop(self.tab_stop)
+                .pressed(open)
                 .expanded(open)
                 .disabled(self.disabled)
                 .on_click(move |event, window, cx| on_click(event, window, cx))
                 .into_any_element(),
+            Opener::Icon { cell } => IconButton::new(button_id, self.icon, self.aria.clone())
+                .with_focus(opener)
+                .tab_stop(self.tab_stop)
+                .expanded(open)
+                .disabled(self.disabled)
+                .when(cell, IconButton::cell)
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+                .into_any_element(),
         };
+        let menu =
+            shown.then(|| Menu::new(child_id(&self.id, "menu"), menu_name, self.items, closer));
         opener_area(div().id(self.id.clone()), &state, cx)
             .relative()
             .flex_none()
