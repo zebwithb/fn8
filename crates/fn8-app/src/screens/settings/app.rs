@@ -318,14 +318,17 @@ impl AppSection {
         if let Some(failure) = self.exporter.view().failure.clone() {
             let this = cx.entity();
             rows.push(
-                crate::kit::InfoBar::new("logs-failed", MarkKind::Error, failure.title)
-                    .tip(failure.tip)
-                    .action(
-                        Button::new("logs-retry", "Retry").on_click(move |_, _, cx| {
-                            this.update(cx, |section, cx| section.export(cx));
-                        }),
-                    )
-                    .into_any_element(),
+                spaced_bar(
+                    "logs-failed-box".into(),
+                    crate::kit::InfoBar::new("logs-failed", MarkKind::Error, failure.title)
+                        .tip(failure.tip)
+                        .action(
+                            Button::new("logs-retry", "Retry").on_click(move |_, _, cx| {
+                                this.update(cx, |section, cx| section.export(cx));
+                            }),
+                        ),
+                )
+                .into_any_element(),
             );
         }
         rows
