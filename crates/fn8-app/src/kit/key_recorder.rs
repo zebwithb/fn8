@@ -15,8 +15,10 @@
 //! included). A mouse side button counts anywhere in the window, as in the Svelte recorder.
 //!
 //! The focus leaves the root (a click on another control): the listening ends, because no key
-//! reaches the recorder any more. The window loses the focus: the listening goes on, as in the
-//! Svelte recorder, and the next key after the window is back counts.
+//! reaches the recorder any more. A left press outside the root ends it too: GPUI tells no
+//! focus out when the press is the one that brings the window back (the frame before it was
+//! inactive). The window loses the focus: the listening goes on, as in the Svelte recorder,
+//! and the next key after the window is back counts.
 //!
 //! # The map of the keys
 //!
@@ -34,7 +36,7 @@ use fn8_types::config::{
 };
 use fn8_view::format::held_mods_label;
 use gpui::{
-    App, Context, DispatchPhase, ElementId, EventEmitter, FocusHandle, InteractiveElement as _,
+    Context, DispatchPhase, ElementId, EventEmitter, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     NavigationDirection, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
@@ -51,7 +53,7 @@ pub fn key_vk(key: &str) -> Option<(u16, u8)> {
     if let Some(number) = key.strip_prefix('f')
         && let Ok(n) = number.parse::<u16>()
     {
-        return (1..=24).contains(&n).then_some((0x6F + n, 0));
+        return (1..=24).contains(&n).then(|| (0x6F + n, 0));
     }
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -110,8 +112,8 @@ pub enum KeyRecorderEvent {
     Listening(bool),
     /// The user pressed a new key: the listening ended.
     Picked(KeyChord),
-    /// The user pressed a key that the UI needs (`Esc`, `Enter`, `Space`, `Tab`): its name.
-    /// The recorder keeps listening.
+    /// The user pressed a key that the UI needs (`Enter`, `Space`, `Tab`): its name. The
+    /// recorder keeps listening.
     Reserved(&'static str),
 }
 
@@ -310,15 +312,22 @@ impl Render for KeyRecorder {
             }
             change
         };
-        // A mouse side button anywhere in the window, while the recorder listens (the
-        // capture listener of `KeyRecorder.svelte` on the window).
+        // While the recorder listens, a mouse side button anywhere in the window (the capture
+        // listener of `KeyRecorder.svelte` on the window), and a left press outside the root
+        // ends the listening. The canvas covers the root, so its bounds are those of the root.
         let mouse = self.listening.then(|| {
             let this = cx.entity();
             canvas(
                 |_, _, _| {},
-                move |_, _, window, _| {
+                move |bounds, _, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        if event.button == MouseButton::Left {
+                            if !bounds.contains(&event.position) {
+                                this.update(cx, |recorder, cx| recorder.listen(false, window, cx));
+                            }
                             return;
                         }
                         let Some(vk) = mouse_button_vk(event.button) else {
@@ -335,7 +344,9 @@ impl Render for KeyRecorder {
                 },
             )
             .absolute()
-            .size_0()
+            .top_0()
+            .left_0()
+            .size_full()
         });
         div()
             .id(id.clone())
@@ -357,9 +368,3 @@ impl Render for KeyRecorder {
     }
 }
 
-/// The focus handle of the root of a recorder: a test checks where the focus is.
-impl gpui::Focusable for KeyRecorder {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}

@@ -14,20 +14,22 @@ use std::collections::HashMap;
 
 use fn8_types::budget::MAX_BITS_PER_PIXEL;
 use fn8_types::config::{Config, KeyChord, LONG_SECONDS_CHOICES, SizeRule, VK_F8};
+use fn8_types::events::RecorderState;
 use fn8_ui::types::{ExportPrediction, HotkeyTestResult, TestKey};
+use fn8_ui::{AppResult, RunningProgram};
 use fn8_view::format::{KeyRole, KeySet, clip_length, is_function_key, key_clash};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, EntityId, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 
-use super::clip::{predict, prediction_request, recorded, screen_size, status_of};
+use super::clip::{Asked, asked, predict, predictions, screen_size, status_of};
 use super::{Section, SectionOrder, row};
 use crate::icons::IconName;
 use crate::kit::key_recorder::{KeyRecorder, KeyRecorderEvent};
 use crate::kit::{Button, IconButton, InfoBar, MarkKind, Segment, Segmented, Slider, Switch, data};
 use crate::model::{AppModel, PartKind, RealCall};
-use crate::shell::AppView;
+use crate::shell::{AppView, ScreenId};
 use crate::theme::size;
 
 /// The help of a key row while its recorder listens.
@@ -276,6 +278,139 @@ fn long_memory_tip(config: &Config, output: Option<&ExportPrediction>) -> String
     format!("About {megabytes} MB of memory at {length}.")
 }
 
+/// Run `left` each time the user leaves Settings (the route of the app goes from Settings to
+/// another screen): Svelte loses the state of the screen then (`Settings.svelte` unmounts).
+/// The kept section keeps it, so it clears it here.
+pub fn on_leave_settings<V: 'static>(
+    app: &Entity<AppView>,
+    cx: &mut Context<V>,
+    mut left: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    let mut in_settings = true;
+    cx.observe(app, move |this, app, cx| {
+        let now = app.read(cx).route().screen() == ScreenId::Settings;
+        if in_settings && !now {
+            left(this, cx);
+        }
+        in_settings = now;
+    })
+}
+
+/// The state of the key rows of Save and Audio together (`testing` and `notices` of
+/// `Settings.svelte`): 1 key test at a time for the 3 rows, and the last notice of each row.
+#[derive(Clone, Debug, Default)]
+pub struct KeyRows {
+    /// The row whose key test runs.
+    pub testing: Option<KeyRole>,
+    /// The last notice of each row.
+    pub notices: HashMap<KeyRole, KeyNotice>,
+    /// The count of the leaves of Settings: a test that ends after a leave shows nothing.
+    visit: u64,
+}
+
+/// The [`KeyRows`] of each model of the app.
+#[derive(Default)]
+struct AllKeyRows(HashMap<EntityId, KeyRows>);
+
+impl Global for AllKeyRows {}
+
+/// The key rows of `model`.
+pub fn key_rows(model: &Entity<AppModel>, cx: &App) -> KeyRows {
+    cx.try_global::<AllKeyRows>()
+        .and_then(|all| all.0.get(&model.entity_id()).cloned())
+        .unwrap_or_default()
+}
+
+/// Change the key rows of `model`: each section that observes [`AllKeyRows`] draws again.
+pub fn update_key_rows<T>(
+    model: &Entity<AppModel>,
+    cx: &mut App,
+    change: impl FnOnce(&mut KeyRows) -> T,
+) -> T {
+    let id = model.entity_id();
+    change(cx.default_global::<AllKeyRows>().0.entry(id).or_default())
+}
+
+/// A section draws again when the key rows change.
+pub fn observe_key_rows<V: 'static>(cx: &mut Context<V>) -> Subscription {
+    cx.observe_global::<AllKeyRows>(|_, cx| cx.notify())
+}
+
+/// The user left Settings: the notices go, and a test that ends later shows no notice.
+pub fn leave_key_rows(model: &Entity<AppModel>, cx: &mut App) {
+    update_key_rows(model, cx, |rows| {
+        rows.notices.clear();
+        rows.visit += 1;
+    });
+}
+
+/// `Test` of the key row `role` with its recorder (`testKey` of `Settings.svelte`): the
+/// backend waits for the next press of the key. Nothing while a test of any row runs. The
+/// caller stops its recorders first.
+pub fn start_key_test(
+    model: &Entity<AppModel>,
+    role: KeyRole,
+    recorder: Option<Entity<KeyRecorder>>,
+    cx: &mut App,
+) {
+    let visit = update_key_rows(model, cx, |rows| {
+        rows.testing.is_none().then(|| {
+            rows.testing = Some(role);
+            rows.notices.remove(&role);
+            rows.visit
+        })
+    });
+    let Some(visit) = visit else {
+        return;
+    };
+    if let Some(recorder) = &recorder {
+        recorder.update(cx, |r, cx| r.set_busy(true, cx));
+    }
+    let key = test_key(role);
+    let task = model.read(cx).call(cx, move |app| app.test_hotkey(key));
+    let model = model.clone();
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            if let Err(error) = &result {
+                model.update(cx, |m, cx| m.fail(error, cx));
+            }
+            update_key_rows(&model, cx, |rows| {
+                rows.testing = None;
+                // A test that ends after the user left Settings shows nothing.
+                if let Ok(result) = &result
+                    && rows.visit == visit
+                {
+                    rows.notices.insert(role, test_notice(role, result));
+                }
+            });
+            if let Some(recorder) = recorder {
+                recorder.update(cx, |r, cx| r.set_busy(false, cx));
+            }
+        });
+    })
+    .detach();
+}
+
+/// The values of the status that the section Save shows: whether the recorder runs (`Test`),
+/// and the state and the encoder line that the memory of the long key reads. Another change
+/// draws nothing.
+type SaveStatus = Option<(RecorderState, String)>;
+
+fn save_status(status: Option<&fn8_types::ipc::Status>) -> SaveStatus {
+    status.map(|s| (s.state, s.encoder.clone()))
+}
+
+/// The program of `F8_PROGRAMS` in `programs`, with `role`: the info bar `F8 clash`.
+fn clash_in(programs: &[RunningProgram], role: KeyRole) -> Option<(String, KeyRole)> {
+    programs.iter().find_map(|p| {
+        F8_PROGRAMS
+            .iter()
+            .find(|(exe, _)| p.exe.eq_ignore_ascii_case(exe))
+            .map(|(_, name)| ((*name).to_owned(), role))
+    })
+}
+
 /// The section Save.
 pub struct SaveSection {
     model: Entity<AppModel>,
@@ -283,15 +418,20 @@ pub struct SaveSection {
     shown: bool,
     save: Entity<KeyRecorder>,
     long: Entity<KeyRecorder>,
-    /// The last notice of each key row.
-    notices: HashMap<KeyRole, KeyNotice>,
-    /// The key whose test runs.
-    testing: Option<KeyRole>,
     /// A program that also uses F8, and the row whose key is F8 alone.
     clash: Option<(String, KeyRole)>,
+    /// The row that the last read of the running programs was for; `None` while the section
+    /// hides or no key is F8 alone.
+    clash_role: Option<KeyRole>,
+    /// The count of the reads of the running programs.
+    clash_reads: u64,
     /// The output format of the recorder, for the memory of the long key.
     output: Option<ExportPrediction>,
-    asked: Option<fn8_ui::types::ExportPredictionRequest>,
+    asked: Option<Asked>,
+    /// The values of the status that the section draws now.
+    shown_status: SaveStatus,
+    /// The order `Test` came before the config: it runs when the config arrives.
+    pending_test: bool,
     screen: (u32, u32),
     _subscriptions: Vec<Subscription>,
 }
@@ -307,6 +447,23 @@ impl SaveSection {
         self.shown
     }
 
+    /// The count of the reads of the running programs for `F8 clash`: 1 for each open of
+    /// Save and each change of the row whose key is F8 alone (a test reads it).
+    pub fn clash_reads(&self) -> u64 {
+        self.clash_reads
+    }
+
+    /// The count of the predictions of the output format that Clip and Save started in this
+    /// app: a section that does not show starts none (a test reads it).
+    pub fn predictions(cx: &App) -> u64 {
+        predictions(cx)
+    }
+
+    /// The key rows of Save and Audio of `model`: the test that runs and the notices.
+    pub fn key_rows(model: &Entity<AppModel>, cx: &App) -> KeyRows {
+        key_rows(model, cx)
+    }
+
     /// The recorder of `role` (the save key or the long key).
     fn recorder(&self, role: KeyRole) -> Option<&Entity<KeyRecorder>> {
         match role {
@@ -316,8 +473,9 @@ impl SaveSection {
         }
     }
 
-    /// The recorders and the prediction follow the config and the status.
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    /// The recorders, the prediction and `F8 clash` follow the config and the status. An
+    /// order `Test` that came before the config runs now.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(config) = self.model.read(cx).config(cx).cloned() else {
             return;
         };
@@ -326,14 +484,14 @@ impl SaveSection {
         self.save.update(cx, |r, cx| r.set_key(save, cx));
         self.long.update(cx, |r, cx| r.set_key(long, cx));
         let status = status_of(&self.model, cx);
-        let request = prediction_request(&config, recorded(&config, status.as_ref(), self.screen));
-        if self.asked.as_ref() != Some(&request) {
-            self.asked = Some(request.clone());
-            let task = predict(&self.model, request.clone(), cx);
+        let asked = asked(&config, status.as_ref(), self.screen);
+        if self.asked.as_ref() != Some(&asked) {
+            self.asked = Some(asked.clone());
+            let task = predict(&self.model, asked.0.clone(), cx);
             cx.spawn(async move |this, cx| {
                 let output = task.await;
                 this.update(cx, |this, cx| {
-                    if this.asked.as_ref() == Some(&request) && this.output != output {
+                    if this.asked.as_ref() == Some(&asked) && this.output != output {
                         this.output = output;
                         cx.notify();
                     }
@@ -343,45 +501,56 @@ impl SaveSection {
             .detach();
         }
         self.read_clash(cx);
+        if self.pending_test && self.shown {
+            self.pending_test = false;
+            self.test_key(KeyRole::Save, window, cx);
+        }
     }
 
-    /// `F8 clash`: the running programs while the section shows and a key is F8 alone.
+    /// `F8 clash`: read the running programs once for each open of Save and each change of the
+    /// row whose key is F8 alone (`Settings.svelte` lines 331 to 342).
     fn read_clash(&mut self, cx: &mut Context<Self>) {
-        let role = self.model.read(cx).config(cx).and_then(f8_role);
-        let Some(role) = role.filter(|_| self.shown) else {
-            if self.clash.take().is_some() {
-                cx.notify();
-            }
+        let role = if self.shown {
+            self.model.read(cx).config(cx).and_then(f8_role)
+        } else {
+            None
+        };
+        if role == self.clash_role {
+            return;
+        }
+        self.clash_role = role;
+        if self.clash.take().is_some() {
+            cx.notify();
+        }
+        let Some(role) = role else {
             return;
         };
-        // CCR 1: `AppModel::running_programs` (the method that GPUI-KIT.md names) fails the
-        // gate of `tests/look.rs`, which reads each `.running_programs(` as the real call. The
-        // section makes the real call itself; a quiet model gives `None`: no clash.
-        let task = self.model.update(cx, |m, cx| {
-            m.real(RealCall::RunningPrograms, cx, |app| app.running_programs())
-        });
+        self.clash_reads += 1;
+        let task = self.model.update(cx, |m, cx| m.running_programs(cx));
         cx.spawn(async move |this, cx| {
-            let programs = match task {
-                Some(task) => task.await,
-                None => Ok(Vec::new()),
-            };
-            this.update(cx, |this, cx| {
-                let clash = programs.ok().and_then(|programs| {
-                    programs.iter().find_map(|p| {
-                        F8_PROGRAMS
-                            .iter()
-                            .find(|(exe, _)| p.exe.eq_ignore_ascii_case(exe))
-                            .map(|(_, name)| ((*name).to_owned(), role))
-                    })
-                });
-                if this.clash != clash {
-                    this.clash = clash;
-                    cx.notify();
-                }
-            })
-            .ok();
+            let programs = task.await;
+            this.update(cx, |this, cx| this.clash_result(role, programs, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// The running programs that the read for the row `role` gave. A result for a row that is
+    /// no longer the row of F8 (the key changed, or the section hid) shows nothing.
+    pub fn clash_result(
+        &mut self,
+        role: KeyRole,
+        programs: AppResult<Vec<RunningProgram>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.clash_role != Some(role) {
+            return;
+        }
+        let clash = programs.ok().and_then(|programs| clash_in(&programs, role));
+        if self.clash != clash {
+            self.clash = clash;
+            cx.notify();
+        }
     }
 
     fn recorder_event(
@@ -393,7 +562,8 @@ impl SaveSection {
     ) {
         match *event {
             KeyRecorderEvent::Listening(true) => {
-                // 1 recorder at a time, and a start clears the notices of each key row.
+                // 1 recorder at a time, and a start clears the notices of each key row (also
+                // the one of push to talk: `listen` of `Settings.svelte`).
                 for other in [KeyRole::Save, KeyRole::Long] {
                     if other != role
                         && let Some(recorder) = self.recorder(other).cloned()
@@ -401,76 +571,63 @@ impl SaveSection {
                         recorder.update(cx, |r, cx| r.listen(false, window, cx));
                     }
                 }
-                self.notices.clear();
+                update_key_rows(&self.model, cx, |rows| rows.notices.clear());
             }
             KeyRecorderEvent::Listening(false) => {}
             KeyRecorderEvent::Picked(chord) => {
                 let Some(config) = self.model.read(cx).config(cx).cloned() else {
                     return;
                 };
-                match pick_key(role, chord, &config) {
-                    Err(notice) => {
-                        self.notices.insert(role, notice);
+                let notice = pick_key(role, chord, &config);
+                update_key_rows(&self.model, cx, |rows| match &notice {
+                    Err(notice) | Ok(Some(notice)) => {
+                        rows.notices.insert(role, notice.clone());
                     }
-                    Ok(notice) => {
-                        match notice {
-                            Some(notice) => self.notices.insert(role, notice),
-                            None => self.notices.remove(&role),
-                        };
-                        self.model.update(cx, |m, cx| {
-                            m.update_config(|c| write_key(c, role, chord), cx)
-                        });
+                    Ok(None) => {
+                        rows.notices.remove(&role);
                     }
+                });
+                if notice.is_ok() {
+                    self.model.update(cx, |m, cx| {
+                        m.update_config(|c| write_key(c, role, chord), cx)
+                    });
                 }
             }
             KeyRecorderEvent::Reserved(name) => {
-                self.notices.insert(role, reserved_notice(name));
+                update_key_rows(&self.model, cx, |rows| {
+                    rows.notices.insert(role, reserved_notice(name));
+                });
             }
         }
         cx.notify();
     }
 
     /// `Test` of the row Key or Long key: the recorder takes the next press of that key and
-    /// does not save.
-    fn test(&mut self, role: KeyRole, window: &mut Window, cx: &mut Context<Self>) {
-        if self.testing.is_some() || self.model.read(cx).config(cx).is_none() {
+    /// does not save. Nothing while a key test of Save or Audio runs. With no config yet (a
+    /// start of the window on the route of the test), the test runs when the config arrives.
+    pub fn test_key(&mut self, role: KeyRole, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read(cx).config(cx).is_none() {
+            self.pending_test = true;
+            return;
+        }
+        if key_rows(&self.model, cx).testing.is_some() {
             return;
         }
         for recorder in [self.save.clone(), self.long.clone()] {
             recorder.update(cx, |r, cx| r.listen(false, window, cx));
         }
-        self.testing = Some(role);
-        self.notices.remove(&role);
-        if let Some(recorder) = self.recorder(role).cloned() {
-            recorder.update(cx, |r, cx| r.set_busy(true, cx));
-        }
+        let recorder = self.recorder(role).cloned();
+        start_key_test(&self.model, role, recorder, cx);
         cx.notify();
-        let key = test_key(role);
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.test_hotkey(key));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(result) => {
-                        this.notices.insert(role, test_notice(role, &result));
-                    }
-                    Err(error) => this.model.update(cx, |m, cx| m.fail(&error, cx)),
-                }
-                this.testing = None;
-                if let Some(recorder) = this.recorder(role).cloned() {
-                    recorder.update(cx, |r, cx| r.set_busy(false, cx));
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
-    fn key_row(&self, role: KeyRole, config: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn key_row(
+        &self,
+        role: KeyRole,
+        config: &Config,
+        rows_state: &KeyRows,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(recorder) = self.recorder(role).cloned() else {
             return Vec::new();
         };
@@ -485,11 +642,7 @@ impl SaveSection {
                 let off = Button::new("long-off", "Off")
                     .aria("Long key off")
                     .on_click(move |_, _, cx| {
-                        let this = this.clone();
-                        this.update(cx, |this, cx| {
-                            this.notices.remove(&KeyRole::Long);
-                            cx.notify();
-                        });
+                        update_key_rows(&model, cx, |rows| rows.notices.remove(&KeyRole::Long));
                         model.update(cx, |m, cx| {
                             m.update_config(
                                 |c| write_key(c, KeyRole::Long, KeyChord::default()),
@@ -499,7 +652,6 @@ impl SaveSection {
                     });
                 control = control.child(off);
             }
-            let this = cx.entity();
             let mut test = Button::new(
                 if role == KeyRole::Save {
                     "save-test"
@@ -508,9 +660,11 @@ impl SaveSection {
                 },
                 "Test",
             )
-            .disabled(self.testing.is_some() || !status || (role == KeyRole::Long && !long_on))
+            .disabled(
+                rows_state.testing.is_some() || !status || (role == KeyRole::Long && !long_on),
+            )
             .on_click(move |_, window, cx| {
-                this.update(cx, |this, cx| this.test(role, window, cx));
+                this.update(cx, |this, cx| this.test_key(role, window, cx));
             });
             if role == KeyRole::Long {
                 test = test.aria("Test long key");
@@ -525,9 +679,9 @@ impl SaveSection {
         let this = cx.entity();
         let info = key_info(
             role,
-            self.notices.get(&role),
+            rows_state.notices.get(&role),
             self.clash.as_ref(),
-            move |window, cx| this.update(cx, |this, cx| this.test(role, window, cx)),
+            move |window, cx| this.update(cx, |this, cx| this.test_key(role, window, cx)),
         );
         let mut rows = vec![row(id, name, tip, control, cx)];
         rows.extend(info);
@@ -538,7 +692,7 @@ impl SaveSection {
 impl Section for SaveSection {
     fn new(
         model: Entity<AppModel>,
-        _app: Entity<AppView>,
+        app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -555,13 +709,29 @@ impl Section for SaveSection {
             )
         });
         let subscriptions = vec![
-            AppModel::observe(&model, PartKind::Config, cx, |this, cx| {
-                this.sync(cx);
+            // A kept section that does not show follows nothing: `shown(true)` reads again.
+            AppModel::observe_in(&model, PartKind::Config, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
+                this.sync(window, cx);
                 cx.notify();
             }),
-            AppModel::observe(&model, PartKind::Status, cx, |this, cx| {
-                this.sync(cx);
+            AppModel::observe_in(&model, PartKind::Status, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
+                let now = save_status(status_of(&this.model, cx).as_ref());
+                if now == this.shown_status {
+                    return;
+                }
+                this.shown_status = now;
+                this.sync(window, cx);
                 cx.notify();
+            }),
+            observe_key_rows(cx),
+            on_leave_settings(&app, cx, |this: &mut Self, cx| {
+                leave_key_rows(&this.model, cx);
             }),
             cx.subscribe_in(&save, window, |this, _, event, window, cx| {
                 this.recorder_event(KeyRole::Save, event, window, cx)
@@ -570,21 +740,24 @@ impl Section for SaveSection {
                 this.recorder_event(KeyRole::Long, event, window, cx)
             }),
         ];
+        let shown_status = save_status(status_of(&model, cx).as_ref());
         let mut section = Self {
             model,
             orders: Vec::new(),
             shown: false,
             save,
             long,
-            notices: HashMap::new(),
-            testing: None,
             clash: None,
+            clash_role: None,
+            clash_reads: 0,
             output: None,
             asked: None,
+            shown_status,
+            pending_test: false,
             screen: screen_size(window, cx),
             _subscriptions: subscriptions,
         };
-        section.sync(cx);
+        section.sync(window, cx);
         section
     }
 
@@ -593,7 +766,7 @@ impl Section for SaveSection {
         // The order runs inside the open of the route; the shell gives the focus to the screen
         // after it, so the order runs after that.
         cx.defer_in(window, move |this, window, cx| match order {
-            SectionOrder::Test => this.test(KeyRole::Save, window, cx),
+            SectionOrder::Test => this.test_key(KeyRole::Save, window, cx),
             SectionOrder::Change => this
                 .save
                 .clone()
@@ -603,12 +776,20 @@ impl Section for SaveSection {
 
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
-        if !shown {
+        if shown {
+            // The observers did nothing while the section hid: read the screen, the config and
+            // the status of now.
+            self.screen = screen_size(window, cx);
+            self.shown_status = save_status(status_of(&self.model, cx).as_ref());
+            self.sync(window, cx);
+            cx.notify();
+        } else {
+            self.pending_test = false;
             for recorder in [self.save.clone(), self.long.clone()] {
                 recorder.update(cx, |r, cx| r.listen(false, window, cx));
             }
+            self.read_clash(cx);
         }
-        self.read_clash(cx);
     }
 }
 
@@ -618,8 +799,9 @@ impl Render for SaveSection {
         let Some(config) = self.model.read(cx).config(cx).cloned() else {
             return section;
         };
-        let mut rows = self.key_row(KeyRole::Save, &config, cx);
-        rows.extend(self.key_row(KeyRole::Long, &config, cx));
+        let key_rows = key_rows(&self.model, cx);
+        let mut rows = self.key_row(KeyRole::Save, &config, &key_rows, cx);
+        rows.extend(self.key_row(KeyRole::Long, &config, &key_rows, cx));
 
         let long_on = config.hotkey.long_vk != 0;
         let model = self.model.clone();

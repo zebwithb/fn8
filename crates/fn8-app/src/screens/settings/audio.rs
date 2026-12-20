@@ -3,12 +3,13 @@
 //! Loudness and Balance.
 //!
 //! The row `Mic level` asks the app for the level of the microphone while the section shows
-//! with `Microphone` on: an ask at once and every 5 s (the lease of the app ends 15 s after
-//! the last ask), and a stop when the section hides (another section, the user left Settings)
-//! and before the stream opens on a new device or with the noise filter changed. The window
-//! state is the part of the app (`AppModel::set_window_shown`): a hidden or minimized window
-//! closes the stream at once, and the next ask opens it again. The row draws again only when
-//! its view changes (the lit cells, the peak mark, the state).
+//! with `Microphone` on: an ask at once and every 5 s while the window is visible (the lease of
+//! the app ends 15 s after the last ask), a stop when the window hides, an ask at once when the
+//! window is visible again or gets the focus, and a stop when the section hides (another
+//! section, the user left Settings) and before the stream opens on a new device or with the
+//! noise filter changed (`MicLevel.svelte` lines 69 to 92). The app also closes the stream at
+//! once for a hidden or minimized window (`AppModel::set_window_shown`). The row draws again
+//! only when its view changes (the lit cells, the peak mark, the state).
 
 use std::time::Duration;
 
@@ -21,12 +22,13 @@ use fn8_view::mic_level::{
     mic_device_options, mic_device_tip, mic_state, mic_view,
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 
 use super::save::{
-    KeyNotice, TIP_LISTENING, key_info, pick_key, reserved_notice, test_key, test_notice, write_key,
+    KeyRows, TIP_LISTENING, key_info, key_rows, leave_key_rows, observe_key_rows,
+    on_leave_settings, pick_key, reserved_notice, start_key_test, update_key_rows, write_key,
 };
 use super::{Section, row};
 use crate::kit::key_recorder::{KeyRecorder, KeyRecorderEvent};
@@ -73,18 +75,30 @@ pub struct MicRow {
     view: MicView,
     /// True while the row asks the app for the level.
     watching: bool,
+    /// The window is visible (`document.visibilityState`): the row asks only then.
+    visible: bool,
     /// The asks every 5 s while the row watches.
     lease: Option<Task<()>>,
     /// The last ask: the next one waits for it, so a stop lands before the next start.
     pending: Option<Task<()>>,
-    _events: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 impl MicRow {
-    fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+    fn new(model: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&model, |this, _, event: &AppEvent, cx| {
             if let AppEvent::Ui(UiEvent::MicLevel { health, peak_db }) = event {
                 this.level(*health, i32::from(*peak_db), cx);
+            }
+        });
+        // `visibilitychange`: a stop when the window hides, an ask at once when it shows.
+        let visibility = cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            this.set_visible(visibility.is_visible(), cx);
+        });
+        // `focus` of the window: an ask at once.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.watching && this.visible {
+                this.ask(true, cx);
             }
         });
         let mut ballistics = MicBallistics::new();
@@ -99,9 +113,10 @@ impl MicRow {
             frame,
             view: mic_view(mic_state(false, None, false), frame),
             watching: false,
+            visible: window.is_visible(),
             lease: None,
             pending: None,
-            _events: events,
+            _subscriptions: [events, visibility, activation],
         }
     }
 
@@ -127,6 +142,17 @@ impl MicRow {
         }
     }
 
+    /// The window became visible or hidden: an ask at once, or a stop.
+    fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if self.watching {
+            self.ask(visible, cx);
+        }
+    }
+
     /// The section shows or hides, or the inputs of the stream changed.
     fn set(&mut self, shown: bool, inputs: MicInputs, held: bool, cx: &mut Context<Self>) {
         let restart = shown != self.shown || inputs != self.inputs;
@@ -143,13 +169,19 @@ impl MicRow {
                 self.health = None;
                 self.frame = self.ballistics.reset();
                 self.watching = true;
-                self.ask(true, cx);
+                let visible = self.visible;
+                self.ask(visible, cx);
                 self.lease = Some(cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(MIC_ASK_MS))
                             .await;
-                        if this.update(cx, |this, cx| this.ask(true, cx)).is_err() {
+                        let asked = this.update(cx, |this, cx| {
+                            if this.visible {
+                                this.ask(true, cx);
+                            }
+                        });
+                        if asked.is_err() {
                             break;
                         }
                     }
@@ -196,9 +228,17 @@ pub struct AudioSection {
     devices: Option<Vec<InputDevice>>,
     talk: Entity<KeyRecorder>,
     mic: Entity<MicRow>,
-    notice: Option<KeyNotice>,
-    testing: bool,
+    /// The values of the status that the section draws now.
+    shown_status: AudioStatus,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The values of the status that the section Audio shows: whether the recorder runs (`Test`)
+/// and whether the key of push to talk is up (`Held`). Another change draws nothing.
+type AudioStatus = Option<bool>;
+
+fn audio_status(model: &Entity<AppModel>, cx: &App) -> AudioStatus {
+    model.read(cx).status(cx).flatten().map(|s| s.mic_held)
 }
 
 impl AudioSection {
@@ -247,67 +287,65 @@ impl AudioSection {
     }
 
     fn recorder_event(&mut self, event: &KeyRecorderEvent, cx: &mut Context<Self>) {
+        let role = KeyRole::Talk;
         match *event {
-            KeyRecorderEvent::Listening(true) => self.notice = None,
+            // A start clears the notices of each key row (`listen` of `Settings.svelte`).
+            KeyRecorderEvent::Listening(true) => {
+                update_key_rows(&self.model, cx, |rows| rows.notices.clear());
+            }
             KeyRecorderEvent::Listening(false) => {}
             KeyRecorderEvent::Picked(chord) => {
                 let Some(config) = self.model.read(cx).config(cx).cloned() else {
                     return;
                 };
-                match pick_key(KeyRole::Talk, chord, &config) {
-                    Err(notice) => self.notice = Some(notice),
-                    Ok(notice) => {
-                        self.notice = notice;
-                        self.model.update(cx, |m, cx| {
-                            m.update_config(|c| write_key(c, KeyRole::Talk, chord), cx)
-                        });
+                let notice = pick_key(role, chord, &config);
+                update_key_rows(&self.model, cx, |rows| match &notice {
+                    Err(notice) | Ok(Some(notice)) => {
+                        rows.notices.insert(role, notice.clone());
                     }
+                    Ok(None) => {
+                        rows.notices.remove(&role);
+                    }
+                });
+                if notice.is_ok() {
+                    self.model.update(cx, |m, cx| {
+                        m.update_config(|c| write_key(c, role, chord), cx)
+                    });
                 }
             }
-            KeyRecorderEvent::Reserved(name) => self.notice = Some(reserved_notice(name)),
+            KeyRecorderEvent::Reserved(name) => {
+                update_key_rows(&self.model, cx, |rows| {
+                    rows.notices.insert(role, reserved_notice(name));
+                });
+            }
         }
         cx.notify();
     }
 
-    /// `Test` of the row Push to talk: the recorder waits for the key-down of the key.
+    /// `Test` of the row Push to talk: the recorder waits for the key-down of the key. Nothing
+    /// while a key test of Save or Audio runs.
     fn test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.testing || self.model.read(cx).config(cx).is_none() {
+        if self.model.read(cx).config(cx).is_none() || key_rows(&self.model, cx).testing.is_some()
+        {
             return;
         }
-        self.talk.update(cx, |r, cx| {
-            r.listen(false, window, cx);
-            r.set_busy(true, cx);
-        });
-        self.testing = true;
-        self.notice = None;
+        self.talk.update(cx, |r, cx| r.listen(false, window, cx));
+        start_key_test(&self.model, KeyRole::Talk, Some(self.talk.clone()), cx);
         cx.notify();
-        let key = test_key(KeyRole::Talk);
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.test_hotkey(key));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(result) => this.notice = Some(test_notice(KeyRole::Talk, &result)),
-                    Err(error) => this.model.update(cx, |m, cx| m.fail(&error, cx)),
-                }
-                this.testing = false;
-                this.talk.update(cx, |r, cx| r.set_busy(false, cx));
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
-    fn talk_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn talk_row(
+        &self,
+        config: &Config,
+        rows_state: &KeyRows,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let audio = &config.audio;
         let talk_on = audio.push_to_talk_vk != 0;
         let microphone = audio.microphone;
         let listening = self.talk.read(cx).is_listening();
         let status = self.model.read(cx).status(cx).flatten().is_some();
+        let testing = rows_state.testing.is_some();
         let mut control = div()
             .flex()
             .items_center()
@@ -315,16 +353,14 @@ impl AudioSection {
             .child(self.talk.clone());
         if !listening {
             if talk_on {
-                let this = cx.entity();
                 let model = self.model.clone();
                 control = control.child(
                     Button::new("talk-off", "Off")
                         .aria("Push to talk off")
                         .disabled(!microphone)
                         .on_click(move |_, _, cx| {
-                            this.update(cx, |this, cx| {
-                                this.notice = None;
-                                cx.notify();
+                            update_key_rows(&model, cx, |rows| {
+                                rows.notices.remove(&KeyRole::Talk)
                             });
                             model.update(cx, |m, cx| {
                                 m.update_config(
@@ -339,7 +375,7 @@ impl AudioSection {
             control = control.child(
                 Button::new("talk-test", "Test")
                     .aria("Test push to talk")
-                    .disabled(!talk_on || !microphone || self.testing || !status)
+                    .disabled(!talk_on || !microphone || testing || !status)
                     .on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| this.test(window, cx));
                     }),
@@ -355,7 +391,7 @@ impl AudioSection {
         let this = cx.entity();
         let info = key_info(
             KeyRole::Talk,
-            self.notice.as_ref(),
+            rows_state.notices.get(&KeyRole::Talk),
             None,
             move |window, cx| {
                 this.update(cx, |this, cx| this.test(window, cx));
@@ -370,7 +406,7 @@ impl AudioSection {
 impl Section for AudioSection {
     fn new(
         model: Entity<AppModel>,
-        _app: Entity<AppView>,
+        app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -384,26 +420,42 @@ impl Section for AudioSection {
                 cx,
             )
         });
-        let mic = cx.new(|cx| MicRow::new(model.clone(), cx));
+        let mic = cx.new(|cx| MicRow::new(model.clone(), window, cx));
         let subscriptions = vec![
+            // A kept section that does not show follows nothing: `shown(true)` reads again.
             AppModel::observe_in(&model, PartKind::Config, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
                 this.sync(window, cx);
                 cx.notify();
             }),
             AppModel::observe_in(&model, PartKind::Status, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
+                let now = audio_status(&this.model, cx);
+                if now == this.shown_status {
+                    return;
+                }
+                this.shown_status = now;
                 this.sync(window, cx);
                 cx.notify();
             }),
+            observe_key_rows(cx),
+            on_leave_settings(&app, cx, |this: &mut Self, cx| {
+                leave_key_rows(&this.model, cx);
+            }),
             cx.subscribe(&talk, |this, _, event, cx| this.recorder_event(event, cx)),
         ];
+        let shown_status = audio_status(&model, cx);
         let mut section = Self {
             model,
             shown: false,
             devices: None,
             talk,
             mic,
-            notice: None,
-            testing: false,
+            shown_status,
             _subscriptions: subscriptions,
         };
         section.sync(window, cx);
@@ -413,7 +465,9 @@ impl Section for AudioSection {
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
         if shown {
+            self.shown_status = audio_status(&self.model, cx);
             self.read_devices(cx);
+            cx.notify();
         } else {
             self.talk.update(cx, |r, cx| r.listen(false, window, cx));
         }
@@ -540,7 +594,8 @@ impl Render for AudioSection {
             cx,
         ));
 
-        rows.extend(self.talk_row(&config, cx));
+        let key_rows = key_rows(&self.model, cx);
+        rows.extend(self.talk_row(&config, &key_rows, cx));
 
         let audio_off = audio.source == AudioSource::Off && !audio.microphone;
         let model = self.model.clone();

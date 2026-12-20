@@ -65,10 +65,17 @@ impl RenderOnce for MicLevel {
         let c = theme(cx).colors;
         let view = self.view;
         let live = view.state == MicState::Live;
+        // The status word: no name while the level is live (it has no word then), and `Held`
+        // in the secondary gray (`[data-mic="held"] .mic-state`).
         let state = div()
             .id(child_id(&self.id, "state"))
             .role(Role::Status)
-            .aria_label(SharedString::from(view.word))
+            .when(!view.word.is_empty(), |el| {
+                el.aria_label(SharedString::from(view.word))
+            })
+            .when(view.state == MicState::Held, |el| {
+                el.text_color(c.text_secondary)
+            })
             .flex()
             .items_center()
             .gap(px(6.0))

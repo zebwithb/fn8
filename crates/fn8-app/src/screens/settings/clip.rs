@@ -18,8 +18,9 @@ use fn8_ui::types::{ExportPrediction, ExportPredictionRequest, ExportTarget, Gpu
 use fn8_view::budget::has_av1;
 use fn8_view::format::{clip_length, format as output_format, limit_mb, mbps};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::{RowHelp, Section, row, row_with};
@@ -206,15 +207,44 @@ pub fn prediction_request(config: &Config, source: (u32, u32)) -> ExportPredicti
     }
 }
 
+/// The count of the predictions that Clip and Save started in this app: a hidden section starts
+/// none ([`super::SaveSection::predictions`]).
+#[derive(Default)]
+struct Predictions(u64);
+
+impl Global for Predictions {}
+
+/// The count of the predictions that Clip and Save started in this app.
+pub fn predictions(cx: &App) -> u64 {
+    cx.try_global::<Predictions>().map_or(0, |count| count.0)
+}
+
 /// The prediction of `request` on the background executor; `None` when it fails.
 pub fn predict(
     model: &Entity<AppModel>,
     request: ExportPredictionRequest,
-    cx: &App,
+    cx: &mut App,
 ) -> Task<Option<ExportPrediction>> {
+    cx.default_global::<Predictions>().0 += 1;
     model
         .read(cx)
         .call(cx, move |app| app.predict_export(&request).ok())
+}
+
+/// What a prediction depends on ([`Asked`]) for the config and the status of now.
+pub fn asked(config: &Config, status: Option<&Status>, screen: (u32, u32)) -> Asked {
+    let request = prediction_request(config, recorded(config, status, screen));
+    // A new profile or a new AV1 report predicts again (the backend reads them itself).
+    let encoder = status.map(|s| s.encoder.clone()).unwrap_or_default();
+    (request, config.clip.profile, encoder)
+}
+
+/// The values of the status that the section Clip shows: the state, the encoder line and the
+/// error (`Encoder`, `No AV1`, the output format). Another change draws nothing.
+type ClipStatus = Option<(RecorderState, String, Option<String>)>;
+
+fn clip_status(status: Option<&Status>) -> ClipStatus {
+    status.map(|s| (s.state, s.encoder.clone(), s.error.clone()))
 }
 
 /// The status of the recorder, `None` while it is not read or the recorder does not run.
@@ -369,7 +399,8 @@ fn encoder_view(status: Option<&Status>) -> (String, Option<MarkKind>, &'static 
 /// The section Clip.
 pub struct ClipSection {
     model: Entity<AppModel>,
-    /// The user selected `Custom` in `Limit`: the field shows also for 20 MB or 50 MB.
+    /// The user selected `Custom` in `Limit`: the field shows also for 20 MB or 50 MB. A leave
+    /// of Settings clears it (`customLimit` lives in `Settings.svelte`).
     custom_limit: bool,
     /// The graphics cards of the row GPU. `None`: not read yet, or the list failed.
     gpus: Option<Vec<GpuInfo>>,
@@ -380,6 +411,8 @@ pub struct ClipSection {
     /// The size of the main screen in device pixels.
     screen: (u32, u32),
     shown: bool,
+    /// The values of the status that the section draws now.
+    shown_status: ClipStatus,
     /// Advanced was on at the last change of the config.
     advanced: bool,
     limit: Entity<NumberField>,
@@ -399,7 +432,7 @@ fn limit_max(advanced: bool) -> f64 {
 
 /// What a prediction depends on: the request, and the profile and the encoder line that the
 /// backend reads itself.
-type Asked = (ExportPredictionRequest, EncodeProfile, String);
+pub type Asked = (ExportPredictionRequest, EncodeProfile, String);
 
 impl ClipSection {
     /// The spec of the field `Limit in MB`: whole MB from 1 to 50, or to 10,000 with Advanced.
@@ -450,15 +483,12 @@ impl ClipSection {
 
     /// Ask for the output format again when its request changed.
     fn predict(&mut self, config: &Config, status: Option<&Status>, cx: &mut Context<Self>) {
-        let request = prediction_request(config, recorded(config, status, self.screen));
-        // A new profile or a new AV1 report predicts again (the backend reads them itself).
-        let encoder = status.map(|s| s.encoder.clone()).unwrap_or_default();
-        let asked = (request.clone(), config.clip.profile, encoder);
+        let asked = asked(config, status, self.screen);
         if self.asked.as_ref() == Some(&asked) && self.output.is_some() {
             return;
         }
         self.asked = Some(asked.clone());
-        let task = predict(&self.model, request, cx);
+        let task = predict(&self.model, asked.0.clone(), cx);
         cx.spawn(async move |this, cx| {
             let output = task.await;
             this.update(cx, |this, cx| {
@@ -509,7 +539,7 @@ fn restarting(model: &Entity<AppModel>, cx: &mut App, change: impl FnOnce(&mut C
 impl Section for ClipSection {
     fn new(
         model: Entity<AppModel>,
-        _app: Entity<AppView>,
+        app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -539,7 +569,11 @@ impl Section for ClipSection {
             )
         });
         let subscriptions = vec![
+            // A kept section that does not show follows nothing: `shown(true)` reads again.
             AppModel::observe_in(&model, PartKind::Config, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
                 this.sync(window, cx);
                 // Advanced went on while the section shows: read the graphics cards.
                 let advanced = this
@@ -554,8 +588,22 @@ impl Section for ClipSection {
                 cx.notify();
             }),
             AppModel::observe_in(&model, PartKind::Status, window, cx, |this, window, cx| {
+                if !this.shown {
+                    return;
+                }
+                let now = clip_status(status_of(&this.model, cx).as_ref());
+                if now == this.shown_status {
+                    return;
+                }
+                this.shown_status = now;
                 this.sync(window, cx);
                 cx.notify();
+            }),
+            super::save::on_leave_settings(&app, cx, |this: &mut Self, cx| {
+                if this.custom_limit {
+                    this.custom_limit = false;
+                    cx.notify();
+                }
             }),
             cx.subscribe(&limit, |this, _, NumberFieldEvent::Changed(mb), cx| {
                 let bytes = (*mb).round() as u64 * 1_000_000;
@@ -578,25 +626,32 @@ impl Section for ClipSection {
             asked: None,
             screen: screen_size(window, cx),
             shown: false,
+            shown_status: clip_status(status.as_ref()),
             advanced,
             limit,
             bitrate,
             floor,
             _subscriptions: subscriptions,
         };
-        section.predict(&config, status.as_ref(), cx);
+        section.sync(window, cx);
         section
     }
 
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = shown;
         if shown {
-            let screen = screen_size(window, cx);
-            if screen != self.screen {
-                self.screen = screen;
-                self.sync(window, cx);
-            }
+            // The observers did nothing while the section hid: read the screen, the config and
+            // the status of now.
+            self.screen = screen_size(window, cx);
+            self.shown_status = clip_status(status_of(&self.model, cx).as_ref());
+            self.advanced = self
+                .model
+                .read(cx)
+                .config(cx)
+                .is_some_and(|c| c.advanced.enabled);
+            self.sync(window, cx);
             self.read_gpus(cx);
+            cx.notify();
         }
     }
 }
@@ -869,7 +924,7 @@ impl ClipSection {
         if mode == FloorMode::Auto {
             control = control.child(
                 div()
-                    .text_color(theme(cx).colors.text_secondary)
+                    .text_color(theme(cx).colors.text_tertiary)
                     .child(data("floor-auto", format!("{floor:.3} bpp"))),
             );
         } else {
