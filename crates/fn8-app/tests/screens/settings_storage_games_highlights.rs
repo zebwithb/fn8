@@ -301,8 +301,10 @@ fn ignore_turns_the_recorded_game_off_and_ctrl_z_undoes_it(cx: &mut TestAppConte
 
 #[gpui::test]
 fn remove_and_del_take_an_added_program_away_with_undo(cx: &mut TestAppContext) {
-    let mut own = GameOverride::default();
-    own.microphone = Some(false);
+    let own = GameOverride {
+        microphone: Some(false),
+        ..Default::default()
+    };
     let (_, model, _, cx) = section(cx, "games", None, move |config| {
         config.games.allow = vec!["osu!.exe".into(), "game.exe".into()];
         config.games.overrides.insert("osu!.exe".into(), own);
@@ -317,7 +319,10 @@ fn remove_and_del_take_an_added_program_away_with_undo(cx: &mut TestAppContext) 
     assert!(tree(cx).contains("\"Removed\""));
     keys(cx, "ctrl-z");
     let games = config(&model, cx).games;
-    assert_eq!(games.allow, vec!["osu!.exe".to_owned(), "game.exe".to_owned()]);
+    assert_eq!(
+        games.allow,
+        vec!["osu!.exe".to_owned(), "game.exe".to_owned()]
+    );
     assert!(
         games.overrides.contains_key("osu!.exe"),
         "Undo gives the settings back"
@@ -358,7 +363,11 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     click(cx, "game-game:folder:d:\\games\\celeste-more");
     click(cx, "game-game:folder:d:\\games\\celeste-more-menu-item-0");
     assert_eq!(count(cx, "Group", "Settings of Celeste"), 1);
-    assert_eq!(count(cx, "List", "Index"), 0, "the panel replaces the index");
+    assert_eq!(
+        count(cx, "List", "Index"),
+        0,
+        "the panel replaces the index"
+    );
     let text = tree(cx);
     assert!(text.contains("Default is 30 s, the length in Clip."));
     assert!(text.contains("Default is Fluid, the profile in Clip."));
@@ -507,9 +516,7 @@ fn games_idles_with_no_input(cx: &mut TestAppContext) {
 // ---------- Highlights ----------
 
 #[gpui::test]
-fn highlights_off_has_2_rows_and_the_first_use_opens_the_help_of_reads(
-    cx: &mut TestAppContext,
-) {
+fn highlights_off_has_2_rows_and_the_first_use_opens_the_help_of_reads(cx: &mut TestAppContext) {
     let (_, model, _, cx) = section(cx, "highlights", None, |_| {});
     assert!(!switch_on(cx, "Save highlights"), "off by default");
     assert_eq!(find(cx, "Switch", Some("Kill")).len(), 0);
@@ -544,7 +551,12 @@ fn no_detection_shows_with_turn_off(cx: &mut TestAppContext) {
     let text = tree(cx);
     assert!(text.contains("No detection"));
     assert!(text.contains("Valorant · 20:30"));
-    assert_eq!(count(cx, "ListItem", "Valorant, no detection"), 1, "{:?}", index_rows(cx));
+    assert_eq!(
+        count(cx, "ListItem", "Valorant, no detection"),
+        1,
+        "{:?}",
+        index_rows(cx)
+    );
     assert_eq!(count(cx, "Button", "Turn off"), 1);
     click(cx, "highlights-lost-turn-off");
     assert_eq!(
@@ -605,10 +617,15 @@ fn games_config(config: &mut Config) {
     config.games.folders = vec![PathBuf::from(r"D:\Games")];
     config.games.allow = vec![r"D:\Games\osu!\osu!.exe".into()];
     config.games.deny = vec![r"D:\SteamLibrary\steamapps\common\Hades II".into()];
-    let mut own = GameOverride::default();
-    own.clip_seconds = Some(60);
-    own.microphone = Some(false);
-    config.games.overrides.insert(r"D:\Games\Celeste".into(), own);
+    let own = GameOverride {
+        clip_seconds: Some(60),
+        microphone: Some(false),
+        ..Default::default()
+    };
+    config
+        .games
+        .overrides
+        .insert(r"D:\Games\Celeste".into(), own);
 }
 
 /// The scan of a folder on a drive that is not connected.
@@ -634,7 +651,6 @@ fn lost_status() -> Status {
             reason: LostReason::PictureShape,
             since_ms: 1_796_675_405_000,
         }),
-        ..Default::default()
     };
     status
 }
@@ -840,12 +856,13 @@ async fn shoot(
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/gpui");
     std::fs::create_dir_all(&out)?;
     image.save(out.join(format!("{name}.png")))?;
-    let found: Vec<String> = fn8_app::shot::hue_failures(image.as_raw(), image.width(), image.height(), &[])
-        .into_iter()
-        .chain(fn8_app::shot::picture_failures(image.as_raw()))
-        .chain(fn8_app::shot::scene_failures(&quads, &underlines))
-        .map(|failure| format!("{name}: {failure}"))
-        .collect();
+    let found: Vec<String> =
+        fn8_app::shot::hue_failures(image.as_raw(), image.width(), image.height(), &[])
+            .into_iter()
+            .chain(fn8_app::shot::picture_failures(image.as_raw()))
+            .chain(fn8_app::shot::scene_failures(&quads, &underlines))
+            .map(|failure| format!("{name}: {failure}"))
+            .collect();
     println!("{name}: {} quads, {} failures", quads.len(), found.len());
     any.update(cx, |_, window, _| window.remove_window())?;
     Ok(found)

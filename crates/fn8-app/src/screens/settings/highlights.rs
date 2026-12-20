@@ -8,8 +8,8 @@ use fn8_types::config::HighlightsConfig;
 use fn8_ui::{HighlightGame, HighlightsUsage};
 use fn8_view::format::mb;
 use fn8_view::highlights::{
-    DetectMark, GameRow, KIND_ROWS, KindRow, TIP_CAP, TIP_EXPIRE, TIP_GAMES, TIP_READS,
-    TIP_SAVE, TIP_SOUND, detect_words, game_rows, kind_rows, lost_bar, set_game, turn_off,
+    DetectMark, GameRow, KIND_ROWS, KindRow, TIP_CAP, TIP_EXPIRE, TIP_GAMES, TIP_READS, TIP_SAVE,
+    TIP_SOUND, detect_words, game_rows, kind_rows, lost_bar, set_game, turn_off,
 };
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, FocusHandle, InteractiveElement as _,
@@ -54,7 +54,11 @@ pub fn expire_detail(usage: &HighlightsUsage) -> String {
     format!(
         "{} {} · {} MB",
         usage.over_count,
-        if usage.over_count == 1 { "clip" } else { "clips" },
+        if usage.over_count == 1 {
+            "clip"
+        } else {
+            "clips"
+        },
         mb(usage.over_bytes)
     )
 }
@@ -206,7 +210,11 @@ impl HighlightsSection {
         };
         next.enabled = on;
         self.save(next, cx);
-        if on && self.model.update(cx, |model, cx| model.first_time(INTRODUCED, cx)) {
+        if on
+            && self
+                .model
+                .update(cx, |model, cx| model.first_time(INTRODUCED, cx))
+        {
             let focus = self.reads_focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
@@ -243,7 +251,13 @@ impl HighlightsSection {
 
     /// Up and Down in the list `Games` move over the rows whose switch is not off (spec
     /// section 20.11 rule 5).
-    fn list_key(&mut self, name: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn list_key(
+        &mut self,
+        name: &str,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let step: isize = match kit::key(event) {
             Some("down") if !event.keystroke.modifiers.shift => 1,
             Some("up") if !event.keystroke.modifiers.shift => -1,
@@ -304,7 +318,12 @@ impl HighlightsSection {
             .into_any_element()
     }
 
-    fn render_row(&self, game: &GameRow, focus_now: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_row(
+        &self,
+        game: &GameRow,
+        focus_now: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let c = theme(cx).colors;
         let words = detect_words(game.detect);
         let id = SharedString::from(format!("highlight-{}", game.name));
@@ -377,7 +396,10 @@ impl HighlightsSection {
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(data(SharedString::from(format!("{id}-name")), game.name.clone())),
+                    .child(data(
+                        SharedString::from(format!("{id}-name")),
+                        game.name.clone(),
+                    )),
             )
             .child(
                 div()
@@ -439,13 +461,17 @@ impl Render for HighlightsSection {
                 &id,
                 meta.name,
                 meta.tip,
-                Switch::new(SharedString::from(id.clone()), meta.name, kind_on(&highlights, kind))
-                    .on_change(move |on, _, cx| {
-                        let on = *on;
-                        model.update(cx, |model, cx| {
-                            model.update_config(|config| set_kind(&mut config.highlights, kind, on), cx)
-                        });
-                    }),
+                Switch::new(
+                    SharedString::from(id.clone()),
+                    meta.name,
+                    kind_on(&highlights, kind),
+                )
+                .on_change(move |on, _, cx| {
+                    let on = *on;
+                    model.update(cx, |model, cx| {
+                        model.update_config(|config| set_kind(&mut config.highlights, kind, on), cx)
+                    });
+                }),
                 cx,
             ));
         }
@@ -470,12 +496,14 @@ impl Render for HighlightsSection {
             "highlights-sound",
             "Sound",
             TIP_SOUND,
-            Switch::new("highlights-sound", "Sound", highlights.sound).on_change(move |on, _, cx| {
-                let on = *on;
-                sound_model.update(cx, |model, cx| {
-                    model.update_config(|config| config.highlights.sound = on, cx)
-                });
-            }),
+            Switch::new("highlights-sound", "Sound", highlights.sound).on_change(
+                move |on, _, cx| {
+                    let on = *on;
+                    sound_model.update(cx, |model, cx| {
+                        model.update_config(|config| config.highlights.sound = on, cx)
+                    });
+                },
+            ),
             cx,
         ));
         let c = theme(cx).colors;
@@ -499,7 +527,9 @@ impl Render for HighlightsSection {
         self.switches.borrow_mut().clear();
         let items: Vec<_> = rows
             .iter()
-            .map(|game| self.render_row(game, focus_next.as_deref() == Some(game.name.as_str()), cx))
+            .map(|game| {
+                self.render_row(game, focus_next.as_deref() == Some(game.name.as_str()), cx)
+            })
             .collect();
         section = section.child(
             div()

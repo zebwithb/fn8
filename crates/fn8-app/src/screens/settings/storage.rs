@@ -91,17 +91,15 @@ impl Section for StorageSection {
             }),
         ];
         let usage = model.read(cx).call(cx, |app| app.backend().storage_usage());
-        cx.spawn(async move |this, cx| {
-            match usage.await {
-                Ok(usage) => {
-                    this.update(cx, |this, cx| {
-                        this.folder = usage.clip_folder.display().to_string().into();
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(error) => tracing::warn!("the storage usage: {error}"),
+        cx.spawn(async move |this, cx| match usage.await {
+            Ok(usage) => {
+                this.update(cx, |this, cx| {
+                    this.folder = usage.clip_folder.display().to_string().into();
+                    cx.notify();
+                })
+                .ok();
             }
+            Err(error) => tracing::warn!("the storage usage: {error}"),
         })
         .detach();
         Self {
@@ -141,7 +139,10 @@ impl StorageSection {
             .read(cx)
             .config(cx)
             .and_then(|config| config.storage.folder.as_ref())
-            .map_or_else(|| self.folder.clone(), |folder| folder.display().to_string().into())
+            .map_or_else(
+                || self.folder.clone(),
+                |folder| folder.display().to_string().into(),
+            )
     }
 
     /// `Change`: the folder picker of the model from the folder of the row (`changeFolder`).
@@ -157,7 +158,8 @@ impl StorageSection {
             let Ok(Some(folder)) = task.await else {
                 return;
             };
-            this.update(cx, |this, cx| this.folder_chosen(folder, cx)).ok();
+            this.update(cx, |this, cx| this.folder_chosen(folder, cx))
+                .ok();
         })
         .detach();
     }
@@ -201,16 +203,18 @@ impl Render for StorageSection {
                         .whitespace_nowrap()
                         .child(data("folder-path", folder)),
                 )
-                .child(Button::new("folder-change", "Change").on_click(
-                    move |_, window, cx| {
+                .child(
+                    Button::new("folder-change", "Change").on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| this.change_folder(window, cx))
                             .ok();
-                    },
-                ))
-                .child(Button::new("folder-open", "Open").on_click(move |_, _, cx| {
-                    let folder = PathBuf::from(open_folder.as_ref());
-                    open_model.update(cx, |model, cx| model.open_folder(folder, cx));
-                })),
+                    }),
+                )
+                .child(
+                    Button::new("folder-open", "Open").on_click(move |_, _, cx| {
+                        let folder = PathBuf::from(open_folder.as_ref());
+                        open_model.update(cx, |model, cx| model.open_folder(folder, cx));
+                    }),
+                ),
             cx,
         );
         let cap_bytes = config.storage.cap_bytes;
@@ -228,14 +232,14 @@ impl Render for StorageSection {
                 .items_center()
                 .gap(px(size::SPACE_2))
                 .child(self.cap.clone())
-                .child(
-                    Switch::new("cap", "Cap", cap_bytes.is_some()).on_change(move |on, _, cx| {
+                .child(Switch::new("cap", "Cap", cap_bytes.is_some()).on_change(
+                    move |on, _, cx| {
                         let cap = on.then_some(DEFAULT_CAP);
                         switch_model.update(cx, |model, cx| {
                             model.update_config(|config| config.storage.cap_bytes = cap, cx)
                         });
-                    }),
-                ),
+                    },
+                )),
             cx,
         );
         let app = self.app.clone();
@@ -248,9 +252,6 @@ impl Render for StorageSection {
                 });
             })
         });
-        section
-            .children(disk)
-            .child(folder_row)
-            .child(cap_row)
+        section.children(disk).child(folder_row).child(cap_row)
     }
 }

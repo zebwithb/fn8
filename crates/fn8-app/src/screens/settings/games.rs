@@ -21,8 +21,8 @@ use fn8_view::buffer::{NowKind, now_view};
 use fn8_view::format::{clip_length, file_name, folder_of};
 use fn8_view::games::{
     Lists, Row, add_folder, add_game, entry_fits, ignore, index_rows, is_empty_override, lists_of,
-    matches, new_games_in, override_of, remove_entry, remove_folder, restore, set_entry,
-    set_game, set_override,
+    matches, new_games_in, override_of, remove_entry, remove_folder, restore, set_entry, set_game,
+    set_override,
 };
 use fn8_view::icon::Icon as ViewIcon;
 use gpui::{
@@ -39,7 +39,7 @@ use crate::kit::{
     self, Button, Help, Icon, IconButton, InfoBar, KindTag, Mark, MarkKind, ScrollArea, Segment,
     Segmented, Select, StyleExt as _, Switch, TextInput, TextInputEvent, data, text,
 };
-use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction};
+use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction, SnackRun};
 use crate::shell::AppView;
 use crate::theme::{font, motion, size, theme};
 
@@ -242,11 +242,11 @@ impl RenderOnce for ListSwitch {
 
 /// An item of a [`LocalMenu`]: its word, data after it, a tooltip and its action.
 #[derive(Clone)]
-pub(super) struct LocalItem {
+struct LocalItem {
     label: SharedString,
     detail: Option<SharedString>,
     title: Option<SharedString>,
-    run: Rc<dyn Fn(&mut Window, &mut App)>,
+    run: SnackRun,
 }
 
 impl LocalItem {
@@ -262,7 +262,7 @@ impl LocalItem {
 
 /// The open state of a [`LocalMenu`].
 #[derive(Clone)]
-pub(super) struct MenuOpen {
+struct MenuOpen {
     items: Vec<Option<LocalItem>>,
     active: usize,
     up: bool,
@@ -410,7 +410,11 @@ impl RenderOnce for LocalMenu {
             .type_style(font::BODY)
             .children(rows);
         let (place, anchor, offset) = if self.open.up {
-            (div().absolute().top_0().right_0(), Anchor::BottomRight, -size::SPACE_1)
+            (
+                div().absolute().top_0().right_0(),
+                Anchor::BottomRight,
+                -size::SPACE_1,
+            )
         } else {
             (
                 div().absolute().bottom_0().right_0(),
@@ -527,8 +531,7 @@ impl Section for GamesSection {
         self.off_only = false;
         self.off_shown.clear();
         self.query = SharedString::default();
-        self.search
-            .update(cx, |input, cx| input.set_text("", cx));
+        self.search.update(cx, |input, cx| input.set_text("", cx));
         let _ = window;
         cx.notify();
     }
@@ -564,7 +567,10 @@ impl Section for GamesSection {
 impl GamesSection {
     /// The games config of the window.
     fn games(&self, cx: &App) -> Option<GamesConfig> {
-        self.model.read(cx).config(cx).map(|config| config.games.clone())
+        self.model
+            .read(cx)
+            .config(cx)
+            .map(|config| config.games.clone())
     }
 
     /// The rows of the index, sorted by name (`indexRows`).
@@ -630,7 +636,11 @@ impl GamesSection {
     }
 
     /// The scan `scan` arrived.
-    fn scanned(&mut self, scan: Result<GameScan, String>, cx: &mut Context<Self>) -> Option<GameScan> {
+    fn scanned(
+        &mut self,
+        scan: Result<GameScan, String>,
+        cx: &mut Context<Self>,
+    ) -> Option<GameScan> {
         match scan {
             Ok(scan) => self.scan = Some(scan),
             Err(error) => {
@@ -800,8 +810,10 @@ impl GamesSection {
                 tracing::warn!("the programs of Add game: {error}");
                 Vec::new()
             });
-            this.update_in(cx, |this, window, cx| this.show_add_menu(programs, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.show_add_menu(programs, window, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -824,7 +836,8 @@ impl GamesSection {
                 let this = this.clone();
                 let run_path = path.clone();
                 let mut item = LocalItem::new(program.exe, move |_, cx| {
-                    this.update(cx, |this, cx| this.add_program(&run_path, cx)).ok();
+                    this.update(cx, |this, cx| this.add_program(&run_path, cx))
+                        .ok();
                 });
                 item.detail = Some(file_name(folder_of(&path)).to_owned().into());
                 item.title = Some(path.into());
@@ -836,9 +849,7 @@ impl GamesSection {
         }
         let browse = this.clone();
         items.push(Some(LocalItem::new("Browse…", move |window, cx| {
-            browse
-                .update(cx, |this, cx| this.browse(window, cx))
-                .ok();
+            browse.update(cx, |this, cx| this.browse(window, cx)).ok();
         })));
         self.menu = Some((MenuOf::Add, MenuOpen::new(items, false)));
         window.focus(&self.menu_focus, cx);
@@ -915,10 +926,7 @@ impl GamesSection {
             return;
         };
         let Some(next) = add_folder(&games, folder.clone()) else {
-            if let Some(focus) = self
-                .folder_focus
-                .get(&normalize(&folder.to_string_lossy()))
-            {
+            if let Some(focus) = self.folder_focus.get(&normalize(&folder.to_string_lossy())) {
                 window.focus(focus, cx);
             }
             return;
@@ -1077,7 +1085,13 @@ impl GamesSection {
     }
 
     /// A key on the switch of the row at `at` of the index (`onListKey`).
-    fn list_key(&mut self, at: usize, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn list_key(
+        &mut self,
+        at: usize,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let shown = self.shown_rows(cx);
         let Some(row) = shown.get(at).cloned() else {
             return false;
@@ -1143,7 +1157,10 @@ impl GamesSection {
             this.update(cx, |this, cx| this.open_panel(&row_key, window, cx))
                 .ok();
         });
-        self.menu = Some((MenuOf::More(key.to_owned()), MenuOpen::new(vec![Some(item)], up)));
+        self.menu = Some((
+            MenuOf::More(key.to_owned()),
+            MenuOpen::new(vec![Some(item)], up),
+        ));
         window.focus(&self.menu_focus, cx);
         cx.notify();
     }
@@ -1244,9 +1261,14 @@ impl GamesSection {
         let recording =
             program.is_some_and(|program| entry_fits(&row.title, &program.to_string_lossy()));
         let (seconds, profile) = (config.clip.seconds, config.clip.profile);
-        let rebuilds = before.clip_seconds.unwrap_or(seconds) != own.clip_seconds.unwrap_or(seconds)
+        let rebuilds = before.clip_seconds.unwrap_or(seconds)
+            != own.clip_seconds.unwrap_or(seconds)
             || before.profile.unwrap_or(profile) != own.profile.unwrap_or(profile);
-        self.save(set_override(&config.games, row, &own), recording && rebuilds, cx);
+        self.save(
+            set_override(&config.games, row, &own),
+            recording && rebuilds,
+            cx,
+        );
     }
 
     fn render_auto_start(&self, games: &GamesConfig, cx: &Context<Self>) -> gpui::AnyElement {
@@ -1270,7 +1292,11 @@ impl GamesSection {
         let status = self.model.read(cx).status(cx).flatten().cloned();
         let now = now_view(status.as_ref());
         let icon = Icon::new(view_icon(now.icon), c.text);
-        let control = div().flex().items_center().gap(px(size::SPACE_2)).child(icon);
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(px(size::SPACE_2))
+            .child(icon);
         let control = match (&now.game, now.kind) {
             (Some(game), _) => {
                 let this = cx.weak_entity();
@@ -1353,8 +1379,11 @@ impl GamesSection {
                     .tooltip(move |_, cx| kit::tip_view(title.clone(), cx))
                     .when(is_gone, |el| {
                         el.child(
-                            Mark::new(SharedString::from(format!("{cell_id}-missing")), MarkKind::Warning)
-                                .label("Missing"),
+                            Mark::new(
+                                SharedString::from(format!("{cell_id}-missing")),
+                                MarkKind::Warning,
+                            )
+                            .label("Missing"),
                         )
                     })
                     .child(
@@ -1363,7 +1392,10 @@ impl GamesSection {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(data(SharedString::from(format!("{cell_id}-path")), shown.clone())),
+                            .child(data(
+                                SharedString::from(format!("{cell_id}-path")),
+                                shown.clone(),
+                            )),
                     )
                     .child(
                         IconButton::new(
@@ -1392,10 +1424,28 @@ impl GamesSection {
                 })
                 .into_any_element(),
         );
-        row("folders", "Folders", &tip, div().flex().flex_wrap().justify_end().gap(px(6.0)).children(cells), cx)
+        row(
+            "folders",
+            "Folders",
+            &tip,
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(6.0))
+                .children(cells),
+            cx,
+        )
     }
 
-    fn render_head(&self, games: &GamesConfig, rows: usize, shown: usize, off: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_head(
+        &self,
+        games: &GamesConfig,
+        rows: usize,
+        shown: usize,
+        off: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let c = theme(cx).colors;
         let filtered = !self.query.trim().is_empty() || self.off_only;
         let count = if filtered {
@@ -1519,14 +1569,16 @@ impl GamesSection {
         }
         let this = cx.weak_entity();
         base.child(text("game-empty-text", "No match"))
-            .child(Button::new("game-clear", "Clear").on_click(move |_, _, cx| {
-                this.update(cx, |this, cx| {
-                    this.query = SharedString::default();
-                    this.search.update(cx, |input, cx| input.set_text("", cx));
-                    this.set_off_only(false, cx);
-                })
-                .ok();
-            }))
+            .child(
+                Button::new("game-clear", "Clear").on_click(move |_, _, cx| {
+                    this.update(cx, |this, cx| {
+                        this.query = SharedString::default();
+                        this.search.update(cx, |input, cx| input.set_text("", cx));
+                        this.set_off_only(false, cx);
+                    })
+                    .ok();
+                }),
+            )
             .into_any_element()
     }
 
@@ -1604,7 +1656,9 @@ impl GamesSection {
         let found = (!query.is_empty())
             .then(|| lower.find(query))
             .flatten()
-            .filter(|&at| row.name.is_char_boundary(at) && row.name.is_char_boundary(at + query.len()));
+            .filter(|&at| {
+                row.name.is_char_boundary(at) && row.name.is_char_boundary(at + query.len())
+            });
         let (before, mark, after) = match found {
             Some(start) => (
                 &row.name[..start],
@@ -1621,18 +1675,22 @@ impl GamesSection {
             .whitespace_nowrap()
             .text_color(name_color)
             .when(!before.is_empty(), |el| {
-                el.child(data(kit::child_id(&id.clone().into(), "name"), before.to_owned()))
+                el.child(data(
+                    kit::child_id(&id.clone().into(), "name"),
+                    before.to_owned(),
+                ))
             })
             .when(!mark.is_empty(), |el| {
-                el.child(
-                    div()
-                        .bg(c.inv)
-                        .text_color(c.on_inv)
-                        .child(data(kit::child_id(&id.clone().into(), "found"), mark.to_owned())),
-                )
+                el.child(div().bg(c.inv).text_color(c.on_inv).child(data(
+                    kit::child_id(&id.clone().into(), "found"),
+                    mark.to_owned(),
+                )))
             })
             .when(!after.is_empty(), |el| {
-                el.child(data(kit::child_id(&id.clone().into(), "after"), after.to_owned()))
+                el.child(data(
+                    kit::child_id(&id.clone().into(), "after"),
+                    after.to_owned(),
+                ))
             });
         let custom = own.map(|own| {
             let tip: SharedString = own_text(&own).into();
@@ -1640,7 +1698,10 @@ impl GamesSection {
                 .id(SharedString::from(format!("{id}-custom")))
                 .flex_none()
                 .tooltip(move |_, cx| kit::tip_view(tip.clone(), cx))
-                .child(KindTag::new(SharedString::from(format!("{id}-tag")), "Custom"))
+                .child(KindTag::new(
+                    SharedString::from(format!("{id}-tag")),
+                    "Custom",
+                ))
         });
         let remove = match &row.entry {
             Some(_) => {
@@ -1654,7 +1715,8 @@ impl GamesSection {
                 .quiet()
                 .title(format!("Remove {}", row.name))
                 .on_click(move |_, window, cx| {
-                    this.update(cx, |this, cx| this.remove(&key, window, cx)).ok();
+                    this.update(cx, |this, cx| this.remove(&key, window, cx))
+                        .ok();
                 })
                 .into_any_element()
             }
@@ -1720,7 +1782,9 @@ impl GamesSection {
             .px(px(size::SPACE_2))
             .border_b(px(size::LINE))
             .border_color(c.stroke)
-            .when(new, |el| el.border(px(size::LINE_STRONG)).border_color(c.text))
+            .when(new, |el| {
+                el.border(px(size::LINE_STRONG)).border_color(c.text)
+            })
             .tooltip(move |_, cx| kit::tip_view(title.clone(), cx))
             .on_key_down(move |event, window, cx| {
                 let taken = key_this
@@ -1815,19 +1879,26 @@ impl GamesSection {
                 length_set(next, cx)
             },
         );
-        let profiles: Vec<Segment<Option<EncodeProfile>>> = std::iter::once(Segment::new(None, "Default"))
-            .chain(PROFILES.iter().map(|&(profile, word)| Segment::new(Some(profile), word)))
-            .collect();
+        let profiles: Vec<Segment<Option<EncodeProfile>>> =
+            std::iter::once(Segment::new(None, "Default"))
+                .chain(
+                    PROFILES
+                        .iter()
+                        .map(|&(profile, word)| Segment::new(Some(profile), word)),
+                )
+                .collect();
         let profile_set = Rc::clone(&set);
         let profile_own = own.clone();
-        let profile = Segmented::new("game-profile", "Profile", profiles, Some(own.profile)).on_change(
-            move |value, _, cx| {
+        let profile = Segmented::new("game-profile", "Profile", profiles, Some(own.profile))
+            .on_change(move |value, _, cx| {
                 let mut next = profile_own.clone();
                 next.profile = *value;
                 profile_set(next, cx)
-            },
-        );
-        let choice = |id: &'static str, aria: &'static str, value: Option<bool>, field: fn(&mut GameOverride, Option<bool>)| {
+            });
+        let choice = |id: &'static str,
+                      aria: &'static str,
+                      value: Option<bool>,
+                      field: fn(&mut GameOverride, Option<bool>)| {
             let set = Rc::clone(&set);
             let own = own.clone();
             Segmented::new(
@@ -1899,9 +1970,12 @@ impl GamesSection {
                     "Default is {}, the switch in Audio.",
                     word(config.audio.discord_voice)
                 ),
-                choice("game-discord", "Discord voice", own.discord_voice, |o, v| {
-                    o.discord_voice = v
-                }),
+                choice(
+                    "game-discord",
+                    "Discord voice",
+                    own.discord_voice,
+                    |o, v| o.discord_voice = v,
+                ),
                 cx,
             ))
             .when(self.model.read(cx).buffer_restarts(cx), |el| {
