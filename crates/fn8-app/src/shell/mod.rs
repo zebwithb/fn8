@@ -332,6 +332,8 @@ pub struct ScreenEntry {
     pub keys: &'static [(&'static str, &'static str)],
     /// Only `--demo` has the screen.
     pub demo_only: bool,
+    /// The shell draws the screen with no cache of its own: see [`Self::own_cache`].
+    pub own_cache: bool,
     build: BuildScreen,
     open: OpenScreen,
     leave: LeaveScreen,
@@ -354,6 +356,7 @@ impl ScreenEntry {
             mode,
             keys,
             demo_only: false,
+            own_cache: false,
             build: build_screen::<V>,
             open: open_screen::<V>,
             leave: leave_screen::<V>,
@@ -364,6 +367,16 @@ impl ScreenEntry {
     /// Only `--demo` has the screen.
     pub const fn demo_only(mut self) -> Self {
         self.demo_only = true;
+        self
+    }
+
+    /// The screen caches its own parts, and the shell draws it with no cache around it. For a
+    /// screen with a part that draws often (the picture of the player): in GPUI 0.3.0 a cached
+    /// view that draws again makes each cached view inside it draw again, so a cache around
+    /// the whole screen makes each part draw for each picture. With no cache around it, only
+    /// the render of the screen view runs, and its cached parts stay.
+    pub const fn own_cache(mut self) -> Self {
+        self.own_cache = true;
         self
     }
 }
@@ -964,6 +977,7 @@ impl Render for AppView {
         let popups = self.model.read(cx).popups(cx);
         let setup = self.route.screen() == ScreenId::Setup;
         let screen = self.views.get(&self.route.screen()).cloned();
+        let own_cache = entry(self.route.screen()).own_cache;
         let library = cx.entity();
         let settings = cx.entity();
         let keys_model = self.model.clone();
@@ -1053,7 +1067,13 @@ impl Render for AppView {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .child(screen.cached(StyleRefinement::default().size_full()))
+                            .map(|el| {
+                                if own_cache {
+                                    el.child(div().size_full().child(screen))
+                                } else {
+                                    el.child(screen.cached(StyleRefinement::default().size_full()))
+                                }
+                            })
                     }))
                     .child(
                         div()

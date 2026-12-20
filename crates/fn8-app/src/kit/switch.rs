@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
-    div, prelude::FluentBuilder as _, px,
+    App, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Toggled, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::motion::pill;
@@ -24,6 +24,9 @@ pub struct Switch {
     checked: bool,
     label: Option<SharedString>,
     disabled: bool,
+    locked: bool,
+    tab_stop: bool,
+    focus: Option<FocusHandle>,
     on_change: Option<OnChange<bool>>,
     look: Look,
 }
@@ -37,6 +40,9 @@ impl Switch {
             checked,
             label: None,
             disabled: false,
+            locked: false,
+            tab_stop: true,
+            focus: None,
             on_change: None,
             look: Look::Rest,
         }
@@ -51,6 +57,28 @@ impl Switch {
     /// A disabled switch takes no click and no focus.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// A locked switch keeps the focus and its place in the keys of a list, takes no click and
+    /// has the dim look (`aria-disabled="true"` of Svelte: the switch of a game that the
+    /// scan found while `Auto start` is off). A disabled switch takes no focus.
+    pub fn locked(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
+    }
+
+    /// `false`: the switch takes no Tab stop (`tabindex="-1"`). For a switch in a row of a
+    /// list that is 1 Tab stop: the keys of the list move the focus.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+
+    /// Use `focus` as the focus handle: a list gives the focus to the switch of a row from
+    /// code and sees which row has it.
+    pub fn with_focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
         self
     }
 
@@ -70,13 +98,17 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
-        let focus = use_focus(&self.id, window, cx);
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| use_focus(&self.id, window, cx));
         let ring = focus_ring(&focus, 0.0, self.look, window, cx);
-        let current = (!self.disabled).then_some(usize::from(self.checked));
+        let dim = self.disabled || self.locked;
+        let current = (!dim).then_some(usize::from(self.checked));
         let mut pill = pill(&self.id, current, c.inv, window, cx);
         let pill_element = pill.element.take();
         let cell = |name: &'static str, on: bool| {
-            let active = on == self.checked && !self.disabled;
+            let active = on == self.checked && !dim;
             div()
                 .relative()
                 .flex()
@@ -89,7 +121,7 @@ impl RenderOnce for Switch {
                 .when(on, |el| el.border_l_0())
                 .type_style(font::CAPTION)
                 .map(|el| {
-                    if self.disabled {
+                    if dim {
                         el.border_color(c.stroke).text_color(c.text_disabled)
                     } else if active {
                         el.border_color(c.inv)
@@ -128,10 +160,10 @@ impl RenderOnce for Switch {
             .items_center()
             .gap(px(size::SPACE_2))
             .when(!self.disabled, |el| {
-                let on_change = self.on_change.clone();
+                let on_change = self.on_change.clone().filter(|_| !self.locked);
                 el.key_context(super::PRESS)
-                    .track_focus(&focus.tab_stop(true))
-                    .cursor_pointer()
+                    .track_focus(&focus.tab_stop(self.tab_stop))
+                    .when(!self.locked, |el| el.cursor_pointer())
                     .when_some(on_change, |el, on_change| {
                         el.on_click(move |_, window, cx| on_change(&!checked, window, cx))
                     })

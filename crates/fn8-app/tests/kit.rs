@@ -92,6 +92,50 @@ fn a_button_with_no_tab_stop_keeps_its_click_and_tab_skips_it(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_locked_switch_keeps_the_focus_and_takes_no_click(cx: &mut TestAppContext) {
+    let count = Rc::new(Cell::new(0));
+    let changes = Rc::clone(&count);
+    let cx = open(cx, move |_, _| {
+        let locked = Rc::clone(&changes);
+        let skipped = Rc::clone(&changes);
+        div()
+            .child(
+                Switch::new("scan", "Record Valorant", false)
+                    .locked(true)
+                    .on_change(move |_, _, _| locked.set(locked.get() + 1)),
+            )
+            .child(
+                Switch::new("row", "Record Overwatch", false)
+                    .tab_stop(false)
+                    .on_change(move |_, _, _| skipped.set(skipped.get() + 10)),
+            )
+            .child(Button::new("next", "Next"))
+            .into_any_element()
+    });
+    keys(cx, "tab");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Record Valorant"),
+        "a locked switch is a Tab stop"
+    );
+    keys(cx, "space enter");
+    click(cx, "scan");
+    assert_eq!(count.get(), 0, "a locked switch changes nothing");
+    keys(cx, "tab");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Next"),
+        "Tab skips the switch with no Tab stop"
+    );
+    click(cx, "row");
+    assert_eq!(
+        count.get(),
+        10,
+        "the switch with no Tab stop keeps its click"
+    );
+}
+
+#[gpui::test]
 fn icon_button_click_keys_disabled(cx: &mut TestAppContext) {
     let count = Rc::new(Cell::new(0));
     let clicks = Rc::clone(&count);

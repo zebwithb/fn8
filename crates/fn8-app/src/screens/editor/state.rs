@@ -163,6 +163,10 @@ pub enum EditorOrder {
     },
     /// 1 to 7 in the tab `Subtitles`: move the selected line to this speaker (WP-GP8).
     MoveLine(u8),
+    /// U on the tab `Export` of a clip with no subtitles: start the subtitles job, after the
+    /// workspace changed to `Subtitles` (`toggleTab` of `Editor.svelte`). WP-GP6 sends it,
+    /// and WP-GP8 runs it with its own conditions (the model, a job that runs).
+    StartSubtitles,
 }
 
 /// What changed in the [`EditorState`]. Each method sends 1 event.
