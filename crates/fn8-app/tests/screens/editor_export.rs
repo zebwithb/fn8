@@ -1376,6 +1376,9 @@ fn the_panel_fits_at_1280_x_800_and_scrolls_with_save_in_view_in_a_lower_window(
     // Custom with `Advanced` on, the tallest content of the tab, at 1280 x 800.
     cx.simulate_resize(size(px(1280.0), px(800.0)));
     let (top, bottom, save, last) = in_view(cx);
+    println!(
+        "1280 x 800: the panel {top} to {bottom}, Save at {save}, the last row ends at {last}"
+    );
     assert!(
         save >= top && last <= bottom + 0.5,
         "1280 x 800: Save at {save}, the last row ends at {last}, the panel is {top} to {bottom}"
@@ -1387,6 +1390,7 @@ fn the_panel_fits_at_1280_x_800_and_scrolls_with_save_in_view_in_a_lower_window(
     // A lower window: the content scrolls and the buttons stay in the panel.
     cx.simulate_resize(size(px(800.0), px(500.0)));
     let (top, bottom, save, last) = in_view(cx);
+    println!("800 x 500: the panel {top} to {bottom}, Save at {save}, the last row ends at {last}");
     assert!(panel.read_with(cx, |p, _| p.scrolls()), "800 x 500 scrolls");
     assert!(
         save >= top && last <= bottom + 0.5,

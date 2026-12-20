@@ -57,6 +57,8 @@ pub struct SavePart {
     state: Entity<EditorState>,
     /// The count of the opens of a clip: a reply of a call that started before the newest open
     /// changes nothing of the clip that shows now.
+    // CCR 6: the editor state has no count of its opens; each part counts the `Clip` events
+    // with no card.
     opens: u64,
     /// `Keep` moved the clip: the button shows `Kept` (spec section 20.7 rule 7).
     kept: bool,

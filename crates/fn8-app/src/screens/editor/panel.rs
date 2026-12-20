@@ -419,6 +419,8 @@ pub fn failure_snack(error: &str) -> Snack {
 
 /// The editor shows (its route is open): the shell keeps the editor and its parts after the
 /// user leaves it, and a kept part does not act while another screen shows.
+// CCR 5: the editor state has no `shown()` and sends no event at the leave; the route of the
+// app view stands in for it (called only outside an update of the app view).
 pub fn editor_shows(app: &Entity<AppView>, cx: &App) -> bool {
     matches!(app.read(cx).route(), Route::Editor { .. })
 }
@@ -727,6 +729,8 @@ pub struct PanelPart {
     state: Entity<EditorState>,
     /// The count of the opens of a clip: a reply of a call that started before the newest open
     /// changes nothing of the clip that shows now.
+    // CCR 6: the editor state has no count of its opens; each part counts the `Clip` events
+    // with no card.
     opens: u64,
     /// The fields of the clip were set from its card and the config.
     ready: bool,
