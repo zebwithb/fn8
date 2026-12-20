@@ -795,11 +795,12 @@ impl GamesSection {
         };
         let before = lists_of(&games);
         let next = remove_entry(&games, &entry);
-        let allow = next.allow.clone();
+        // A program that is off is only in `deny`: the check reads both lists.
+        let (allow, deny) = (next.allow.clone(), next.deny.clone());
         let name = row.name.clone();
         self.save(next, false, cx);
         self.after_write(
-            move |games| games.allow == allow,
+            move |games| games.allow == allow && games.deny == deny,
             move |this, cx| this.offer_undo("Removed", name, before, cx),
             cx,
         );
@@ -867,11 +868,7 @@ impl GamesSection {
         self.menu_reads += 1;
         let read = self.menu_reads;
         // The real programs with a window, or the sample programs of a quiet model.
-        let task = self.model.update(cx, |model, cx| {
-            model
-                .real(RealCall::GamePrograms, cx, |app| app.game_programs())
-                .unwrap_or_else(|| model.game_programs(cx))
-        });
+        let task = self.model.update(cx, |model, cx| model.game_programs(cx));
         cx.spawn_in(window, async move |this, cx| {
             let programs = task.await.unwrap_or_else(|error| {
                 tracing::warn!("the programs of Add game: {error}");
