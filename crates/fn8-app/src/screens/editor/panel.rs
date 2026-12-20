@@ -784,6 +784,11 @@ impl EditorPart for PanelPart {
 }
 
 impl PanelPart {
+    /// The field `Limit` of the Custom target (in MB).
+    pub fn limit_field(&self) -> &Entity<NumberField> {
+        &self.limit
+    }
+
     /// The count of the prediction calls of the backend so far (1 call predicts the 4
     /// targets): a drag of a trim gives 1 call when it rests.
     pub fn prediction_calls(&self) -> u64 {
