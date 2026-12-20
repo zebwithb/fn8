@@ -3,9 +3,9 @@
 //! (`docs/workplan/GPUI.md`). The contract for the screen packages is
 //! `docs/workplan/GPUI-KIT.md`.
 //!
-//! It replaces the Tauri app (`crates/fn8-ui` with the web page of `ui/`). Until the cutover,
-//! both apps exist: this crate builds `fn8-app.exe`, and the installed app stays `fn8-ui.exe`.
-//! The app runs on `fn8_ui::AppState`, the app with no window library.
+//! It is the fn8 app since the cutover (WP-GP25): this crate builds `fn8-ui.exe`, the file name
+//! that the recorder, the updater and the shortcuts start. The app runs on `fn8_ui::AppState`,
+//! the app with no window library.
 //!
 //! # API
 //!

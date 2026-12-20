@@ -114,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-ab.ps1 -Compare
 - fn8 1% low FPS cost is at most 5.0%.
 - Recorder mean CPU is at most 1.0% of total CPU.
 - Recorder peak working set is at most 150.0 MB (1 MB = 1,000,000 bytes).
-- Neither `fn8-ui.exe` nor a `msedgewebview2.exe` child of fn8 runs during play.
+- `fn8-ui.exe` does not run during play.
 
 ### What to paste back
 

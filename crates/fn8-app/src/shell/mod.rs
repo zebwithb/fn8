@@ -57,6 +57,7 @@
 
 mod frame;
 pub mod queue;
+pub mod smoke;
 mod status_bar;
 mod top_bar;
 
@@ -1148,7 +1149,9 @@ pub fn window_options(title: &'static str, cx: &App) -> WindowOptions {
             title: Some(title.into()),
             ..Default::default()
         }),
-        window_min_size: Some(size(px(800.0), px(500.0))),
+        // The least size of the old app (its Tauri config): the Library, the timeline, the top
+        // bar and the first run have no check below it.
+        window_min_size: Some(size(px(960.0), px(600.0))),
         app_id: Some("fn8".into()),
         ..Default::default()
     }
@@ -1285,7 +1288,7 @@ pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>, edits: Option<&Edits
     app.shutdown();
 }
 
-/// What [`run`] keeps for the end of the app.
+/// What [`end_app`] needs: the app and the flushes of its model.
 #[derive(Default)]
 struct Opened {
     app: Option<Arc<AppState>>,
@@ -1293,29 +1296,203 @@ struct Opened {
     edits: Option<Arc<EditsFlush>>,
 }
 
-/// Run the app until its window closes, then end the app ([`end_app`]): the window shows at
-/// once, the backend and the font list load on the background executor, then the screen opens.
-pub fn run(launch: Launch) {
-    let opened: std::rc::Rc<std::cell::RefCell<Opened>> = Default::default();
-    let keep = std::rc::Rc::clone(&opened);
+/// The end of the app ([`end_app`]), exactly once.
+///
+/// GPUI runs its quit callbacks (`App::on_app_quit`) at each quit of the app, and also at a
+/// sign-out or a shutdown of Windows (`WM_ENDSESSION`), where it then ends the process at once
+/// with `std::process::exit(0)`: a step after `run` never runs there. So the end is a quit
+/// callback ([`AppEnd::end_at_quit`]). GPUI waits at most `gpui::SHUTDOWN_TIMEOUT` (200 ms)
+/// for the future that a callback gives; the steps run before the callback gives its future (an
+/// empty one), so that limit never cuts them. GPUI runs no quit callback when the state of the
+/// app is in use at the quit (the `on_quit` of the platform in `Application::new`): the call
+/// after `run` returns covers that path, and a second call does nothing.
+#[derive(Default)]
+pub struct AppEnd {
+    opened: std::cell::RefCell<Opened>,
+    done: std::cell::Cell<bool>,
+}
+
+impl AppEnd {
+    /// Keep `app` and the config flush and the edits flush of its `model` for the end.
+    pub fn keep(&self, app: Arc<AppState>, model: &AppModel) {
+        *self.opened.borrow_mut() = Opened {
+            app: Some(app),
+            flush: Some(model.config_flush()),
+            edits: Some(model.edits_flush()),
+        };
+    }
+
+    /// Run [`AppEnd::end`] in the quit callbacks of GPUI.
+    pub fn end_at_quit(self: &std::rc::Rc<Self>, cx: &App) {
+        let end = std::rc::Rc::clone(self);
+        cx.on_app_quit(move |_| {
+            end.end();
+            async {}
+        })
+        .detach();
+    }
+
+    /// The end steps ([`end_app`]) at the first call; each later call does nothing. True: this
+    /// call ran them (with no app kept, the backend did not open and nothing must end).
+    pub fn end(&self) -> bool {
+        if self.done.replace(true) {
+            return false;
+        }
+        let opened = self.opened.borrow();
+        if let Some(app) = opened.app.as_ref() {
+            end_app(app, opened.flush.as_deref(), opened.edits.as_deref());
+        }
+        true
+    }
+}
+
+/// Why the window of a start did not open ([`open_app_window`]).
+#[derive(Debug)]
+pub enum StartError {
+    /// The window did not open (GPUI found no graphics device, or Windows gave no window).
+    Window(String),
+    /// The backend did not open.
+    Backend(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Window(error) => write!(f, "cannot open the window: {error}"),
+            StartError::Backend(error) => write!(f, "cannot open the backend: {error}"),
+        }
+    }
+}
+
+/// The start of the window that [`run`] and the smoke run ([`smoke`]) share. The window opens
+/// with the empty root `Opening` in the frame of the dark theme (the window never shows the
+/// round corners and the light title bar of Windows while the app loads); the backend and the
+/// answer of its first run (`open`, as [`open_app`] gives them) and the font list load on the
+/// background executor; then the root becomes the [`AppView`] of a model of the app on the
+/// route of [`start_route`] (Setup on a first run), which opens the first page (`Updated`
+/// after `--updated`). The automatic update check starts (a quiet model never checks). `end`
+/// keeps the app and the flushes of the model for the end of the app.
+pub fn open_app_window(
+    launch: &Launch,
+    options: WindowOptions,
+    startup: Startup,
+    open: impl FnOnce() -> Result<(Arc<AppState>, bool), String> + Send + 'static,
+    end: &std::rc::Rc<AppEnd>,
+    cx: &mut App,
+) -> Task<Result<gpui::WindowHandle<AppView>, StartError>> {
+    let text_system = Arc::clone(cx.text_system());
+    let font = cx.background_spawn(async move { theme::pick_font(&text_system.all_font_names()) });
+    let app = cx.background_spawn(async move { open() });
+    let window = cx.open_window(options, |window, cx| {
+        frame::apply(window, true);
+        cx.new(|_| Opening)
+    });
+    let launch = launch.clone();
+    let end = std::rc::Rc::clone(end);
+    cx.spawn(async move |cx| {
+        let window = window
+            .await
+            .map_err(|error| StartError::Window(error.to_string()))?;
+        let font = font.await;
+        let app = app.await;
+        cx.update(|cx| Theme::set_font(font, cx));
+        let (app, first) = app.map_err(StartError::Backend)?;
+        let route = start_route(&launch, first);
+        let handle: AnyWindowHandle = window.into();
+        cx.update_window(handle, |_, window, cx| {
+            let model = cx.new(|cx| AppModel::new(Arc::clone(&app), startup, cx));
+            end.keep(app, model.read(cx));
+            model.update(cx, |model, cx| {
+                model.start_update_checks(cx);
+            });
+            window.replace_root(cx, |window, cx| {
+                AppView::new(model, route, launch.demo, window, cx)
+            });
+        })
+        .map_err(|error| StartError::Window(error.to_string()))?;
+        Ok(gpui::WindowHandle::new(handle.window_id()))
+    })
+}
+
+/// True from the start of [`run`] until its screen is in the window: a failure in that time
+/// shows the box of [`no_window_text`] ([`show_start_failure`]).
+static START_BOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The text of the box of a start whose window cannot open, with the path of the log file
+/// `log` (`fn8-ui.log`) that has the reason.
+pub fn no_window_text(log: Option<&Path>) -> String {
+    let text = "fn8 cannot open its window. The log has the reason.";
+    match log {
+        Some(log) => format!("{text}\n{}", log.display()),
+        None => text.to_owned(),
+    }
+}
+
+/// Show the box of [`no_window_text`] (the title `fn8`), once, when the start of [`run`] did
+/// not reach its screen: on the error path of the window, and from the panic hook of `main`
+/// for a panic on the main thread. The release build has no console, so the box is the only
+/// sign. Never in the smoke run or a test: they never start [`run`]. The box runs on a thread
+/// of its own while this thread waits, so it handles no message of the window of GPUI, whose
+/// state can be in use (a panic inside an update).
+pub fn show_start_failure() {
+    if !START_BOX.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let log = fn8_ui::app_log::folder()
+        .map(|dir| dir.join(fn8_types::logs::log_name(fn8_ui::app_log::LOG_BASE, 0)));
+    let text = no_window_text(log.as_deref());
+    let shown = std::thread::Builder::new()
+        .name("fn8-start-failure".into())
+        .spawn(move || {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+            };
+            use windows::core::HSTRING;
+            // SAFETY: 2 strings that live for the call, and no owner window.
+            unsafe {
+                MessageBoxW(
+                    None,
+                    &HSTRING::from(text),
+                    &HSTRING::from("fn8"),
+                    MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+                );
+            }
+        });
+    if let Ok(thread) = shown {
+        thread.join().ok();
+    }
+}
+
+/// Run the app until its window closes ([`open_app_window`]), then end the app once
+/// ([`AppEnd`]). Returns the exit code: 0, or 1 when the backend or the window did not open
+/// (as the old app). A window that cannot open shows [`show_start_failure`].
+pub fn run(launch: Launch) -> i32 {
+    START_BOX.store(true, std::sync::atomic::Ordering::Release);
+    let end = std::rc::Rc::new(AppEnd::default());
+    let code = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (app_end, app_code) = (std::rc::Rc::clone(&end), std::rc::Rc::clone(&code));
     gpui_platform::application()
         .with_assets(crate::icons::Assets)
         .run(move |cx: &mut App| {
             kit::init(cx);
             init(cx);
-            let text_system = Arc::clone(cx.text_system());
-            let font =
-                cx.background_spawn(async move { theme::pick_font(&text_system.all_font_names()) });
-            let app_launch = launch.clone();
-            let app = cx.background_spawn(async move { open_app(&app_launch) });
+            app_end.end_at_quit(cx);
             let title = if launch.demo { DEMO_TITLE } else { TITLE };
             let options = window_options(title, cx);
-            // The frame of the dark theme at once (the default theme): the window never shows
-            // the round corners and the light title bar of Windows while the app loads.
-            let window = cx.open_window(options, |window, cx| {
-                frame::apply(window, true);
-                cx.new(|_| Opening)
-            });
+            let startup = if launch.demo {
+                Startup::Quiet
+            } else {
+                Startup::Real
+            };
+            let open_launch = launch.clone();
+            let opened = open_app_window(
+                &launch,
+                options,
+                startup,
+                move || open_app(&open_launch),
+                &app_end,
+                cx,
+            );
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -1323,60 +1500,30 @@ pub fn run(launch: Launch) {
             })
             .detach();
             cx.activate(true);
-            let keep = std::rc::Rc::clone(&keep);
             cx.spawn(async move |cx| {
-                let window = match window.await {
+                let window = match opened.await {
                     Ok(window) => window,
                     Err(error) => {
-                        tracing::error!("cannot open the window: {error}");
+                        tracing::error!("{error}");
+                        app_code.set(1);
+                        if matches!(error, StartError::Window(_)) {
+                            show_start_failure();
+                        }
+                        START_BOX.store(false, std::sync::atomic::Ordering::Release);
                         cx.update(|cx| cx.quit());
                         return;
                     }
                 };
-                let font = font.await;
-                let app = app.await;
-                cx.update(|cx| Theme::set_font(font, cx));
-                let app = match app {
-                    Ok(opened) => opened,
-                    Err(error) => {
-                        tracing::error!("cannot open the backend: {error}");
-                        cx.update(|cx| cx.quit());
-                        return;
-                    }
-                };
-                let (app, first) = app;
-                keep.borrow_mut().app = Some(Arc::clone(&app));
-                let route = start_route(&launch, first);
-                let startup = if launch.demo {
-                    Startup::Quiet
-                } else {
-                    Startup::Real
-                };
-                let handle: AnyWindowHandle = window.into();
-                let view = cx.update_window(handle, |_, window, cx| {
-                    let model = cx.new(|cx| AppModel::new(app, startup, cx));
-                    {
-                        let mut keep = keep.borrow_mut();
-                        keep.flush = Some(model.read(cx).config_flush());
-                        keep.edits = Some(model.read(cx).edits_flush());
-                    }
-                    // The automatic update check of the window: at the start and each hour.
-                    // A quiet model (the demo) never checks.
-                    model.update(cx, |model, cx| model.start_update_checks(cx));
-                    window.replace_root(cx, |window, cx| {
-                        AppView::new(model, route, launch.demo, window, cx)
-                    })
-                });
+                START_BOX.store(false, std::sync::atomic::Ordering::Release);
+                let view = window.update(cx, |_, _, cx| cx.entity().downgrade());
                 if let (Ok(view), true) = (view, launch.stats) {
-                    stats(view.downgrade(), handle, launch.demo, cx).await;
+                    stats(view, window.into(), launch.demo, cx).await;
                 }
             })
             .detach();
         });
-    let opened = opened.borrow_mut();
-    if let Some(app) = opened.app.as_ref() {
-        end_app(app, opened.flush.as_deref(), opened.edits.as_deref());
-    }
+    end.end();
+    code.get()
 }
 
 /// The first route of a launch: Setup on the first run (`App.svelte` line 129: the first run
@@ -1395,7 +1542,7 @@ pub fn start_route(launch: &Launch, first_run: bool) -> Route {
 /// The first line of `--stats`: the version and the kind of the build.
 pub fn stats_header(version: &str, demo: bool) -> String {
     format!(
-        "stats: fn8-app {version} {}",
+        "stats: fn8-ui {version} {}",
         if demo { "demo" } else { "real" }
     )
 }

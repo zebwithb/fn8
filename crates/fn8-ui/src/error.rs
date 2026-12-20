@@ -1,4 +1,4 @@
-//! Error types for the `fn8-ui` backend and Tauri commands.
+//! Error types of the `fn8-ui` backend.
 
 use thiserror::Error;
 

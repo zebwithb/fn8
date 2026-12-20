@@ -46,7 +46,7 @@ pub fn apply_frame_style(hwnd: HWND, dark: bool) {
 }
 
 /// Brings the window `hwnd` to the front: shows it when a close hid it for the export queue,
-/// restores it when it is minimized, and gives it the focus. A window with no Tauri calls it
+/// restores it when it is minimized, and gives it the focus. The window of the app calls it
 /// for [`crate::AppEvent::ShowWindow`], on the thread of the window; a second start of the
 /// app calls it for the window of the app that runs. A call from another thread or process
 /// waits until the thread of the window handles it, so an [`crate::AppSink`] never calls it

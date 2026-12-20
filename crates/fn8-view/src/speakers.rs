@@ -178,11 +178,11 @@ mod tests {
     use crate::edits::new_edits;
     use crate::subtitles::{join_lines, move_line_time};
 
-    /// The answers of the engine that `crates/fn8-ui/tests/contract.rs` writes for the Svelte
-    /// app (`speaker_rules.json`: the 2 slots of the picture).
-    const SPEAKER_RULES: &str = include_str!("../../../ui/src/lib/fixtures/speaker_rules.json");
+    /// The answers of the engine that `crates/fn8-ui/tests/contract.rs` writes
+    /// (`speaker_rules.json`: the 2 slots of the picture).
+    const SPEAKER_RULES: &str = include_str!("../../fn8-ui/tests/fixtures/speaker_rules.json");
     /// The changes of `edit_speakers` and their answers (`speakers.json`).
-    const SPEAKERS: &str = include_str!("../../../ui/src/lib/fixtures/speakers.json");
+    const SPEAKERS: &str = include_str!("../../fn8-ui/tests/fixtures/speakers.json");
 
     #[derive(Deserialize)]
     struct RuleCase {

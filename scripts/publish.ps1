@@ -5,8 +5,8 @@
 .DESCRIPTION
   The integrator runs this script on this PC after a merge (docs/install.md).
 
-  1. It builds the UI (bun run build), fn8.exe, fn8-update.exe, fn8-setup.exe
-     and fn8-ui.exe (with tauri/custom-protocol) in release mode.
+  1. It builds fn8.exe, fn8-update.exe, fn8-setup.exe and the app fn8-ui.exe
+     (crate fn8-app, the GPUI window) in release mode.
   2. It writes the package folder %LOCALAPPDATA%\fn8\updates\<version>+<sha>\
      with the 3 programs, the 2 DLLs of sherpa-onnx (subtitles), the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
      vcomp140.dll, the rife-v4.6 model folder and LICENSE-rife-ncnn-vulkan.txt,
@@ -42,6 +42,11 @@
   has, the FFmpeg DLLs and the Smooth helper, then lists the files. Set
   FN8_UPDATES_DIR to a folder in scratch\ for a test.
 
+.PARAMETER BuildOnly
+  Build the 3 programs in release mode with the flags of a package (step 3)
+  and stop: no package folder, no manifest, no updater run. To check the
+  built programs, for example with fn8-ui.exe --smoke on a scratch profile.
+
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 -Install
 #>
@@ -49,7 +54,8 @@ param(
     [string]$Key,
     [switch]$Install,
     [switch]$AllowDirty,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,7 +78,7 @@ function Invoke-Updater([string]$Exe, [string[]]$Arguments) {
 }
 
 # 1. The commit to publish.
-if (-not $AllowDirty -and -not $DryRun -and (git status --porcelain)) {
+if (-not $AllowDirty -and -not $DryRun -and -not $BuildOnly -and (git status --porcelain)) {
     throw 'The working tree has uncommitted changes. Commit them first, or use -AllowDirty for a test.'
 }
 $cargoToml = Get-Content (Join-Path $repo 'Cargo.toml') -Raw
@@ -90,7 +96,7 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 if (-not $Key) {
     $Key = if ($env:FN8_RELEASE_KEY) { $env:FN8_RELEASE_KEY } else { Join-Path $env:LOCALAPPDATA 'fn8-release\release.key' }
 }
-if (-not $DryRun -and -not (Test-Path $Key)) {
+if (-not $DryRun -and -not $BuildOnly -and -not (Test-Path $Key)) {
     throw "No release key at $Key. Make one with 'fn8-update --keygen $Key', add the printed public key to TRUSTED_KEYS in crates/fn8-update/src/sign.rs, commit, then publish."
 }
 
@@ -123,16 +129,59 @@ $changelog = @(foreach ($line in Get-Content (Join-Path $repo 'CHANGELOG.md')) {
 if ($changelog.Count -gt 0) { $notes = $changelog; $notesSource = "CHANGELOG.md, section $version" }
 
 # 3. The release build.
-if (-not $DryRun) {
-    Push-Location (Join-Path $repo 'ui')
-    try {
-        if (-not (Test-Path 'node_modules')) { Invoke-Checked 'bun install' { bun install --frozen-lockfile } }
-        Invoke-Checked 'bun run build' { bun run build }
-    } finally {
-        Pop-Location
+# The 3 programs must not hold the Windows user name of this PC: a panic place and a debug
+# path hold the source path of each crate (the cargo registry, the checkout). Each path under
+# the home folder of the user maps to a short fixed name, also the cargo home and the checkout.
+# rustc uses the LAST prefix that matches, so the home folder comes first. The PDB path that the
+# linker writes into each program is the file name only (/PDBALTPATH).
+function Get-ReleaseRustFlags {
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $maps = [ordered]@{}
+    foreach ($pair in @(@($env:USERPROFILE, '~'), @($cargoHome, 'cargo'), @($repo, 'fn8'))) {
+        $long = [IO.Path]::GetFullPath($pair[0]).TrimEnd('\')
+        $maps[$long] = $pair[1]
+        # A C build can name a folder by its short 8.3 name (for example CARGO~1).
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath.TrimEnd('\')
+        if ($short -ne $long) { $maps[$short] = $pair[1] }
     }
-    Invoke-Checked 'cargo build (fn8, fn8-update)' { cargo build --release -p fn8 -p fn8-update }
-    Invoke-Checked 'cargo build (fn8-ui)' { cargo build --release -p fn8-ui --features tauri/custom-protocol }
+    $flags = @($maps.Keys | ForEach-Object { "--remap-path-prefix=$_=$($maps[$_])" })
+    $flags += '-Clink-arg=/PDBALTPATH:%_PDB%'
+    return $flags
+}
+if (-not $DryRun) {
+    # The variables RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace the rustflags of the cargo
+    # config: so the flags go into the variable that the build uses now, after its flags. With
+    # no variable, they go in through --config, whose array joins the target rustflags of the
+    # config files (the config has no build.rustflags, which target rustflags would replace).
+    $releaseFlags = Get-ReleaseRustFlags
+    $saved = @{ RUSTFLAGS = $env:RUSTFLAGS; CARGO_ENCODED_RUSTFLAGS = $env:CARGO_ENCODED_RUSTFLAGS }
+    $configArgs = @()
+    if ($env:CARGO_ENCODED_RUSTFLAGS) {
+        $env:CARGO_ENCODED_RUSTFLAGS = (@($env:CARGO_ENCODED_RUSTFLAGS) + $releaseFlags) -join [char]0x1f
+    } elseif ($env:RUSTFLAGS) {
+        $env:CARGO_ENCODED_RUSTFLAGS = (@($env:RUSTFLAGS -split '\s+' | Where-Object { $_ }) + $releaseFlags) -join [char]0x1f
+        $env:RUSTFLAGS = $null
+    } else {
+        if ((Get-Content (Join-Path $repo '.cargo\config.toml') -Raw) -match '(?ms)^\[build\][^\[]*^\s*rustflags') {
+            throw 'build.rustflags in .cargo/config.toml: put the flags in target.x86_64-pc-windows-msvc.rustflags, which --config joins.'
+        }
+        if ($releaseFlags -match "'") { throw "A path of the build has a quote: $releaseFlags" }
+        $list = ($releaseFlags | ForEach-Object { "'$_'" }) -join ', '
+        $configArgs = @('--config', "target.x86_64-pc-windows-msvc.rustflags = [$list]")
+    }
+    try {
+        Invoke-Checked 'cargo build (fn8, fn8-update)' { cargo build --release -p fn8 -p fn8-update @configArgs }
+        # The app fn8-ui.exe: the crate fn8-app. A release build of GPUI compiles its shaders
+        # with fxc.exe of the Windows SDK (GPUI_FXC_PATH when GPUI does not find it).
+        Invoke-Checked 'cargo build (fn8-ui.exe)' { cargo build --release -p fn8-app @configArgs }
+    } finally {
+        $env:RUSTFLAGS = $saved.RUSTFLAGS
+        $env:CARGO_ENCODED_RUSTFLAGS = $saved.CARGO_ENCODED_RUSTFLAGS
+    }
+}
+if ($BuildOnly) {
+    Write-Host "Built fn8.exe, fn8-update.exe and fn8-ui.exe in $(Join-Path $target 'release'). No package."
+    return
 }
 
 # The FFmpeg DLLs: the bin folder next to the lib folder that .cargo/config.toml names.

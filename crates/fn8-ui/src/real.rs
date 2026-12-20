@@ -2024,12 +2024,6 @@ mod tests {
         assert!(sound.start_ms.abs() < 50.0, "{} ms", sound.start_ms);
         let frames = sound.samples.len() / 2;
         assert!(frames.abs_diff(96_000) < 4_800, "{frames} frames");
-        let bytes = sound.to_bytes();
-        assert_eq!(
-            bytes.len(),
-            TrackAudio::HEADER_BYTES + sound.samples.len() * 4
-        );
-        assert_eq!(bytes[..4], 48_000u32.to_le_bytes());
 
         // A clip saved with `Balance`: Game +6 dB and Mic -3 dB, the mix +2 dB.
         let balanced = mix_only

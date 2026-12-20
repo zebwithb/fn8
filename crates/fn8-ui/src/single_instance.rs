@@ -74,9 +74,7 @@ impl Drop for SingleInstanceGuard {
 /// Brings the window of the app that already runs to the front ([`crate::window::show`]). It
 /// restores the window when it is minimized, and shows it when a close hid it
 /// while exports ran or waited (`crate::close_rule`). A second start calls this
-/// before it exits. The app is `fn8-ui.exe` or, until the cutover, the GPUI app
-/// `fn8-app.exe`: both hold [`UI_INSTANCE_MUTEX`], so a start of one shows the window of the
-/// other. Returns `false` when no such window is found.
+/// before it exits. Returns `false` when no such window is found.
 #[cfg(windows)]
 pub fn focus_running_window() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
@@ -89,10 +87,10 @@ pub fn focus_running_window() -> bool {
     };
     use windows::core::{BOOL, PWSTR};
 
-    /// The title of the library window (`tauri.conf.json`, and the window of the GPUI app).
+    /// The title of the window of the app (the GPUI app, `crates/fn8-app`).
     const TITLE: &str = "fn8";
-    /// The programs of the app, besides the program of this process (a test program).
-    const APP_PROGRAMS: [&str; 2] = ["fn8-ui.exe", "fn8-app.exe"];
+    /// The program of the app, besides the program of this process (a test program).
+    const APP_PROGRAMS: [&str; 1] = ["fn8-ui.exe"];
 
     struct Search {
         own_pid: u32,

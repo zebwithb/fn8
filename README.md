@@ -44,7 +44,14 @@ fn8 is not code-signed yet, so Windows SmartScreen may warn: choose **More info*
 
 ## Build
 
-See [docs/dev-setup.md](docs/dev-setup.md). Design notes: [docs/PLAN.md](docs/PLAN.md). Game detection: [docs/games.md](docs/games.md).
+fn8 is Rust only, in 3 programs: the recorder `fn8.exe`, the app `fn8-ui.exe` (its window is [GPUI](https://github.com/zed-industries/gpui), the UI framework of the Zed editor) and the updater `fn8-update.exe`. Set up the tools with [docs/dev-setup.md](docs/dev-setup.md), then build the 3 programs:
+
+```
+cargo build --release -p fn8 -p fn8-update
+cargo build --release -p fn8-app
+```
+
+`fn8-app` builds `fn8-ui.exe`. Design notes: [docs/PLAN.md](docs/PLAN.md). Game detection: [docs/games.md](docs/games.md).
 
 ## License
 

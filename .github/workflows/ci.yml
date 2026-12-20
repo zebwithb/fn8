@@ -19,7 +19,6 @@ jobs:
           key: fn8-dev-${{ hashFiles('scripts/dev-setup.ps1') }}
       - name: FFmpeg, libclang, RIFE (pinned)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1
-      - uses: oven-sh/setup-bun@v2
       - name: sherpa-onnx libraries (the Rust cache drops them)
         run: |
           # The build script of sherpa-onnx-sys unpacks the libraries into target\sherpa-onnx-prebuilt.
@@ -35,17 +34,10 @@ jobs:
             'sherpa-onnx-c-api.lib is missing: the folder and the build result of sherpa-onnx-sys are dropped.'
           }
       - name: Rust checks
+        # The tests that open a window or a Direct3D device are `#[ignore]` (`gpu_`, `live_`) or
+        # end at once without `--ignored` (`fn8-app` tests `gpu_shot`, `gpu_idle`): the runner
+        # has no GPU that the app may use.
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
-      - name: The app backend with no web view (the GPUI app builds fn8-ui this way)
-        run: |
-          cargo clippy -p fn8-ui --no-default-features --all-targets -- -D warnings
-          cargo test -p fn8-ui --no-default-features
-      - name: UI checks
-        working-directory: ui
-        run: |
-          bun install --frozen-lockfile
-          bun run check
-          bun test

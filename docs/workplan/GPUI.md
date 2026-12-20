@@ -18,15 +18,15 @@ The history that you must know:
 
 ## 2. The end state
 
-| Crate | Content | State today |
+| Crate | Content | State after the cutover (WP-GP25) |
 |---|---|---|
-| `fn8-ui` | The backend of the app: `Backend`, `RealBackend`, the export queue, the config store, the games, the PC check, the logs. With its default feature `webview` it is also the Tauri app | Tauri app. WP-GP2 makes the feature |
-| `fn8-view` | The logic of the screens with no window (the Rust form of `ui/src/lib/*.ts`) | New. WP-GP3, WP-GP4 |
-| `fn8-player` | The clip player: FFmpeg frames in a GPUI element, the clock, the sound | New. WP-GP1 |
-| `fn8-app` | The GPUI window: theme, kit, shell, screens. Builds `fn8-app.exe` until the cutover | New. WP-GP0, then the screen packages |
-| `ui/` | The Svelte page | Stays until the cutover. Then it goes |
+| `fn8-ui` | The backend of the app: `Backend`, `RealBackend`, the export queue, the config store, the games, the PC check, the logs | A library with no window and no feature: no Tauri. WP-GP2, WP-GP25 |
+| `fn8-view` | The logic of the screens with no window (the Rust form of the old `ui/src/lib/*.ts`) | WP-GP3, WP-GP4 |
+| `fn8-player` | The clip player: FFmpeg frames in a GPUI element, the clock, the sound | WP-GP1 |
+| `fn8-app` | The GPUI window: theme, kit, shell, screens | Builds `fn8-ui.exe`, the installed app. WP-GP0, the screen packages, WP-GP25 |
+| `ui/` | The Svelte page | Gone (WP-GP25) |
 
-The installed app stays the Tauri app until the cutover. Other work packages still change the Svelte app. So each package of this move ports the Svelte app of the commit that it starts from, and a last package ports what changed after that.
+The cutover is done (WP-GP25): `fn8-app` builds `fn8-ui.exe` with the icon, the version info and the manifest of the app; the tray of the recorder, the updater and the shortcuts start it by that name. `fn8-ui.exe --smoke` checks a built app on the real data of a PC in a hidden window. The Svelte code that the screens name as their source (for example `Editor.svelte` line 1357) is in the git history of `ui/`.
 
 ## 3. The phases
 
@@ -34,7 +34,7 @@ The installed app stays the Tauri app until the cutover. Other work packages sti
 2. The gate: the owner sees pictures and numbers of the base and opens the window 1 time. The screens start only after the owner's yes.
 3. Phase 1, the screens (in parallel, the list comes from the result of phase 0): Library, Editor (several packages), Settings (several packages), First run, the export queue, the checks of the look on each screen and state.
    After WP-GP6 (the editor layout) is merged: WP-GP15, the fullscreen player (`F11`) and the wide player (`W`). These 2 are new features that the owner asked for on 2026-12-20; each other package of the move only ports.
-4. Phase 2, the cutover: the installer, the updater and the tray start the GPUI app as `fn8-ui.exe`; `ui/`, Tauri and the Bun checks go; the docs and the licenses change.
+4. Phase 2, the cutover (WP-GP25, done): the installer, the updater and the tray start the GPUI app as `fn8-ui.exe`; `ui/`, Tauri and the Bun checks went; the docs and the licenses changed.
 
 ## 4. Rules for every package of the move
 

@@ -1,5 +1,6 @@
-//! The window gets the small and the large icon of the icon file at the true
-//! size and pixels (WP-U5). The window of this test is never shown.
+//! `fn8-ui.exe` (the bin of this crate) has the icon, the version info and the manifest of the
+//! app (WP-GP25), and the window gets the small and the large icon of the icon file at the
+//! true size and pixels (WP-U5). The window of these tests is never shown.
 
 use fn8_ui::window_icon::{APP_ICON_RESOURCE_ID, WindowIcons};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
@@ -7,8 +8,12 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HGDIOBJ, ReleaseDC,
 };
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::LibraryLoader::{
-    LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW,
+    FindResourceW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW,
+    LoadResource, LockResource, SizeofResource,
 };
 use windows::Win32::System::Threading::{
     GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources,
@@ -30,7 +35,7 @@ struct Picture {
 
 /// Read the 32-bit BMP picture of `size` px from the icon file.
 fn ico_picture(size: u32) -> Picture {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/icons/icon.ico");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fn8-ui/icons/icon.ico");
     let data = std::fs::read(path).expect("read icon.ico");
     let u16_at = |o: usize| u16::from_le_bytes([data[o], data[o + 1]]);
     let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
@@ -212,6 +217,110 @@ fn gui_counts() -> (u32, u32) {
             GetGuiResources(process, GR_USEROBJECTS),
             GetGuiResources(process, GR_GDIOBJECTS),
         )
+    }
+}
+
+/// The text of the value `name` of the version info of `fn8-ui.exe`.
+fn version_text(name: &str) -> Option<String> {
+    let exe = HSTRING::from(env!("CARGO_BIN_EXE_fn8-ui"));
+    // SAFETY: `exe` is a null-terminated path that lives for the call.
+    let size = unsafe { GetFileVersionInfoSizeW(&exe, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    // SAFETY: `data` holds `size` bytes, as the call is told.
+    unsafe { GetFileVersionInfoW(&exe, None, size, data.as_mut_ptr().cast()) }.ok()?;
+    let key = HSTRING::from(format!(r"\StringFileInfo\040904b0\{name}"));
+    let mut value: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut length = 0u32;
+    // SAFETY: `data` is the version info block of the call above; `value` then points into it
+    // at `length` UTF-16 units (with the closing 0), which live as long as `data`.
+    let found = unsafe { VerQueryValueW(data.as_ptr().cast(), &key, &mut value, &mut length) };
+    if !found.as_bool() || value.is_null() || length == 0 {
+        return None;
+    }
+    // SAFETY: see above; `length` counts the closing 0.
+    let units = unsafe { std::slice::from_raw_parts(value as *const u16, length as usize - 1) };
+    Some(String::from_utf16_lossy(units))
+}
+
+/// The bytes of the resource `id` of the kind `kind` of `module`, or `None`.
+fn resource(module: HMODULE, id: u16, kind: u16) -> Option<Vec<u8>> {
+    let name = PCWSTR(usize::from(id) as *const u16);
+    let kind = PCWSTR(usize::from(kind) as *const u16);
+    // SAFETY: integer resource IDs of a module that is loaded as resource data; the bytes are
+    // copied before the module is freed.
+    unsafe {
+        let info = FindResourceW(Some(module), name, kind);
+        if info.is_invalid() {
+            return None;
+        }
+        let size = SizeofResource(Some(module), info) as usize;
+        let data = LoadResource(Some(module), info).ok()?;
+        let bytes = LockResource(data) as *const u8;
+        (!bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, size).to_vec())
+    }
+}
+
+/// The taskbar, Task Manager and File Explorer show `fn8` for the app: the name of the
+/// version info, as the Tauri app had it (`productName` of its config).
+#[test]
+fn the_app_program_is_named_fn8() {
+    for name in ["FileDescription", "ProductName", "CompanyName"] {
+        assert_eq!(version_text(name).as_deref(), Some("fn8"), "{name}");
+    }
+    assert_eq!(
+        version_text("ProductVersion").as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        version_text("OriginalFilename").as_deref(),
+        Some("fn8-ui.exe")
+    );
+}
+
+/// The program has the icon at the 2 IDs (the window class and File Explorer take 1, the
+/// window icons of the exact size take [`APP_ICON_RESOURCE_ID`]) and the manifest of GPUI:
+/// per-monitor DPI awareness V2 and Common Controls 6, as the Tauri app had them.
+#[test]
+fn the_app_program_has_the_icon_and_the_manifest() {
+    /// `RT_GROUP_ICON` and `RT_MANIFEST`.
+    const GROUP_ICON: u16 = 14;
+    const MANIFEST: u16 = 24;
+    let exe = HSTRING::from(env!("CARGO_BIN_EXE_fn8-ui"));
+    // SAFETY: loads the file only as resource data; no code runs.
+    let module = unsafe {
+        LoadLibraryExW(
+            &exe,
+            None,
+            LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE,
+        )
+    }
+    .expect("load fn8-ui.exe as resources");
+    let icon_1 = resource(module, 1, GROUP_ICON);
+    let icon_app = resource(module, APP_ICON_RESOURCE_ID, GROUP_ICON);
+    let manifest =
+        resource(module, 1, MANIFEST).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    // SAFETY: the module of `LoadLibraryExW` above; no pointer into it lives on.
+    unsafe { FreeLibrary(module) }.expect("FreeLibrary");
+    // The 2 groups list the same pictures; only the IDs of their pictures differ.
+    let (icon_1, icon_app) = (
+        icon_1.expect("no icon at ID 1"),
+        icon_app.expect("no app icon"),
+    );
+    assert_eq!(icon_1.len(), icon_app.len(), "the 2 icons differ");
+    assert_eq!(icon_1[..6], icon_app[..6], "the 2 icons differ");
+    let manifest = manifest.expect("no manifest");
+    for part in [
+        "PerMonitorV2",
+        "Microsoft.Windows.Common-Controls",
+        "asInvoker",
+    ] {
+        assert!(
+            manifest.contains(part),
+            "the manifest lacks {part}:\n{manifest}"
+        );
     }
 }
 

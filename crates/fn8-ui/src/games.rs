@@ -1,6 +1,6 @@
 //! Settings > Games (WP-U4): the scan for the index, the programs of the menu `Add game` and
 //! the folder rule. The rules are in `fn8_games`; this module only asks them. The list logic of
-//! the screen is in `ui/src/lib/games.ts`.
+//! the screen is in `fn8_view::games`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

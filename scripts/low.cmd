@@ -1,6 +1,6 @@
 @echo off
 rem Runs one command at below-normal priority with 4 build jobs, so that a game the owner
-rem plays keeps its CPU time. Child processes (cargo, rustc, bun, python) inherit the priority.
+rem plays keeps its CPU time. Child processes (cargo, rustc, python) inherit the priority.
 rem It runs in the same console: no new window. The exit code is the exit code of the command.
 rem
 rem Usage: scripts\low.cmd cargo test -p fn8-types

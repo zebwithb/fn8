@@ -1,6 +1,6 @@
-//! Without its default feature `webview`, `fn8-ui` is the backend of the app with no web view
-//! (WP-GP2, acceptance 1): its normal and build dependencies have no Tauri, no `wry`, no `tao`
-//! and no WebView2.
+//! fn8 has no web view (WP-GP2 acceptance 1, WP-GP25): the normal and build dependencies of
+//! each crate of the workspace, with the app `fn8-ui.exe` of `crates/fn8-app`, have no Tauri,
+//! no `wry`, no `tao` and no WebView2.
 
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -12,13 +12,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WEB_VIEW_PREFIXES: [&str; 4] = ["tauri", "wry", "tao", "webview2"];
 
 #[test]
-fn without_webview_the_dependency_tree_has_no_web_view_crate() {
+fn the_dependency_tree_of_the_workspace_has_no_web_view_crate() {
     let output = Command::new(env!("CARGO"))
         .args([
             "tree",
-            "-p",
-            "fn8-ui",
-            "--no-default-features",
+            "--workspace",
             "-e",
             "normal,build",
             "--prefix",
@@ -37,10 +35,12 @@ fn without_webview_the_dependency_tree_has_no_web_view_crate() {
         "cargo tree failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        tree.lines().any(|line| line.starts_with("fn8-ui ")),
-        "the tree has no fn8-ui:\n{tree}"
-    );
+    for program in ["fn8-ui ", "fn8-app ", "gpui "] {
+        assert!(
+            tree.lines().any(|line| line.starts_with(program)),
+            "the tree has no {program}:\n{tree}"
+        );
+    }
     let web_view: Vec<&str> = tree
         .lines()
         .filter(|line| {
@@ -51,6 +51,6 @@ fn without_webview_the_dependency_tree_has_no_web_view_crate() {
         .collect();
     assert!(
         web_view.is_empty(),
-        "crates of the web view without the feature `webview`: {web_view:?}"
+        "crates of a web view in the workspace: {web_view:?}"
     );
 }

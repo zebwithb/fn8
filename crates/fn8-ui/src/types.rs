@@ -1,4 +1,4 @@
-//! Request and response data types shared between the Rust backend and Svelte UI.
+//! Request and response data types of the backend and the window.
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -298,8 +298,8 @@ impl LibraryClip {
     }
 }
 
-/// True when `edits` change a clip of `duration_ms`: the rule of `hasEdits` in
-/// `ui/src/lib/edits.ts` (the editor stores no edits when it is false).
+/// True when `edits` change a clip of `duration_ms` (the editor stores no edits when it is
+/// false).
 pub fn has_edits(edits: &ClipEdits, duration_ms: u32) -> bool {
     let whole = match edits.parts.as_slice() {
         [part] => !part.removed && part.speed == Speed::Normal,
@@ -349,8 +349,8 @@ pub enum ExportOutput {
     SaveAsNew,
 }
 
-/// Something that happened in the recorder. The UI receives it as the
-/// Tauri event [`UI_EVENT`].
+/// Something that happened in the recorder. The window receives it as
+/// [`crate::AppEvent::Ui`].
 // One event for each change, never in a hot loop: a `Box` would only change the patterns.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,17 +472,6 @@ impl UiEvent {
     }
 }
 
-/// The location of `screen` in the window (`ui/src/App.svelte`).
-pub fn screen_hash(screen: Screen) -> &'static str {
-    match screen {
-        Screen::Library => "#/library",
-        Screen::Settings => "#/settings",
-    }
-}
-
-/// Name of the Tauri event that carries a [`UiEvent`].
-pub const UI_EVENT: &str = "fn8://event";
-
 /// Facts about the app for the Settings screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInfo {
@@ -587,7 +576,7 @@ pub struct StorageUsage {
     pub cap_bytes: Option<u64>,
     /// Number of clips currently in the library.
     pub clip_count: usize,
-    /// Root folder where clips are stored (also used for Tauri asset protocol scope).
+    /// Root folder where clips are stored.
     pub clip_folder: PathBuf,
 }
 
@@ -1137,26 +1126,6 @@ pub struct TrackAudio {
     pub gain_db: f64,
     /// Interleaved samples with [`TrackAudio::channels`] channels, full level 1.0.
     pub samples: Vec<f32>,
-}
-
-impl TrackAudio {
-    /// The size of the header of [`TrackAudio::to_bytes`].
-    pub const HEADER_BYTES: usize = 24;
-
-    /// The binary answer of the command `decode_track`, little endian: the sample rate (u32),
-    /// the channels (u32), the start in ms (f64), the gain in dB (f64), then the samples
-    /// (f32). `ui/src/lib/audio.ts` reads it. JSON would be about 4 times larger.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(Self::HEADER_BYTES + self.samples.len() * 4);
-        bytes.extend_from_slice(&self.sample_rate.to_le_bytes());
-        bytes.extend_from_slice(&u32::from(self.channels).to_le_bytes());
-        bytes.extend_from_slice(&self.start_ms.to_le_bytes());
-        bytes.extend_from_slice(&self.gain_db.to_le_bytes());
-        for sample in &self.samples {
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        bytes
-    }
 }
 
 /// Compute the predicted export of `req` with `encoding` (the codec and the format order of
