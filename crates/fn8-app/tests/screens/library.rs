@@ -926,17 +926,19 @@ async fn picture(
             .timer(Duration::from_millis(30))
             .await;
     }
-    window.update(cx, |view, window, cx| {
-        let library = view
-            .screen_view(ScreenId::Library)
+    let library = window.update(cx, |view, _, _| {
+        view.screen_view(ScreenId::Library)
             .cloned()
             .and_then(|view| view.downcast::<LibraryView>().ok())
-            .expect("the library");
-        setup(&library, &mock, window, cx);
+            .expect("the library")
     })?;
-    // The reads that the change started.
+    // Outside an update of the app view: the keys of a state go through the window.
+    any.update(cx, |_, window, cx| setup(&library, &mock, window, cx))?;
+    // The reads that the change started, and a motion that it started (a menu opens with a
+    // shutter: it starts at its first frame, so 1 frame first, then the wait).
+    settled_picture(any, cx).await?;
     cx.background_executor()
-        .timer(Duration::from_millis(100))
+        .timer(Duration::from_millis(400))
         .await;
     let (image, quads, underlines, areas) = settled_picture(any, cx).await?;
     let file = format!("library-{name}-{width}x{height}-{theme_name}");
@@ -1000,8 +1002,14 @@ fn states() -> Vec<State> {
                 library.focus_card(Some(first), window, cx)
             });
             // The card, its select box, its star, its `...`: Enter opens the menu.
+            // A press of the keyboard clicks on the key-up, as Windows sends it.
             for key in ["tab", "tab", "tab", "enter"] {
-                window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
+                let keystroke = gpui::Keystroke::parse(key).expect("a key");
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                    cx,
+                );
             }
         }),
         ("rename", MockBackend::new, |library, mock, window, cx| {
