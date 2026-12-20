@@ -6,6 +6,7 @@
 //! GPUI 0.3.0 gives no window handle without the `raw-window-handle` crate, so the frame finds
 //! its windows on the thread of the window by the window class of GPUI. The app has 1 window.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use fn8_types::config::Config;
@@ -39,11 +40,44 @@ pub fn show(_window: &Window) {
     }
 }
 
+/// The answer of Windows to "do you reduce motion" that the tests pin: 0 asks Windows, 1 is
+/// "no", 2 is "yes".
+static WINDOWS_MOTION: AtomicU8 = AtomicU8::new(0);
+
+/// Pin the answer of Windows to "do you reduce motion" for this process (`None`: ask Windows
+/// again). Only for the tests: a test of the app must not follow the setting "Animation
+/// effects" of the PC that runs it. The app never calls it.
+#[doc(hidden)]
+pub fn pin_windows_motion(reduced: Option<bool>) {
+    let pin = match reduced {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    WINDOWS_MOTION.store(pin, Ordering::Relaxed);
+}
+
+/// Motion is reduced when `ui.motion` is off (`setting` false) or Windows reduces motion:
+/// the pinned answer, else the answer of `windows`.
+fn reduces_motion(setting: bool, pin: u8, windows: impl FnOnce() -> bool) -> bool {
+    !setting
+        || match pin {
+            1 => false,
+            2 => true,
+            _ => windows(),
+        }
+}
+
 /// Motion is off when `ui.motion` is off or Windows reduces motion (the setting "Animation
 /// effects", `SPI_GETCLIENTAREAANIMATION`): the kit reads it from `App::reduce_motion`.
 pub fn follow_reduced_motion(config: Option<&Config>, cx: &mut App) {
     let setting = config.is_none_or(|config| config.ui.motion);
-    cx.set_reduce_motion(!setting || windows_impl::windows_reduces_motion());
+    let pin = WINDOWS_MOTION.load(Ordering::Relaxed);
+    cx.set_reduce_motion(reduces_motion(
+        setting,
+        pin,
+        windows_impl::windows_reduces_motion,
+    ));
 }
 
 /// The CPU time of this process: kernel and user, all threads.
@@ -262,5 +296,22 @@ mod windows_impl {
                 tracing::warn!("cannot set the window icons: {error}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reduces_motion;
+
+    #[test]
+    fn a_pinned_answer_of_windows_wins_over_the_real_one() {
+        // No pin: the answer of Windows.
+        assert!(reduces_motion(true, 0, || true));
+        assert!(!reduces_motion(true, 0, || false));
+        // A pin: the real answer is not asked.
+        assert!(!reduces_motion(true, 1, || panic!("asked Windows")));
+        assert!(reduces_motion(true, 2, || panic!("asked Windows")));
+        // `ui.motion` off reduces the motion with each answer.
+        assert!(reduces_motion(false, 1, || false));
     }
 }

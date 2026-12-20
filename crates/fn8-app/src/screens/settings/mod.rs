@@ -879,6 +879,8 @@ pub(crate) mod test_app {
         name: &str,
         change: impl FnOnce(&mut Config),
     ) -> (&'a mut VisualTestContext, Entity<AppModel>, Entity<S>) {
+        // A test must not follow the setting "Animation effects" of the PC that runs it.
+        crate::shell::pin_windows_motion(Some(false));
         cx.update(|cx| {
             crate::kit::init(cx);
             crate::shell::init(cx);

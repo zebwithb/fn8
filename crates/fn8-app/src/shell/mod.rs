@@ -61,7 +61,7 @@ pub mod smoke;
 mod status_bar;
 mod top_bar;
 
-pub use frame::{paint_hidden_windows, process_cpu_time, size_hidden_windows};
+pub use frame::{paint_hidden_windows, pin_windows_motion, process_cpu_time, size_hidden_windows};
 pub use status_bar::{QueueView, StatusBar};
 pub use top_bar::{TopBar, modes};
 

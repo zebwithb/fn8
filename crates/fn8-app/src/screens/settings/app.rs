@@ -585,6 +585,7 @@ mod tests {
     fn section(
         cx: &mut TestAppContext,
     ) -> (Entity<AppModel>, Entity<AppSection>, &mut VisualTestContext) {
+        crate::shell::pin_windows_motion(Some(false));
         cx.update(|cx| {
             crate::kit::init(cx);
             crate::shell::init(cx);

@@ -33,8 +33,11 @@ impl Render for Harness {
 }
 
 /// The keys of the kit and the shell. The motion is off (`App::reduce_motion`), so a menu
-/// takes a click in its first frame; the test of the motion turns it on.
+/// takes a click in its first frame; the test of the motion turns it on. The app sets the
+/// motion again at each change of the config, from `ui.motion` and the answer of Windows:
+/// that answer is pinned to "no reduced motion", so a test runs the same on each PC.
 pub fn init(cx: &mut TestAppContext) {
+    fn8_app::shell::pin_windows_motion(Some(false));
     cx.update(|cx| {
         fn8_app::kit::init(cx);
         fn8_app::shell::init(cx);
