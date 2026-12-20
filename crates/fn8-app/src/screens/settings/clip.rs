@@ -19,8 +19,8 @@ use fn8_view::budget::has_av1;
 use fn8_view::format::{clip_length, format as output_format, limit_mb, mbps};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _,
-    px,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{RowHelp, Section, row, row_with};

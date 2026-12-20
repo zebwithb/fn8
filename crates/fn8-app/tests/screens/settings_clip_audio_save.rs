@@ -2,28 +2,33 @@
 //! depend on other values, the key recorder, the tests of the keys, and the lease of the mic
 //! meter. Each app comes from the mock backend: no microphone, no recorder, no sound.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fn8_app::kit::key_recorder::{key_vk, mods_of, mouse_button_vk, reserved_key_name};
 use fn8_app::model::{AppModel, Startup};
-use fn8_app::screens::settings::SectionOrder;
-use fn8_app::shell::{AppView, Route};
+use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
+use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_types::budget::Resolution;
 use fn8_types::config::{
     AudioSource, Config, EncodeProfile, EncoderSpeed, KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT,
     MOD_WIN, SizeMode, VK_F8, VK_XBUTTON1, VK_XBUTTON2,
 };
+use fn8_types::ipc::Status;
 use fn8_ui::mic_level::{MeterRun, MicWatch};
-use fn8_ui::types::MicHealth;
+use fn8_ui::types::{MicHealth, RunningProgram};
 use fn8_ui::{AppEvent, AppState, Backend, MockBackend, UiEvent};
+use fn8_view::format::{KeyRole, held_mods_label};
 use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    NavigationDirection, TestAppContext, VisualTestContext, point, px, size,
+    NavigationDirection, PlatformInput, TestAppContext, VisualTestContext, WindowVisibility, point,
+    px, size,
 };
 
-use crate::common::{self, click, keys, tree};
+use crate::common::{self, center, click, count_nodes, keys, tree};
 
 #[gpui::test]
 fn the_sections_open(cx: &mut TestAppContext) {
@@ -145,6 +150,44 @@ fn go(cx: &mut VisualTestContext, view: &Entity<AppView>, route: Route) {
     cx.run_until_parked();
 }
 
+/// The model takes the recorder status `status` (the event of the backend).
+fn send_status(cx: &mut VisualTestContext, model: &Entity<AppModel>, status: Status) {
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.handle_event(
+                AppEvent::Ui(UiEvent::Status {
+                    status: Some(status),
+                }),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+}
+
+/// The section Save of the Settings of `view` (Settings built it).
+fn save_section(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<SaveSection> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of("Save").cloned())
+    })
+    .expect("the section Save")
+    .downcast::<SaveSection>()
+    .expect("a SaveSection")
+}
+
+/// The screen of the route of `view`.
+fn screen(cx: &mut VisualTestContext, view: &Entity<AppView>) -> ScreenId {
+    view.read_with(cx, |view, _| view.route().screen())
+}
+
+/// The count of the predictions of the output format that Clip and Save started.
+fn predictions(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|_, cx| SaveSection::predictions(cx))
+}
+
 // ---------- Clip ----------
 
 #[gpui::test]
@@ -245,11 +288,16 @@ fn with_advanced_off_its_rows_are_gone_and_the_limit_ends_at_50(cx: &mut TestApp
         "up to 10,000 MB"
     );
     click(cx, "advanced");
-    // Advanced off again: the field shows at most 50 (the config keeps its value, and
-    // `Config::clip_encode` caps it).
+    // Advanced off again: the field shows at most 50, and the config keeps its value
+    // (`Config::clip_encode` caps it).
     let shown = cx.debug_bounds("number-Limit in MB").map(|_| ()).is_some();
     assert!(shown);
     assert!(shows(cx, "50"), "the field shows 50");
+    assert_eq!(
+        config(cx, &mock).clip.limit_bytes,
+        800_000_000,
+        "the config keeps 800 MB"
+    );
 }
 
 #[gpui::test]
@@ -592,7 +640,7 @@ fn the_mic_level_is_held_with_push_to_talk_up(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_recorder_hears_a_chord_ends_on_esc_and_takes_each_key(cx: &mut TestAppContext) {
-    let (mock, model, _, cx) = open(cx, MockBackend::new(), "save");
+    let (mock, model, view, cx) = open(cx, MockBackend::new(), "save");
     assert!(shows(cx, "F8"), "the save key is F8 by default");
     click(cx, "save-key-change");
     assert!(shows(cx, "Cancel"), "Cancel while it listens");
@@ -615,13 +663,23 @@ fn the_recorder_hears_a_chord_ends_on_esc_and_takes_each_key(cx: &mut TestAppCon
     assert!(!shows(cx, "Cancel"));
     assert_eq!(config(cx, &mock).hotkey.save_vk, 0x78);
 
-    // `?`, Ctrl+, and Q act not while it listens: Q is a key, with its warning.
+    // `?`, Ctrl+1 and Q act not while it listens. `?` is no key of the recorder: it listens
+    // on. Ctrl+1 is the new key, and the window stays on Settings. Q is a key, with its
+    // warning.
     click(cx, "save-key-change");
     keys(cx, "shift-/");
-    keys(cx, "ctrl-,");
     let popups = cx.update(|_, cx| model.read(cx).popups(cx));
     assert!(!popups.keys, "? opened the Keys list");
     assert!(shows(cx, "Cancel"), "still listening");
+    keys(cx, "ctrl-1");
+    assert_eq!(
+        screen(cx, &view),
+        ScreenId::Settings,
+        "Ctrl+1 opened the Library"
+    );
+    let hotkey = config(cx, &mock).hotkey;
+    assert_eq!((hotkey.save_vk, hotkey.save_mods), (0x31, MOD_CTRL));
+    click(cx, "save-key-change");
     keys(cx, "q");
     let popups = cx.update(|_, cx| model.read(cx).popups(cx));
     assert!(!popups.queue, "Q opened the queue");
@@ -729,17 +787,24 @@ fn the_orders_of_a_route_test_and_change_the_save_key(cx: &mut TestAppContext) {
             change: true,
         },
     );
-    assert!(shows(cx, "Cancel"), "the recorder listens");
+    let save = save_section(cx, &view);
+    assert_eq!(
+        save.read_with(cx, |s, _| s.orders().to_vec()),
+        vec![SectionOrder::Test, SectionOrder::Change]
+    );
+    assert!(
+        shows(cx, "Cancel"),
+        "the order Change: the recorder listens"
+    );
     keys(cx, "f10");
     assert_eq!(config(cx, &mock).hotkey.save_vk, 0x79);
-    let _ = SectionOrder::Change;
 }
 
 #[gpui::test]
 fn a_recorder_ends_when_the_focus_or_the_section_leaves_not_with_the_window(
     cx: &mut TestAppContext,
 ) {
-    let (mock, _, _, cx) = open(cx, MockBackend::new(), "save");
+    let (mock, _, view, cx) = open(cx, MockBackend::new(), "save");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     // The window loses the focus: the recorder keeps listening (`KeyRecorder.svelte`), and the
@@ -756,10 +821,14 @@ fn a_recorder_ends_when_the_focus_or_the_section_leaves_not_with_the_window(
     click(cx, "sound");
     assert!(!config(cx, &mock).confirm.sound, "the click acted");
     assert!(!shows(cx, "Cancel"), "the focus left");
-    // Another section ends it.
+    // Another section ends it. The window is inactive while the section changes, so no
+    // focus out ends it: only the hide of the section does.
     click(cx, "long-key-recorder-change");
-    click(cx, "section-clip");
-    click(cx, "section-save");
+    cx.deactivate_window();
+    go(cx, &view, Route::settings(Some("clip")));
+    go(cx, &view, Route::settings(Some("save")));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     assert!(!shows(cx, "Cancel long key"), "another section ends it");
     keys(cx, "f12");
     assert_eq!(config(cx, &mock).hotkey.long_vk, 0, "no key after it ended");
@@ -773,6 +842,498 @@ fn each_section_draws_no_frame_while_idle(cx: &mut TestAppContext) {
     }
 }
 
+// ---------- The fix round (WP-GP9F) ----------
+
+/// A running program that also uses F8.
+fn medal() -> RunningProgram {
+    RunningProgram {
+        exe: "Medal.exe".into(),
+        window: true,
+    }
+}
+
+#[gpui::test]
+fn f8_clash_reads_the_programs_once_for_each_open_and_each_new_role(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = open(cx, MockBackend::new(), "save");
+    let save = save_section(cx, &view);
+    let reads = |cx: &mut VisualTestContext| save.read_with(cx, |s, _| s.clash_reads());
+    assert_eq!(
+        reads(cx),
+        1,
+        "1 read at the open of Save (F8 is the save key)"
+    );
+    for volume in 0..10 {
+        cx.update(|_, cx| {
+            model.update(cx, |m, cx| {
+                m.update_config(|c| c.confirm.volume = volume * 10, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+    for restarts in 1..=10 {
+        let mut status = fn8_ui::backend::sample_status();
+        status.mic_held = restarts % 2 == 1;
+        status.buffer_restarts = restarts;
+        send_status(cx, &model, status);
+    }
+    assert_eq!(
+        reads(cx),
+        1,
+        "10 config changes and 10 status changes read nothing"
+    );
+    // The window is on another screen: nothing reads.
+    go(cx, &view, Route::Library);
+    send_status(cx, &model, fn8_ui::backend::sample_status());
+    assert_eq!(reads(cx), 1);
+    go(cx, &view, Route::settings(Some("save")));
+    assert_eq!(reads(cx), 2, "1 read for the new open");
+    // The long key takes F8 after the save key left it: 1 read for the new role.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(
+                |c| {
+                    c.hotkey.save_vk = 0x78;
+                    c.hotkey.long_vk = VK_F8;
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(reads(cx), 3, "1 read for the long key");
+}
+
+#[gpui::test]
+fn a_late_clash_result_for_an_old_role_shows_no_bar(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = open(cx, MockBackend::new(), "save");
+    let save = save_section(cx, &view);
+    // The result of the read for the save key on F8: the bar shows under Key.
+    cx.update(|_, cx| {
+        save.update(cx, |s, cx| {
+            s.clash_result(KeyRole::Save, Ok(vec![medal()]), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, "F8 clash"));
+    assert_eq!(
+        tip(cx, "F8 clash"),
+        "Medal is running and also uses F8, so change the key in one program."
+    );
+    // The key changes to F9; then the read for F8 ends late: no bar under the new key.
+    cx.update(|_, cx| model.update(cx, |m, cx| m.update_config(|c| c.hotkey.save_vk = 0x78, cx)));
+    cx.run_until_parked();
+    assert!(!shows(cx, "F8 clash"), "the bar went with the key");
+    cx.update(|_, cx| {
+        save.update(cx, |s, cx| {
+            s.clash_result(KeyRole::Save, Ok(vec![medal()]), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(
+        !shows(cx, "F8 clash"),
+        "a late result showed F8 clash under F9"
+    );
+}
+
+#[gpui::test]
+fn the_floor_field_is_disabled_at_the_first_open_with_size_quality(cx: &mut TestAppContext) {
+    let mock = mock_with(|c| {
+        c.advanced.enabled = true;
+        c.advanced.size_mode = SizeMode::Quality;
+        c.advanced.min_bits_per_pixel = Some(0.05);
+    });
+    let (mock, _, _, cx) = open(cx, mock, "clip");
+    click(cx, "number-Floor in bits per pixel");
+    keys(cx, "ctrl-a 0 . 1 enter");
+    assert_eq!(
+        config(cx, &mock).advanced.min_bits_per_pixel,
+        Some(0.05),
+        "a disabled field took input"
+    );
+}
+
+#[gpui::test]
+fn save_predicts_again_after_a_new_profile(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = open(cx, mock_with(|c| c.hotkey.long_vk = 0x78), "save");
+    go(cx, &view, Route::settings(Some("clip")));
+    click(cx, "profile-segment-2");
+    let before = predictions(cx);
+    go(cx, &view, Route::settings(Some("save")));
+    assert_eq!(
+        predictions(cx) - before,
+        1,
+        "Save predicts the memory of the long key for the new profile"
+    );
+}
+
+#[gpui::test]
+fn a_left_press_that_brings_the_window_back_ends_the_listening(cx: &mut TestAppContext) {
+    let (mock, _, _, cx) = open(cx, MockBackend::new(), "save");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    click(cx, "save-key-change");
+    let at = center(cx, "sound");
+    cx.deactivate_window();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    // The click on Sound brings the window back. GPUI tells no focus out for it: the frame
+    // before it was inactive.
+    cx.simulate_click(at, Modifiers::none());
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(!config(cx, &mock).confirm.sound, "the click acted");
+    assert!(!shows(cx, "Cancel"), "the recorder still listens");
+    keys(cx, "f11");
+    assert_eq!(
+        config(cx, &mock).hotkey.save_vk,
+        VK_F8,
+        "no key after it ended"
+    );
+}
+
+#[gpui::test]
+fn the_mic_meter_asks_only_while_the_window_is_visible(cx: &mut TestAppContext) {
+    let (meter, model, _, cx) = meter_app(cx);
+    assert!(meter.running());
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    cx.run_until_parked();
+    assert!(!meter.running(), "a hidden window stops it");
+    // The app would open the stream for an ask now: the row asks nothing while the window
+    // is hidden.
+    cx.update(|_, cx| model.read(cx).set_window_shown(true));
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    assert!(
+        !meter.running(),
+        "the row asked while the window was hidden"
+    );
+    cx.update(|_, cx| model.read(cx).set_window_shown(false));
+    // The window shows again: an ask at once, with no wait for the next 5 s.
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert!(meter.running(), "no ask at once when the window showed");
+}
+
+#[gpui::test]
+fn one_key_test_runs_at_a_time_across_save_and_audio(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = open(cx, mock_with(|c| c.audio.push_to_talk_vk = 0x56), "save");
+    let save = save_section(cx, &view);
+    go(cx, &view, Route::settings(Some("audio")));
+    let at = center(cx, "talk-test");
+    // The test of the save key runs, and the user clicks `Test` of push to talk before it
+    // ends (1 update: the test of the mock has not ended).
+    cx.update(|window, cx| {
+        save.update(cx, |s, cx| s.test_key(KeyRole::Save, window, cx));
+        assert_eq!(
+            SaveSection::key_rows(&model, cx).testing,
+            Some(KeyRole::Save)
+        );
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(input, cx);
+        }
+    });
+    cx.run_until_parked();
+    assert!(!shows(cx, "V works"), "a second key test ran");
+    let rows = cx.update(|_, cx| SaveSection::key_rows(&model, cx));
+    assert_eq!(rows.testing, None);
+    assert_eq!(
+        rows.notices.get(&KeyRole::Save).map(|n| n.title.clone()),
+        Some("F8 works".to_owned())
+    );
+    // After the test, `Test` of push to talk works.
+    click(cx, "talk-test");
+    assert!(shows(cx, "V works"));
+}
+
+#[gpui::test]
+fn the_state_of_settings_goes_when_the_user_leaves(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = open(cx, mock_with(|c| c.audio.push_to_talk_vk = 0x56), "clip");
+    // `Custom` stays while Settings shows, and goes with a leave.
+    click(cx, "limit-segment-2");
+    assert!(shows(cx, "Limit in MB"));
+    go(cx, &view, Route::settings(Some("save")));
+    go(cx, &view, Route::settings(Some("clip")));
+    assert!(shows(cx, "Limit in MB"), "another section keeps Custom");
+    go(cx, &view, Route::Library);
+    go(cx, &view, Route::settings(Some("clip")));
+    assert!(!shows(cx, "Limit in MB"), "Custom outlived the leave");
+    // The notice of a key row goes with a leave.
+    go(cx, &view, Route::settings(Some("save")));
+    click(cx, "save-key-change");
+    keys(cx, "q");
+    assert!(shows(cx, "Game key"));
+    go(cx, &view, Route::Library);
+    go(cx, &view, Route::settings(Some("save")));
+    assert!(!shows(cx, "Game key"), "the notice outlived the leave");
+    // A test that ends after the leave shows nothing.
+    let save = save_section(cx, &view);
+    cx.update(|window, cx| {
+        save.update(cx, |s, cx| s.test_key(KeyRole::Save, window, cx));
+        view.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
+    });
+    cx.run_until_parked();
+    go(cx, &view, Route::settings(Some("save")));
+    assert!(!shows(cx, "Q works"), "a late test showed its notice");
+    // A start of a recorder in Save clears the notice of push to talk.
+    go(cx, &view, Route::settings(Some("audio")));
+    click(cx, "talk-test");
+    assert!(shows(cx, "V works"));
+    go(cx, &view, Route::settings(Some("save")));
+    click(cx, "save-key-change");
+    keys(cx, "escape");
+    go(cx, &view, Route::settings(Some("audio")));
+    assert!(
+        !shows(cx, "V works"),
+        "a start in Save kept the notice of push to talk"
+    );
+}
+
+/// The top bar draws a frame for each status change (`shell/top_bar.rs`), so the count of the
+/// frames cannot show the section: the test counts the notifies of the section Save.
+#[gpui::test]
+fn a_status_change_that_save_does_not_show_draws_nothing_in_it(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = open(cx, MockBackend::new(), "save");
+    let save = save_section(cx, &view);
+    let notifies = Rc::new(Cell::new(0u32));
+    let count = Rc::clone(&notifies);
+    let _observer = cx.update(|_, cx| cx.observe(&save, move |_, _| count.set(count.get() + 1)));
+    for restarts in 1..=10 {
+        let mut status = fn8_ui::backend::sample_status();
+        status.buffer_restarts = restarts;
+        status.mic_held = restarts % 2 == 1;
+        send_status(cx, &model, status);
+    }
+    assert_eq!(
+        notifies.get(),
+        0,
+        "10 status changes that Save does not show"
+    );
+    // The recorder stops: `Test` turns off, so the section draws.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.handle_event(AppEvent::Ui(UiEvent::Status { status: None }), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(notifies.get() > 0, "a shown change drew nothing");
+}
+
+#[gpui::test]
+fn hidden_sections_start_no_prediction(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = open(cx, MockBackend::new(), "clip");
+    go(cx, &view, Route::settings(Some("save")));
+    go(cx, &view, Route::Library);
+    let before = predictions(cx);
+    for step in 0..10u32 {
+        let mut status = fn8_ui::backend::sample_status();
+        status.encoder = format!("h264_nvenc {}x900 60 fps 4.94 Mbps", 1600 + 2 * step);
+        send_status(cx, &model, status);
+        cx.update(|_, cx| {
+            model.update(cx, |m, cx| {
+                m.update_config(|c| c.clip.seconds = 30 + step, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(predictions(cx) - before, 0, "a hidden section predicted");
+    go(cx, &view, Route::settings(Some("clip")));
+    assert_eq!(
+        predictions(cx) - before,
+        1,
+        "the open of Clip predicts once"
+    );
+}
+
+#[gpui::test]
+fn a_cold_start_on_the_route_of_the_key_test_runs_the_test(cx: &mut TestAppContext) {
+    let route = Route::Settings {
+        section: Some("save".into()),
+        test: true,
+        change: false,
+    };
+    let (_, _, _, cx) = common::app(cx, route, false);
+    assert!(shows(cx, "F8 works"), "the test of the tray did not run");
+}
+
+#[gpui::test]
+fn low_quality_shows_with_each_of_its_3_tips(cx: &mut TestAppContext) {
+    // A fixed resolution and a small limit: the limit that the resolution needs.
+    let (_, _, _, cx) = open(
+        cx,
+        mock_with(|c| {
+            c.clip.limit_bytes = 1_000_000;
+            c.clip.seconds = 300;
+            c.clip.resolution = Resolution::P1080;
+        }),
+        "clip",
+    );
+    assert!(shows(cx, "Low quality"));
+    let fixed = tip(cx, "Low quality");
+    assert!(
+        fixed.starts_with("1080p needs ")
+            && fixed.ends_with(" MB for 5 min, so use Auto or a higher limit."),
+        "{fixed}"
+    );
+    // Auto: the length is long for the limit.
+    let (_, _, _, cx) = open(
+        cx,
+        mock_with(|c| {
+            c.clip.limit_bytes = 1_000_000;
+            c.clip.seconds = 300;
+        }),
+        "clip",
+    );
+    assert_eq!(
+        tip(cx, "Low quality"),
+        "5 min is long for 1 MB, so use a shorter length or a higher limit."
+    );
+    // A fixed bitrate.
+    let (_, _, _, cx) = open(
+        cx,
+        mock_with(|c| {
+            c.advanced.enabled = true;
+            c.advanced.size_mode = SizeMode::Bitrate;
+            c.advanced.video_bitrate = 1_000_000;
+            c.clip.resolution = Resolution::P2160;
+        }),
+        "clip",
+    );
+    assert_eq!(
+        tip(cx, "Low quality"),
+        "1.00 Mbps is low for this picture, so use a smaller resolution or a higher bitrate."
+    );
+}
+
+#[gpui::test]
+fn buffer_restarts_shows_after_a_change_that_restarts_the_buffer(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = open(cx, MockBackend::new(), "clip");
+    click(cx, "auto-copy");
+    assert!(!shows(cx, "Buffer restarts"), "Auto copy restarts nothing");
+    pick(cx, "length", "length-menu-item-0");
+    assert!(shows(cx, "Buffer restarts"));
+    assert_eq!(
+        tip(cx, "Buffer restarts"),
+        "The buffer starts again with the new settings."
+    );
+}
+
+#[gpui::test]
+fn the_recorder_shows_the_held_modifiers_takes_mouse_5_and_refuses_space(cx: &mut TestAppContext) {
+    let (mock, _, _, cx) = open(cx, MockBackend::new(), "save");
+    click(cx, "save-key-change");
+    cx.simulate_modifiers_change(Modifiers {
+        control: true,
+        shift: true,
+        ..Modifiers::none()
+    });
+    cx.run_until_parked();
+    assert!(
+        shows(cx, &held_mods_label(MOD_CTRL | MOD_SHIFT)),
+        "the held modifiers"
+    );
+    cx.simulate_modifiers_change(Modifiers::none());
+    keys(cx, "space");
+    assert!(shows(cx, "Key not permitted"));
+    assert!(shows(cx, "Space"));
+    assert!(shows(cx, "Cancel"), "still listening");
+    let at = point(px(900.0), px(700.0));
+    for down in [true, false] {
+        let button = MouseButton::Navigate(NavigationDirection::Forward);
+        if down {
+            cx.simulate_event(MouseDownEvent {
+                button,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            });
+        } else {
+            cx.simulate_event(MouseUpEvent {
+                button,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            });
+        }
+    }
+    cx.run_until_parked();
+    assert_eq!(config(cx, &mock).hotkey.save_vk, VK_XBUTTON2);
+    assert!(shows(cx, "Mouse 5"));
+}
+
+#[gpui::test]
+fn question_mark_and_q_act_again_after_the_listening_ends(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = open(cx, MockBackend::new(), "save");
+    click(cx, "save-key-change");
+    keys(cx, "escape");
+    keys(cx, "q");
+    assert!(
+        cx.update(|_, cx| model.read(cx).popups(cx)).queue,
+        "Q opens the queue"
+    );
+    keys(cx, "q");
+    click(cx, "save-key-change");
+    keys(cx, "escape");
+    keys(cx, "shift-/");
+    assert!(
+        cx.update(|_, cx| model.read(cx).popups(cx)).keys,
+        "? opens the Keys list"
+    );
+}
+
+#[gpui::test]
+fn the_mic_meter_stops_and_asks_again_at_a_new_device_and_filter(cx: &mut TestAppContext) {
+    let (meter, _, _, cx) = meter_app(cx);
+    let counts = |meter: &Meter| {
+        (
+            meter.starts.load(Ordering::SeqCst),
+            meter.stops.load(Ordering::SeqCst),
+        )
+    };
+    let (starts, stops) = counts(&meter);
+    assert!(meter.running());
+    pick(cx, "mic-device", "mic-device-menu-item-1");
+    assert_eq!(counts(&meter), (starts + 1, stops + 1), "a new device");
+    assert!(meter.running());
+    click(cx, "noise-filter");
+    assert_eq!(counts(&meter), (starts + 2, stops + 2), "the noise filter");
+    assert!(meter.running());
+}
+
+#[gpui::test]
+fn the_live_level_has_no_status_with_an_empty_name(cx: &mut TestAppContext) {
+    let (meter, _, _, cx) = meter_app(cx);
+    meter.send(MicHealth::Muted, -60);
+    cx.run_until_parked();
+    assert_eq!(
+        count_nodes(cx, "Status", Some("Muted")),
+        1,
+        "the role of the word"
+    );
+    meter.send(MicHealth::Open, -9);
+    cx.run_until_parked();
+    assert!(shows(cx, "-9 dB"));
+    assert_eq!(
+        count_nodes(cx, "Status", Some("")),
+        0,
+        "a status with an empty name"
+    );
+}
+
 // ---------- The map of the keys ----------
 
 #[test]
@@ -780,8 +1341,8 @@ fn the_key_map_has_each_key_of_the_svelte_map() {
     for n in 1..=24u16 {
         assert_eq!(key_vk(&format!("f{n}")), Some((0x6F + n, 0)), "F{n}");
     }
-    assert_eq!(key_vk("f25"), None);
     assert_eq!(key_vk("f0"), None);
+    assert_eq!(key_vk("f65535"), None, "no overflow");
     for c in 'a'..='z' {
         assert_eq!(
             key_vk(&c.to_string()),
@@ -859,7 +1420,7 @@ impl GpuApp {
 }
 
 /// The states of the pictures, in order (each step keeps what the steps before it changed).
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 12] = [
     ("clip", |app, window, cx| {
         app.go(Route::settings(Some("clip")), window, cx)
     }),
@@ -884,6 +1445,22 @@ const STEPS: [Step; 10] = [
     ("audio-balance", |app, _, cx| {
         app.meter.send(MicHealth::Open, -20);
         app.config(cx, |c| c.audio.balance = true)
+    }),
+    ("audio-held", |app, _, cx| {
+        app.config(cx, |c| c.audio.push_to_talk_vk = 0x56);
+        let mut status = fn8_ui::backend::sample_status();
+        status.mic_held = true;
+        app.model.update(cx, |m, cx| {
+            m.handle_event(
+                AppEvent::Ui(UiEvent::Status {
+                    status: Some(status),
+                }),
+                cx,
+            )
+        });
+    }),
+    ("audio-off", |app, _, cx| {
+        app.config(cx, |c| c.audio.microphone = false)
     }),
     ("save", |app, window, cx| {
         app.go(Route::settings(Some("save")), window, cx)
@@ -915,8 +1492,9 @@ fn hidden(width: u32, height: u32) -> gpui::WindowOptions {
     }
 }
 
-/// Draw until 2 frames in a row paint the same quads (at most 8), draw each view once more,
-/// then read the picture back with its quads, underlines and picture areas.
+/// Draw 16 frames 16 ms apart (256 ms, longer than the motion of a switch, 150 ms) and stop
+/// after the 12th once 2 frames in a row paint the same quads, draw each view once more, then
+/// read the picture back with its quads, underlines and picture areas.
 async fn settled(
     window: gpui::AnyWindowHandle,
     cx: &mut gpui::AsyncApp,
@@ -927,7 +1505,7 @@ async fn settled(
     Vec<fn8_app::shot::Area>,
 )> {
     let mut last: Option<Vec<gpui::Bounds<gpui::ScaledPixels>>> = None;
-    for _ in 0..8 {
+    for frame in 0..16 {
         cx.background_executor()
             .timer(Duration::from_millis(16))
             .await;
@@ -935,7 +1513,7 @@ async fn settled(
             window.draw(cx).clear(cx);
             window.painted_quads().iter().map(|q| q.bounds).collect()
         })?;
-        if last.as_ref() == Some(&quads) {
+        if frame >= 12 && last.as_ref() == Some(&quads) {
             break;
         }
         last = Some(quads);

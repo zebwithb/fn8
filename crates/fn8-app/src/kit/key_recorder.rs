@@ -367,4 +367,3 @@ impl Render for KeyRecorder {
             .children(mouse)
     }
 }
-

@@ -325,8 +325,7 @@ impl AudioSection {
     /// `Test` of the row Push to talk: the recorder waits for the key-down of the key. Nothing
     /// while a key test of Save or Audio runs.
     fn test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.read(cx).config(cx).is_none() || key_rows(&self.model, cx).testing.is_some()
-        {
+        if self.model.read(cx).config(cx).is_none() || key_rows(&self.model, cx).testing.is_some() {
             return;
         }
         self.talk.update(cx, |r, cx| r.listen(false, window, cx));
@@ -359,9 +358,7 @@ impl AudioSection {
                         .aria("Push to talk off")
                         .disabled(!microphone)
                         .on_click(move |_, _, cx| {
-                            update_key_rows(&model, cx, |rows| {
-                                rows.notices.remove(&KeyRole::Talk)
-                            });
+                            update_key_rows(&model, cx, |rows| rows.notices.remove(&KeyRole::Talk));
                             model.update(cx, |m, cx| {
                                 m.update_config(
                                     |c| write_key(c, KeyRole::Talk, KeyChord::default()),
