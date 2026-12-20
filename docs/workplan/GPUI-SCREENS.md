@@ -71,3 +71,4 @@ The whole report in your LAST message (the integrator reads only that one), in t
 1. Pictures with color (section 5.8): a picture run records the picture areas only after `kit::record_picture_areas(cx)`, and it checks them with `kit::picture_areas` and `shot::area_failures`. The GPU test of `tests/kit_shared.rs` has no color and does not call them; `tests/gpu_shot.rs` and `GPUI-KIT.md` section 6 show the calls. A screen with a thumbnail, the video or the color wheel adds them in its own GPU test.
 2. Motion (section 5.6): the motion of the kit is `kit::motion_on` and the helpers that `GPUI-KIT.md` section 4 names; `kit/motion.rs` itself is not public.
 3. Where a brief names a section number of `GPUI-KIT.md` that does not exist, find the item by its name in that document: the document is the newer text.
+4. Build a cell of a segmented control with `Segment::new(..)`, never with a struct literal: the struct has fields that a later change of the kit adds.

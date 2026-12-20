@@ -43,5 +43,6 @@ The `Queue` button of the status bar and its count (the shell), the snackbar of 
 
 ## Notes from the last review of the base
 
-1. The contract of the popup is in `GPUI-KIT.md`: it gets the app view (a done job opens the editor), it hears that it opens and closes (take the focus at each open), the focus goes back to the `Queue` button on a close, and the shell keeps the popup for its close motion.
+1. The contract of the popup is in the doc comment of `shell/queue.rs` and in `GPUI-KIT.md` section 1: it gets the app view (a done job opens the editor), and it hears that it opens and closes (`shown`: take the focus at each open; `shown` and `new` run inside an update of the app view, so do not read or update `app` there). The shell keeps the popup for its close motion: while `!is_open()`, draw no click handler and no Tab stop.
 2. The rows of the popup move with the arrows, so they set the key context of a control with arrows (`kit::CONTROL`). The popup never takes the keys of the shell: `Q`, `?`, Esc, Ctrl+1 and Ctrl+, still act.
+3. The focus at a close belongs to the shell, not to you (this replaces "back to the opener" in item 4 and in acceptance 5): it goes to the `Queue` button when the button had the focus at the open and a key closed the queue, else to the open screen. Your test of acceptance 5 checks that the popup has the focus after each open, that Esc and a press outside close it, and that a key of the screen acts after the close.

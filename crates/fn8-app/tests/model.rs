@@ -2358,6 +2358,38 @@ fn the_queue_takes_the_focus_at_each_open_and_gives_it_back(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_keys_of_the_screen_act_after_each_close_of_the_queue(cx: &mut TestAppContext) {
+    let (favorites, _) = library_keys(cx);
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let open = |cx: &mut VisualTestContext| model.read_with(cx, |m, cx| m.popups(cx).queue);
+    // A press on the status bar with the queue open, then Esc: the screen has the focus.
+    keys(cx, "q");
+    click(cx, "statusbar");
+    assert!(open(cx), "a press on the status bar keeps the queue");
+    keys(cx, "escape");
+    assert!(!open(cx));
+    keys(cx, "f");
+    assert_eq!(
+        favorites.get(),
+        1,
+        "F after a press on the status bar and a close of the queue"
+    );
+    // The Queue button opens the queue, then a key opens a route of the open screen: the
+    // focus goes to the screen, not back to the button.
+    click(cx, "queue");
+    assert!(open(cx));
+    keys(cx, "ctrl-1");
+    assert!(!open(cx), "a route closes the queue");
+    assert_ne!(
+        focused_name(cx).as_deref(),
+        Some("Queue: no exports"),
+        "the focus went to the Queue button after a route from the queue"
+    );
+    keys(cx, "f");
+    assert_eq!(favorites.get(), 2, "F after a route from the queue");
+}
+
+#[gpui::test]
 fn the_queue_stays_for_its_close_motion_then_goes(cx: &mut TestAppContext) {
     let (_, model, _, cx) = app(cx, Route::Library, false);
     cx.update(|_, cx| cx.set_reduce_motion(false));

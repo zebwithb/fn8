@@ -650,6 +650,9 @@ impl AppView {
         {
             self.last_settings = Some(section.clone());
         }
+        // A route from the queue (a done job opens the editor): the focus goes to the screen,
+        // not back to the Queue button.
+        self.queue_by_button = false;
         self.model.update(cx, |model, cx| model.close_popups(cx));
         let changed = first || self.route.screen() != entry.id;
         if changed
@@ -752,20 +755,25 @@ impl AppView {
     }
 
     /// The queue closed. With the focus in the popup, the focus goes back to the Queue button
-    /// when the button opened the queue and a key closed it (`Queue.svelte` line 119), else to
-    /// the screen. With motion, the popup stays for its close motion, then goes.
+    /// when the button opened the queue and a key closed it (the rule of this app; Svelte
+    /// keeps the focus on the button), else to the screen. With the focus outside the open
+    /// screen (the root of the window after a press on the status bar, a control of a bar),
+    /// the screen gets it too, so its keys act; the Queue button keeps a focus that it has.
+    /// With motion, the popup stays for its close motion, then goes.
     fn queue_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popup) = self.queue.clone() else {
             return;
         };
         let inside = popup.focus_handle(cx).contains_focused(window, cx);
         popup.update(cx, |popup, cx| popup.shown(false, window, cx));
-        if inside || window.focused(cx).is_none() {
-            if self.queue_by_button && window.last_input_was_keyboard() {
-                window.focus(&self.queue_button, cx);
-            } else {
-                self.focus_screen(window, cx);
-            }
+        let in_screen = self
+            .focus
+            .get(&self.route.screen())
+            .is_some_and(|focus| focus.contains_focused(window, cx));
+        if inside && self.queue_by_button && window.last_input_was_keyboard() {
+            window.focus(&self.queue_button, cx);
+        } else if !in_screen && !self.queue_button.is_focused(window) {
+            self.focus_screen(window, cx);
         }
         if kit::motion_on(cx) {
             let exit = kit::motion_duration(MotionToken::Exit);
@@ -821,7 +829,9 @@ impl AppView {
                 move |el, t| {
                     let shown = if open { t } else { 1.0 - t };
                     let el = el.opacity(shown);
-                    if full > px(0.0) {
+                    // An open queue at rest has the height of its content: a job that
+                    // arrives makes it higher in the same frame.
+                    if full > px(0.0) && (!open || t < 1.0) {
                         el.h(full * shown)
                     } else {
                         el
