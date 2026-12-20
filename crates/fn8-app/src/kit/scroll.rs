@@ -11,11 +11,12 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, EntityId, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size as area,
+    MouseUpEvent, ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, point,
+    prelude::FluentBuilder as _, px, size as area,
 };
 
-use super::{FocusReveal, child_id, key, use_focus};
+use super::{FocusReveal, Look, child_id, focus_ring, key, use_focus};
 use crate::theme::{size, theme};
 
 /// The shortest thumb.
@@ -106,6 +107,8 @@ pub struct ScrollArea {
     id: ElementId,
     handle: Option<ScrollHandle>,
     fit_width: bool,
+    bar_when_scrolls: bool,
+    name: SharedString,
     children: Vec<AnyElement>,
 }
 
@@ -116,6 +119,8 @@ impl ScrollArea {
             id: id.into(),
             handle: None,
             fit_width: false,
+            bar_when_scrolls: false,
+            name: SharedString::default(),
             children: Vec::new(),
         }
     }
@@ -131,6 +136,18 @@ impl ScrollArea {
     /// its content gets the width that is left.
     pub fn fit_width(mut self) -> Self {
         self.fit_width = true;
+        self
+    }
+
+    /// The bar shows, and the area is a Tab stop with a focus ring and the name `name` for a
+    /// screen reader, only while its content is higher than its box (`overflow-y: auto` of the
+    /// export panel and of the list of the queue); a content that fits gets the full width.
+    /// The content keeps 1 element path in both cases, so no control inside loses its state.
+    /// The area reads the scroll range of the last layout; when it starts or stops to scroll,
+    /// it draws its view again once. It asks for no frame while nothing changes.
+    pub fn bar_when_scrolls(mut self, name: impl Into<SharedString>) -> Self {
+        self.bar_when_scrolls = true;
+        self.name = name.into();
         self
     }
 }
@@ -151,7 +168,10 @@ impl RenderOnce for ScrollArea {
                 .clone(),
         };
         let focus = use_focus(&child_id(&self.id, "area"), window, cx);
-        let bar = bar(&self.id, handle.clone(), Some(focus.clone()), window, cx);
+        // The scroll range of the last layout: the bar of an area that fits does not show.
+        let scrolls = Scrolled::max(&handle) > 0.5;
+        let shows = !self.bar_when_scrolls || scrolls;
+        let bar = shows.then(|| bar(&self.id, handle.clone(), Some(focus.clone()), window, cx));
         let view = window.current_view();
         let keys = handle.clone();
         let wheel = handle.clone();
@@ -163,9 +183,32 @@ impl RenderOnce for ScrollArea {
             .read(cx)
             .clone();
         last.set(handle.scrolled());
+        let watch = self.bar_when_scrolls.then(|| {
+            // After the layout of the content: a change of the scroll range against the one
+            // that this frame drew with draws the view again, once.
+            let measured = handle.clone();
+            canvas(
+                move |_, _, cx| {
+                    if (Scrolled::max(&measured) > 0.5) != scrolls {
+                        cx.defer(move |cx| cx.notify(view));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        });
+        let ring = (self.bar_when_scrolls && scrolls)
+            .then(|| focus_ring(&focus, -4.0, Look::Rest, window, cx))
+            .flatten();
+        let tab_stop = self.bar_when_scrolls && scrolls;
         div()
             .id(self.id.clone())
-            .track_focus(&focus)
+            .track_focus(&focus.tab_stop(tab_stop))
+            .when(tab_stop, |el| {
+                el.role(Role::ScrollView).aria_label(self.name.clone())
+            })
+            .when(self.bar_when_scrolls, |el| el.relative())
             .flex()
             .flex_row()
             .flex_1()
@@ -210,7 +253,9 @@ impl RenderOnce for ScrollArea {
                     .track_scroll(&handle)
                     .children(self.children),
             )
-            .child(bar)
+            .children(bar)
+            .children(watch)
+            .children(ring)
     }
 }
 
