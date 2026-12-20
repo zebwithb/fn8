@@ -10,6 +10,7 @@
 //! the functions of this file ([`card_label`], [`card_title`], [`found_parts`]).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use fn8_ui::LibraryClip;
 use fn8_view::card_marks::{CardMark, mark_spoken, mark_text};
@@ -17,9 +18,10 @@ use fn8_view::format::{duration, file_name, format as clip_format, limit_mb, mb,
 use fn8_view::highlights::card_label as highlight_label;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement as _,
+    Pixels, Point, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Toggled, Window, div, img, prelude::FluentBuilder as _, px,
+    relative, svg,
 };
 
 use super::bars::ProgressBar;
@@ -40,6 +42,9 @@ pub const DAY_HEADER_HEIGHT: f32 = 40.0;
 
 /// The size of a cell on the picture (`.thumb-cell`).
 const CELL: f32 = 22.0;
+
+/// The hover group of the star cell: its symbol follows the inverse fill of the cell.
+const STAR_GROUP: &str = "card-star";
 
 /// A press moves this far (px) before it starts the drag of the card out of the window.
 pub const DRAG_START: f32 = 4.0;
@@ -237,6 +242,7 @@ pub struct ClipCard {
     focus_card: bool,
     hovered: bool,
     mark: Option<CardMark>,
+    still: Option<Arc<RenderImage>>,
     fit: Option<FitFoot>,
     rename: Option<Entity<TextInput>>,
     preview: Option<AnyElement>,
@@ -275,6 +281,7 @@ impl ClipCard {
             focus_card: false,
             hovered: false,
             mark: None,
+            still: None,
             fit: None,
             rename: None,
             preview: None,
@@ -342,6 +349,13 @@ impl ClipCard {
     /// The status mark of the card ([`fn8_view::card_marks::card_mark`]).
     pub fn mark(mut self, mark: Option<CardMark>) -> Self {
         self.mark = mark;
+        self
+    }
+
+    /// The frame at 1 s of a card with no thumbnail (`Thumb.svelte` line 52): it shows over
+    /// the empty picture.
+    pub fn still(mut self, still: Option<Arc<RenderImage>>) -> Self {
+        self.still = still;
         self
     }
 
@@ -425,7 +439,17 @@ impl ClipCard {
         self
     }
 
-    /// The select box (`.thumb-select`): a check box.
+    /// Stop a press on a cell of the card: it is no press on the card (no click, no drag).
+    /// The cell takes the focus as a press on a control does.
+    fn own_press(focus: FocusHandle) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        move |_, window, cx| {
+            window.focus(&focus, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// The select box (`.thumb-select`): a check box. A Tab stop only in the focus card
+    /// (`tabindex={inner}` of `ClipCard.svelte` line 119).
     fn select_cell(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         let c = theme(cx).colors;
         let id = child_id(&self.id, "select");
@@ -448,12 +472,13 @@ impl ClipCard {
                 Toggled::False
             })
             .key_context(super::PRESS)
-            .track_focus(&focus.tab_stop(true))
+            .track_focus(&focus.clone().tab_stop(self.focus_card))
             .cursor_pointer()
             .top_0()
             .left_0()
             .bg(bg)
             .text_color(fg)
+            .on_mouse_down(MouseButton::Left, Self::own_press(focus.clone()))
             .when_some(on_select, |el, on_select| {
                 el.on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -522,7 +547,8 @@ impl ClipCard {
             .into_any_element()
     }
 
-    /// The star (`.thumb-fav`).
+    /// The star (`.thumb-fav`). A Tab stop only in the focus card. On hover the cell turns
+    /// inverse and its symbol with it (`button.thumb-cell:hover` of `components.css`).
     fn star_cell(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         let c = theme(cx).colors;
         let id = child_id(&self.id, "fav");
@@ -532,9 +558,15 @@ impl ClipCard {
         let favorite = self.clip.favorite;
         let name: SharedString = if favorite { "Unfavorite" } else { "Favorite" }.into();
         let tip: SharedString = format!("{name} (F)").into();
+        let icon = if favorite {
+            IconName::Star
+        } else {
+            IconName::StarOff
+        };
         cell(cx)
             .id(id.clone())
             .debug_selector(|| id.to_string())
+            .group(STAR_GROUP)
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(if favorite {
@@ -543,22 +575,20 @@ impl ClipCard {
                 Toggled::False
             })
             .key_context(super::PRESS)
-            .track_focus(&focus.tab_stop(true))
+            .track_focus(&focus.clone().tab_stop(self.focus_card))
             .cursor_pointer()
             .top_0()
             .right_0()
             .hover(|s| s.bg(c.inv).text_color(c.on_inv))
             .tooltip(move |_, cx| tip_view(tip.clone(), cx))
+            .on_mouse_down(MouseButton::Left, Self::own_press(focus.clone()))
             .child(
-                Icon::new(
-                    if favorite {
-                        IconName::Star
-                    } else {
-                        IconName::StarOff
-                    },
-                    c.on_scrim,
-                )
-                .size(12.0),
+                svg()
+                    .path(icon.asset())
+                    .flex_none()
+                    .size(px(12.0))
+                    .text_color(c.on_scrim)
+                    .group_hover(STAR_GROUP, |s| s.text_color(c.on_inv)),
             )
             .when_some(on_favorite, |el, on_favorite| {
                 el.on_click(move |_, window, cx| {
@@ -571,8 +601,14 @@ impl ClipCard {
     }
 
     /// The `...` menu of the kit at the bottom left of the picture (`.thumb-more`). A press on
-    /// it is no press on the card: no click of the card and no drag.
+    /// it is no press on the card: no click of the card and no drag. Esc in its open menu
+    /// gives the focus to the card (`onmenuclose` of `Library.svelte` line 967).
+    ///
+    /// CCR 7: the kit has no close callback of a menu and no Tab stop switch of `MenuButton`
+    /// (`MenuButton::on_close`, `MenuButton::tab_stop`); this cell reads the Esc of the menu
+    /// itself, and the `...` of a hovered card that is not the focus card stays a Tab stop.
     fn more_cell(&self) -> AnyElement {
+        let card = self.focus.clone();
         div()
             .id(child_id(&self.id, "more-cell"))
             .absolute()
@@ -580,6 +616,17 @@ impl ClipCard {
             .left_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_key_down(move |event, window, cx| {
+                let in_menu = window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains(super::KEY_CAPTURE));
+                if in_menu && super::key(event) == Some("escape") {
+                    // The menu closes and focuses its opener; then the card takes the focus.
+                    let card = card.clone();
+                    window.defer(cx, move |window, cx| window.focus(&card, cx));
+                }
+            })
             .child(MenuButton::new(
                 child_id(&self.id, "more"),
                 "More",
@@ -614,10 +661,12 @@ impl ClipCard {
             .into_any_element()
     }
 
-    /// The cells on the picture, in the order of `ClipCard.svelte`.
+    /// The cells on the picture, in the order of `ClipCard.svelte`. They show on hover, on the
+    /// focus card, and while the focus is in the card (`.clip-card:focus-within .thumb-cell`
+    /// of `app.css` line 136): an open `...` menu keeps its cell when the pointer goes onto it.
     fn cells(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let c = theme(cx).colors;
-        let shows = self.hovered || self.focus_card;
+        let shows = self.hovered || self.focus_card || self.focus.contains_focused(window, cx);
         let select_shows = shows || self.selecting || self.selected;
         let mut cells = Vec::new();
         if select_shows {
@@ -658,7 +707,19 @@ impl ClipCard {
         let time = time_of_day(self.clip.created_unix_ms, self.offset_min);
         let title = self.clip.title.clone().filter(|title| !title.is_empty());
         let line1 = match &self.rename {
-            Some(input) => div().h(px(20.0)).child(input.clone()).into_any_element(),
+            // A press in the input places its caret: it is no press on the card
+            // (`event.stopPropagation()` of `ClipCard.svelte` line 239).
+            Some(input) => div()
+                .id(child_id(&self.id, "rename"))
+                .debug_selector({
+                    let id = child_id(&self.id, "rename");
+                    move || id.to_string()
+                })
+                .h(px(20.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(input.clone())
+                .into_any_element(),
             None => found_text(
                 child_id(&self.id, "title"),
                 title.as_deref().unwrap_or(&self.clip.game),
@@ -700,10 +761,12 @@ impl ClipCard {
             .into_any_element()
     }
 
-    /// A button of the foot: 20 px high; its click is no click of the card.
+    /// A button of the foot: 20 px high; its click is no click of the card. A Tab stop only in
+    /// the focus card (`tabindex={inner}` of `ClipCard.svelte` line 119).
     fn foot_button(&self, name: &str, label: &str, on: Option<OnCard>) -> Button {
         Button::new(child_id(&self.id, name.to_owned()), label.to_owned())
             .size(ButtonSize::Small)
+            .tab_stop(self.focus_card)
             .when_some(on, |button, on| {
                 button.on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -752,7 +815,11 @@ impl ClipCard {
             };
             return row
                 .child(progress)
-                .child(self.foot_button("cancel-fit", "Cancel", self.on_cancel_fit.clone()))
+                .child(Self::own_button(self.foot_button(
+                    "cancel-fit",
+                    "Cancel",
+                    self.on_cancel_fit.clone(),
+                )))
                 .into_any_element();
         }
         let badge = SnackBadge::of(
@@ -778,8 +845,17 @@ impl ClipCard {
         row.child(
             SizeBadge::new(child_id(&self.id, "size"), badge.text, badge.over).edited(badge.edited),
         )
-        .child(main)
+        .child(Self::own_button(main))
         .into_any_element()
+    }
+
+    /// A button of the foot in a box that keeps its press from the card: a press on it starts
+    /// no drag of the card, and its release off the button opens no editor.
+    fn own_button(button: Button) -> Div {
+        div()
+            .flex_none()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button)
     }
 }
 
@@ -803,7 +879,8 @@ impl RenderOnce for ClipCard {
         } else {
             (c.stroke, c.surface)
         };
-        let on_click = self.on_click.clone();
+        // A click in the rename is no click on the card.
+        let on_click = self.on_click.clone().filter(|_| self.rename.is_none());
         let on_hover = self.on_hover.clone();
         let on_drag = self.on_drag.clone().filter(|_| self.rename.is_none());
         let press_down = press.clone();
@@ -814,6 +891,17 @@ impl RenderOnce for ClipCard {
             .w_full()
             .flex_none()
             .child(Thumb::new(self.clip.thumb.clone()))
+            .when_some(self.still, |el, still| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .overflow_hidden()
+                        .child(img(still).size_full().object_fit(ObjectFit::Cover)),
+                )
+            })
             .when_some(self.preview, |el, preview| {
                 el.child(div().absolute().top_0().left_0().size_full().child(preview))
             })

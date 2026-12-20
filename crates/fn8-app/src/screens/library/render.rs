@@ -2,7 +2,7 @@
 //! games, the storage or the cap meter), the toolbar or the selection toolbar, the info bars,
 //! the grid of the cards with its day headers, and the empty states.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,12 +17,12 @@ use fn8_view::format::{clip_length, limit_mb, mb, storage_text, time_of_day};
 use fn8_view::highlights::{empty_tip, lost_bar, turn_off};
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, EntityId, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, RenderImage, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 
-use super::preview::{CardPlayer, preview_video};
+use super::preview::{CardPlayer, Still, preview_video};
 use super::{DaySection, LibraryView, NAME, card_focus, now_unix_ms};
 use crate::icons::IconName;
 use crate::kit::bars::{CapMeter, DiskBar, ProgressBar};
@@ -83,9 +83,12 @@ struct CardCtx {
     fits: HashMap<PathBuf, FitFoot>,
     jobs: Vec<QueuedExport>,
     broken: HashSet<String>,
+    /// The frames at 1 s of the cards with no thumbnail, by version.
+    stills: HashMap<String, std::sync::Arc<RenderImage>>,
     cards: Rc<RefCell<HashMap<PathBuf, FocusHandle>>>,
     player: Option<Entity<CardPlayer>>,
-    preview_drawn: Rc<Cell<bool>>,
+    /// The cards that the grid builds in this frame.
+    building: Rc<RefCell<HashSet<PathBuf>>>,
     offset_min: i32,
 }
 
@@ -104,6 +107,7 @@ impl CardCtx {
             return div().into_any_element();
         };
         let path = clip.path.clone();
+        self.building.borrow_mut().insert(path.clone());
         let focus = card_focus(&self.cards, &path, cx);
         let fit = self.fits.get(&path).copied();
         let queue = if fit.is_some() {
@@ -111,19 +115,22 @@ impl CardCtx {
         } else {
             queue_state(&path, &self.jobs)
         };
+        let version = LibraryView::version(&clip);
         let mark = card_mark(CardMarkFacts {
-            broken: self.broken.contains(&LibraryView::version(&clip)),
+            broken: self.broken.contains(&version),
             queue,
             edited: clip.edited.is_some(),
         });
+        let still = clip
+            .thumb
+            .is_none()
+            .then(|| self.stills.get(&version).cloned())
+            .flatten();
         let preview = self
             .player
             .as_ref()
             .filter(|player| player.read(cx).path() == path)
-            .map(|player| {
-                self.preview_drawn.set(true);
-                preview_video(player, self.view_id).into_any_element()
-            });
+            .map(|player| preview_video(player, self.view_id).into_any_element());
         let rename = self
             .renaming
             .as_ref()
@@ -164,6 +171,7 @@ impl CardCtx {
         .focus_card(self.focus_path.as_ref() == Some(&path))
         .hovered(self.hovered.as_ref() == Some(&path))
         .mark(mark)
+        .still(still)
         .fit(fit)
         .rename(rename)
         .preview(preview)
@@ -193,10 +201,6 @@ impl CardCtx {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The card that plays its preview scrolled out of view: its preview ends.
-        if self.player.is_some() && !self.preview_drawn.replace(false) {
-            self.stop_preview(window, cx);
-        }
         screen_root(NAME, &self.focus)
             .on_action(cx.listener(Self::on_edit))
             .on_action(cx.listener(Self::on_toggle))
@@ -222,6 +226,8 @@ impl Render for LibraryView {
             .on_action(cx.listener(Self::on_select_down))
             .on_action(cx.listener(Self::on_select_first))
             .on_action(cx.listener(Self::on_select_last))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
             .flex()
             .flex_row()
             .min_h_0()
@@ -1048,9 +1054,17 @@ impl LibraryView {
             fits,
             jobs,
             broken: self.broken.clone(),
+            stills: self
+                .stills
+                .iter()
+                .filter_map(|(version, still)| match still {
+                    Still::Ready(image) => Some((version.clone(), image.clone())),
+                    _ => None,
+                })
+                .collect(),
             cards: Rc::clone(&self.cards),
             player: self.player.clone(),
-            preview_drawn: Rc::clone(&self.preview_drawn),
+            building: Rc::clone(&self.building),
             offset_min: self.offset_min,
         });
         let paths: Rc<Vec<SharedString>> = Rc::new(
@@ -1060,6 +1074,26 @@ impl LibraryView {
                 .collect(),
         );
         let _ = window;
+        // After the grid laid out its rows in this frame: the cards it built are the cards in
+        // view. The preview of a card that scrolled away ends in this frame, not 1 render late.
+        let (building, in_view, view) = (
+            Rc::clone(&self.building),
+            Rc::clone(&self.in_view),
+            cx.weak_entity(),
+        );
+        let after_grid = canvas(
+            move |_, window, cx| {
+                let built = std::mem::take(&mut *building.borrow_mut());
+                *in_view.borrow_mut() = built;
+                let view = view.clone();
+                window.defer(cx, move |window, cx| {
+                    view.update(cx, |this, cx| this.grid_drawn(window, cx)).ok();
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
         let grid = VirtualGrid::new("grid", sections, self.cache.clone(), move |index, _, cx| {
             ctx.card(index, cx)
         })
@@ -1099,6 +1133,7 @@ impl LibraryView {
             .pb(px(size::SPACE_4))
             .children(no_match)
             .child(grid)
+            .child(after_grid)
             .into_any_element()
     }
 

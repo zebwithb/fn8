@@ -21,11 +21,13 @@ mod preview;
 mod render;
 
 pub use preview::{CardPlayer, PreviewVideo, preview_video};
+use preview::{STILL_KEEP, STILL_LOADS, Still, StillError};
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fn8_ui::{
@@ -39,8 +41,8 @@ use fn8_view::highlights::tabs_shown;
 use fn8_view::navigation::{LibraryViewState, resolve_return_focus};
 use fn8_view::thumbs::ReadyThumbs;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, SharedString, Subscription, Task,
-    WeakEntity, Window, actions,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, RenderImage, SharedString,
+    Subscription, Task, WeakEntity, Window, actions,
 };
 
 use crate::icons::IconName;
@@ -161,6 +163,10 @@ actions!(
         SelectFirst,
         /// Shift+End: select to the last card.
         SelectLast,
+        /// Page Up: the grid scrolls up by its height (the focus stays).
+        PageUp,
+        /// Page Down: the grid scrolls down by its height (the focus stays).
+        PageDown,
     ]
 );
 
@@ -270,13 +276,22 @@ pub struct LibraryView {
     preview: CardPreview,
     player: Option<Entity<CardPlayer>>,
     preview_timer: Option<Task<()>>,
-    /// The playing card was drawn in the last frame of the grid.
-    preview_drawn: Rc<Cell<bool>>,
+    /// The cards that the grid builds in the frame that draws now.
+    building: Rc<RefCell<HashSet<PathBuf>>>,
+    /// The cards that the grid built in the last frame: the cards in view.
+    in_view: Rc<RefCell<HashSet<PathBuf>>>,
     /// The versions (`file|bytes`) whose video does not play.
     broken: HashSet<String>,
+    /// The frame at 1 s of each card with no thumbnail, by its version (`Thumb.svelte` line
+    /// 52).
+    stills: HashMap<String, Still>,
+    /// The count of the stills that load now.
+    stills_loading: usize,
     /// The done jobs that the screen knows (`doneJobs`).
     done_jobs: Option<HashSet<u64>>,
-    /// The screen shows (between `open` and `left`).
+    /// The screen shows (between `open` and `left`). The shell keeps the view after a leave:
+    /// while it is false, the view moves no focus, takes no return to a card, starts no
+    /// preview and no timer, and a reply changes the data only.
     shown_now: bool,
     epoch: Instant,
     /// The window of the screen, for a step that needs it after a call with no window.
@@ -334,6 +349,12 @@ impl Screen for LibraryView {
                     this.stop_preview(window, cx);
                 }
             }),
+            // A hidden window (minimized, the tray) can skip the loss of the focus.
+            cx.observe_window_visibility(window, |this, visibility, window, cx| {
+                if !visibility.is_visible() {
+                    this.stop_preview(window, cx);
+                }
+            }),
         ];
         for input in [&search, &search_highlights] {
             subscriptions.push(cx.subscribe_in(
@@ -346,9 +367,10 @@ impl Screen for LibraryView {
             &rename,
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted(_) | TextInputEvent::Blurred(_) => {
-                    this.finish_rename(true, window, cx)
-                }
+                TextInputEvent::Submitted(_) => this.finish_rename(true, window, cx),
+                // A card that scrolled out of view takes its input with it: the rename stays.
+                TextInputEvent::Blurred(_) if this.renaming_out_of_view() => {}
+                TextInputEvent::Blurred(_) => this.finish_rename(true, window, cx),
                 TextInputEvent::Cancelled => this.finish_rename(false, window, cx),
                 TextInputEvent::Changed(_) => {}
             },
@@ -411,29 +433,48 @@ impl Screen for LibraryView {
             preview: CardPreview::new(),
             player: None,
             preview_timer: None,
-            preview_drawn: Rc::new(Cell::new(false)),
+            building: Rc::new(RefCell::new(HashSet::new())),
+            in_view: Rc::new(RefCell::new(HashSet::new())),
             broken: HashSet::new(),
+            stills: HashMap::new(),
+            stills_loading: 0,
             done_jobs: None,
             shown_now: false,
             epoch: cx.background_executor().now(),
             window: window.window_handle(),
-            offset_min: local_offset_min(),
+            offset_min: crate::model::local_offset_min(),
             _subscriptions: subscriptions,
         }
     }
 
     fn open(&mut self, _route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         self.shown_now = true;
+        // A search text that waited for its 150 ms at the leave applies now.
+        let library = self.library(cx);
+        if library.search_text != library.query {
+            let text = library.search_text.clone();
+            self.update_library(|library| library.query = text, cx);
+        }
         self.refresh(Vec::new(), None, window, cx);
     }
 
+    /// The user went to another screen. The shell keeps this view: each notice, the selection
+    /// and an open rename go (Svelte unmounts the screen), and nothing of it acts any more.
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown_now = false;
         self.hovered = None;
         self.stop_preview(window, cx);
-        if self.renaming.is_some() {
-            self.finish_rename(true, window, cx);
-        }
+        // `Library.svelte` discards an open rename when it unmounts.
+        self.finish_rename(false, window, cx);
+        self.search_task = None;
+        self.save_error = None;
+        self.over_notice = None;
+        self.fit_error = None;
+        self.show_details = false;
+        self.selected.clear();
+        self.anchor = None;
+        self.sync_status(cx);
+        cx.notify();
     }
 
     fn bind_keys(cx: &mut App) {
@@ -463,6 +504,8 @@ impl Screen for LibraryView {
             screen_key("shift-down", SelectDown, NAME),
             screen_key("shift-home", SelectFirst, NAME),
             screen_key("shift-end", SelectLast, NAME),
+            screen_key("pageup", PageUp, NAME),
+            screen_key("pagedown", PageDown, NAME),
         ]);
     }
 }
@@ -656,8 +699,12 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) {
         self.ready.fill(&mut [&mut found, &mut all]);
-        for path in arrivals {
-            self.flash(path, cx);
+        // A new card shows its frame only while the screen shows (`Library.svelte` refreshes
+        // with no arrivals when it mounts again).
+        if self.shown_now {
+            for path in arrivals {
+                self.flash(path, cx);
+            }
         }
         self.clips = found;
         self.all = all;
@@ -673,7 +720,9 @@ impl LibraryView {
             .borrow_mut()
             .retain(|path, _| known.contains(path));
         let library = self.library(cx).clone();
-        if library.return_path.is_some() || library.return_index.is_some() {
+        // The return to a card waits for the screen: a reply that arrives while another screen
+        // shows leaves it for the read of the next open.
+        if self.shown_now && (library.return_path.is_some() || library.return_index.is_some()) {
             let target = resolve_return_focus(
                 &visible,
                 library.return_path.as_deref(),
@@ -702,6 +751,7 @@ impl LibraryView {
             // The card that plays left the list (a search, a delete): its preview stops.
             self.stop_preview(window, cx);
         }
+        self.follow_version(window, cx);
         // With Save highlights off and an empty list, the library is the library of section 5.
         if list == ClipList::Highlights && !self.tabs(cx) {
             self.show_list(ClipList::Clips, cx);
@@ -725,7 +775,10 @@ impl LibraryView {
         } else {
             HashSet::new()
         };
-        let shown: Vec<LibraryClip> = if library.expires_only {
+        // `Expires next` filters only while a clip expires (`visible` of `refresh`): the last
+        // kept clip shows the whole list, not `No match`.
+        let expires = library.expires_only && !self.expiring.is_empty();
+        let shown: Vec<LibraryClip> = if expires {
             self.clips
                 .iter()
                 .filter(|clip| self.expiring.contains(&clip.path))
@@ -786,9 +839,16 @@ impl LibraryView {
         });
     }
 
-    /// An event of the recorder or the queue (`backend.onEvent` of `Library.svelte`).
+    /// An event of the recorder or the queue (`backend.onEvent` of `Library.svelte`). While
+    /// another screen shows, only the picture of a card follows: `open` reads the clips again,
+    /// as the Svelte screen does when it mounts.
     fn ui_event(&mut self, event: &UiEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            UiEvent::ClipSaved { .. }
+            | UiEvent::HighlightSaved { .. }
+            | UiEvent::LibraryChanged
+            | UiEvent::RecorderError { .. }
+                if !self.shown_now => {}
             UiEvent::ClipSaved { path, .. } => {
                 self.refresh(vec![path.clone()], Some(path.clone()), window, cx);
             }
@@ -806,6 +866,11 @@ impl LibraryView {
                 let mut changed = false;
                 for clip in self.clips.iter_mut().chain(self.all.iter_mut()) {
                     if clip.path == *path {
+                        // The frame at 1 s gives way to the picture.
+                        if let Some(Still::Ready(image)) = self.stills.remove(&Self::version(clip))
+                        {
+                            cx.drop_image(image, Some(window));
+                        }
                         clip.thumb = Some(thumb.clone());
                         changed = true;
                     }
@@ -841,7 +906,7 @@ impl LibraryView {
                     _ => None,
                 })
                 .collect();
-            if !fresh.is_empty() {
+            if !fresh.is_empty() && self.shown_now {
                 self.refresh(fresh, None, window, cx);
             }
         }
@@ -961,7 +1026,8 @@ impl LibraryView {
     }
 
     /// Focus the card of `path` and scroll it into view (`focusCard`), also when it is out of
-    /// view: the grid scrolls in the next frame, then the card takes the focus.
+    /// view: the grid scrolls in the next frame, then the card takes the focus. While another
+    /// screen shows, only the card of the focus ring changes.
     pub fn focus_card(
         &mut self,
         path: Option<PathBuf>,
@@ -976,23 +1042,34 @@ impl LibraryView {
         if let Some(index) = self.shown.iter().position(|clip| clip.path == path) {
             self.grid.scroll_to(index);
         }
+        cx.notify();
+        if !self.shown_now {
+            return;
+        }
         let handle = self.card_focus(&path, cx);
         window.focus(&handle, cx);
-        cx.on_next_frame(window, move |_, window, cx| {
-            if !handle.is_focused(window) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this.shown_now && !handle.is_focused(window) {
                 window.focus(&handle, cx);
             }
         });
-        cx.notify();
     }
 
-    /// The card that has the focus now (not a control in it), and its index in the grid.
-    fn focused_card(&self, window: &Window) -> Option<(usize, LibraryClip)> {
-        let cards = self.cards.borrow();
-        let path = cards
+    /// The card that has the focus now (not a control in it), and its index in the grid. While
+    /// the root of the screen has the focus (after an open, Ctrl+1, H or a click in a bar), it
+    /// is the card with the focus ring: its keys act with no click on a card first.
+    fn focused_card(&self, window: &Window, cx: &App) -> Option<(usize, LibraryClip)> {
+        let card = self
+            .cards
+            .borrow()
             .iter()
             .find(|(_, handle)| handle.is_focused(window))
-            .map(|(path, _)| path.clone())?;
+            .map(|(path, _)| path.clone());
+        let path = match card {
+            Some(path) => path,
+            None if self.focus.is_focused(window) => self.library(cx).focus_path.clone()?,
+            None => return None,
+        };
         let index = self.shown.iter().position(|clip| clip.path == path)?;
         Some((index, self.shown[index].clone()))
     }
@@ -1007,7 +1084,7 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) {
         let Some((at, clip)) = self
-            .focused_card(window)
+            .focused_card(window, cx)
             .filter(|_| self.renaming.is_none())
         else {
             cx.propagate();
@@ -1036,9 +1113,9 @@ impl LibraryView {
     }
 
     /// The clips of an action of a key: the selection, or the focused card.
-    fn targets(&self, window: &Window) -> Vec<LibraryClip> {
+    fn targets(&self, window: &Window, cx: &App) -> Vec<LibraryClip> {
         if self.selected.is_empty() {
-            self.focused_card(window)
+            self.focused_card(window, cx)
                 .map(|(_, clip)| vec![clip])
                 .unwrap_or_default()
         } else {
@@ -1142,14 +1219,14 @@ impl LibraryView {
 
     // ---------- The hover preview ----------
 
-    /// A preview may play: `Preview` on, motion on, and the window in focus.
+    /// A preview may play: `Preview` on, motion on, and the window shown and in focus.
     fn preview_allowed(&self, window: &Window, cx: &App) -> bool {
         let on = self
             .model
             .read(cx)
             .config(cx)
             .is_none_or(|config| config.ui.preview);
-        on && crate::kit::motion_on(cx) && window.is_window_active()
+        on && crate::kit::motion_on(cx) && window.is_window_active() && window.is_visible()
     }
 
     /// The version of a card (`file|bytes`): a new version gets its own try after `Broken`.
@@ -1157,8 +1234,11 @@ impl LibraryView {
         format!("{}|{}", clip.current_file().display(), clip.bytes)
     }
 
-    /// The pointer enters (`true`) or leaves a card.
+    /// The pointer enters (`true`) or leaves a card. A hidden screen starts nothing.
     fn hover(&mut self, path: &Path, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shown_now {
+            return;
+        }
         if on {
             if self.hovered.as_deref() != Some(path) {
                 self.hovered = Some(path.to_path_buf());
@@ -1195,8 +1275,13 @@ impl LibraryView {
         }
     }
 
-    /// The hover delay ended: the waiting card starts to play.
+    /// The hover delay ended: the waiting card starts to play, when the screen shows and the
+    /// card is still in view (a scroll in the delay takes it away).
     fn preview_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shown_now {
+            self.preview.stop();
+            return;
+        }
         let now = self.now_ms(cx);
         let allowed = self.preview_allowed(window, cx);
         let Some(Some(path)) = self
@@ -1206,25 +1291,221 @@ impl LibraryView {
         else {
             return;
         };
-        self.end_player(window, cx);
-        let Some(clip) = self.shown.iter().find(|clip| clip.path == path).cloned() else {
-            self.preview.stop();
-            return;
-        };
-        match CardPlayer::open(&clip.path, clip.current_file(), (640, 360), cx) {
-            Ok(player) => {
-                self.player = Some(player);
-                self.preview_drawn.set(true);
+        let clip = self
+            .shown
+            .iter()
+            .find(|clip| clip.path == path && self.in_view.borrow().contains(&clip.path))
+            .cloned();
+        match clip {
+            Some(clip) => self.start_player(&clip, window, cx),
+            None => {
+                self.preview.leave(&path);
+                self.end_player(window, cx);
             }
+        }
+    }
+
+    /// The player of the preview opens the current file of `clip` and plays; a file that does
+    /// not play marks the card `Broken`.
+    fn start_player(&mut self, clip: &LibraryClip, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_player(window, cx);
+        let version = Self::version(clip);
+        match CardPlayer::open(&clip.path, clip.current_file(), version, (640, 360), cx) {
+            Ok(player) => self.player = Some(player),
             Err(error) => {
                 tracing::warn!("the preview of a card does not play: {error}");
-                self.preview.leave(&path);
+                self.preview.leave(&clip.path);
                 // A clip of the demo has no video file: no mark (as the editor of the demo).
                 if !self.app.read(cx).demo() {
-                    self.broken.insert(Self::version(&clip));
+                    self.broken.insert(Self::version(clip));
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// The clip that plays has a new file (an export ended during the hover): the preview plays
+    /// the new file (`{#key version}` of `Thumb.svelte`).
+    fn follow_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(player) = &self.player else {
+            return;
+        };
+        let (path, version) = {
+            let player = player.read(cx);
+            (player.path().to_path_buf(), player.version().to_owned())
+        };
+        let clip = self.shown.iter().find(|clip| clip.path == path).cloned();
+        if let Some(clip) = clip
+            && Self::version(&clip) != version
+        {
+            self.start_player(&clip, window, cx);
+        }
+    }
+
+    /// The grid of this frame is laid out (`render.rs` calls it after each frame that drew the
+    /// grid): the cards it built are the cards in view.
+    pub(super) fn grid_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The card that plays scrolled out of view: its preview ends.
+        let gone = self
+            .player
+            .as_ref()
+            .is_some_and(|player| !self.in_view.borrow().contains(player.read(cx).path()));
+        if gone {
+            self.stop_preview(window, cx);
+        }
+        // A rename whose card scrolled back into view takes the focus again.
+        if self.shown_now
+            && self.focus.is_focused(window)
+            && let Some(path) = &self.renaming
+            && self.in_view.borrow().contains(path)
+        {
+            let focus = self.rename.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        self.load_stills(cx);
+        self.drop_stills(window, cx);
+    }
+
+    /// The card of the rename is out of view: its input left the frame with it.
+    fn renaming_out_of_view(&self) -> bool {
+        self.renaming
+            .as_ref()
+            .is_some_and(|path| !self.in_view.borrow().contains(path))
+    }
+
+    // ---------- The frame at 1 s of a card with no thumbnail ----------
+
+    /// The frame at 1 s of `clip` when it has no thumbnail and it is ready.
+    pub fn still(&self, clip: &LibraryClip) -> Option<Arc<RenderImage>> {
+        if clip.thumb.is_some() {
+            return None;
+        }
+        match self.stills.get(&Self::version(clip)) {
+            Some(Still::Ready(image)) => Some(Arc::clone(image)),
+            _ => None,
+        }
+    }
+
+    /// The cards in view with no thumbnail load their frame at 1 s, at most [`STILL_LOADS`]
+    /// at a time, each once for its version (`seen` of `Thumb.svelte`).
+    fn load_stills(&mut self, cx: &mut Context<Self>) {
+        if self.stills_loading >= STILL_LOADS {
+            return;
+        }
+        let wanted: Vec<LibraryClip> = {
+            let in_view = self.in_view.borrow();
+            self.shown
+                .iter()
+                .filter(|clip| clip.thumb.is_none() && in_view.contains(&clip.path))
+                .filter(|clip| !self.stills.contains_key(&Self::version(clip)))
+                .take(STILL_LOADS - self.stills_loading)
+                .cloned()
+                .collect()
+        };
+        for clip in wanted {
+            let version = Self::version(&clip);
+            self.stills.insert(version.clone(), Still::Loading);
+            self.stills_loading += 1;
+            let file = clip.current_file().to_path_buf();
+            let task = cx.background_spawn(async move { preview::still_frame(&file) });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |this, cx| this.still_loaded(version, result, cx))
+                    .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// A frame at 1 s loaded, or its file does not play: `Broken` (`onbroken` of
+    /// `Thumb.svelte`). A clip of a quiet model has no file: no mark for it (`GPUI-KIT.md`
+    /// section 3, rule 8), only for a file that exists and does not play.
+    fn still_loaded(
+        &mut self,
+        version: String,
+        result: Result<Arc<RenderImage>, StillError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.stills_loading = self.stills_loading.saturating_sub(1);
+        let still = match result {
+            Ok(image) => Still::Ready(image),
+            Err(error) => {
+                tracing::warn!("the frame at 1 s of a card does not load: {error:?}");
+                if error == StillError::Broken || !self.model.read(cx).is_quiet() {
+                    self.broken.insert(version.clone());
+                }
+                Still::Failed
+            }
+        };
+        self.stills.insert(version, still);
+        cx.notify();
+    }
+
+    /// Above [`STILL_KEEP`] frames, the frames of the cards out of view leave the GPU.
+    fn drop_stills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = self
+            .stills
+            .values()
+            .filter(|still| matches!(still, Still::Ready(_)))
+            .count();
+        if ready <= STILL_KEEP {
+            return;
+        }
+        let in_view: HashSet<String> = {
+            let in_view = self.in_view.borrow();
+            self.shown
+                .iter()
+                .filter(|clip| in_view.contains(&clip.path))
+                .map(Self::version)
+                .collect()
+        };
+        let out: Vec<String> = self
+            .stills
+            .iter()
+            .filter(|(version, still)| {
+                matches!(still, Still::Ready(_)) && !in_view.contains(*version)
+            })
+            .map(|(version, _)| version.clone())
+            .collect();
+        for version in out {
+            if let Some(Still::Ready(image)) = self.stills.remove(&version) {
+                cx.drop_image(image, Some(window));
+            }
+        }
+    }
+
+    /// Page Up and Page Down: the grid scrolls by about its height; the focus stays (the
+    /// scroll of the page in the Svelte screen).
+    ///
+    /// CCR 6: the grid has no scroll by a page; with `GridHandle::scroll_page(up)` in
+    /// `kit/grid.rs`, this function calls it. Until then the screen scrolls to the card a page
+    /// of rows beyond the cards in view.
+    fn scroll_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let (first, last) = {
+            let in_view = self.in_view.borrow();
+            let mut at = self
+                .shown
+                .iter()
+                .enumerate()
+                .filter(|(_, clip)| in_view.contains(&clip.path))
+                .map(|(index, _)| index);
+            let Some(first) = at.next() else {
+                return;
+            };
+            (first, at.last().unwrap_or(first))
+        };
+        let columns = self.grid.columns();
+        // The rows in view less the 1 that is cut: about the height of the grid.
+        let rows = (last - first + 1)
+            .div_ceil(columns)
+            .saturating_sub(1)
+            .max(1);
+        let target = if down {
+            (last + rows * columns).min(self.shown.len().saturating_sub(1))
+        } else {
+            first.saturating_sub(rows * columns)
+        };
+        self.grid.scroll_to(target);
         cx.notify();
     }
 
@@ -1287,65 +1568,5 @@ fn on_view(
 
 /// The time now in ms since 1970 (UTC), for the day headers (`Today`, `Yesterday`).
 fn now_unix_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
-
-/// The offset of the local time from UTC in minutes, for the time of a card and its day.
-///
-/// CCR 1: the model has this rule (`model::local_offset_min`, private), and `fn8_ui::pc_facts`
-/// is no item that a screen may name. With `pub fn local_offset_min` in `src/model.rs`, this
-/// function goes and the screen calls the model.
-fn local_offset_min() -> i32 {
-    #[cfg(windows)]
-    {
-        /// `SYSTEMTIME` of Win32.
-        #[repr(C)]
-        #[derive(Default)]
-        struct SystemTime {
-            year: u16,
-            month: u16,
-            day_of_week: u16,
-            day: u16,
-            hour: u16,
-            minute: u16,
-            second: u16,
-            milliseconds: u16,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetSystemTime(time: *mut SystemTime);
-            fn GetLocalTime(time: *mut SystemTime);
-        }
-        let mut utc = SystemTime::default();
-        let mut local = SystemTime::default();
-        // SAFETY: both calls only fill the structure that the pointer names, which lives on
-        // this stack frame and has the layout of `SYSTEMTIME`.
-        unsafe {
-            GetSystemTime(&mut utc);
-            GetLocalTime(&mut local);
-        }
-        let minutes = |t: &SystemTime| {
-            let days = days_from_civil(i64::from(t.year), i64::from(t.month), i64::from(t.day));
-            days * 1440 + i64::from(t.hour) * 60 + i64::from(t.minute)
-        };
-        (minutes(&local) - minutes(&utc)) as i32
-    }
-    #[cfg(not(windows))]
-    {
-        0
-    }
-}
-
-/// The days since 1970-01-01 of a date of the proleptic Gregorian calendar.
-#[cfg(windows)]
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    crate::model::local_now().0
 }

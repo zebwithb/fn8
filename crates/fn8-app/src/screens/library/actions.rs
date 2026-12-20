@@ -11,13 +11,13 @@ use fn8_ui::{ClipList, ExportOutput, ExportRequest, ExportTarget, LibraryClip, Q
 use fn8_view::edits::new_edits;
 use fn8_view::exports::{ExportFollower, FollowUpdate};
 use fn8_view::format::limit_mb;
-use gpui::{Context, Focusable as _, SharedString, WeakEntity, Window};
+use gpui::{App, Context, Focusable as _, SharedString, WeakEntity, Window};
 
 use super::{
     ClearSelection, Copy, Delete, Edit, Favorite, FitJob, Keep, LibraryView, Move, MoveDown,
-    MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, Rename, Search, SelectAll, SelectDown,
-    SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp, SwitchList, ToggleSelect, Undo,
-    on_view,
+    MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, PageDown, PageUp, Rename, Search, SelectAll,
+    SelectDown, SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp, SwitchList,
+    ToggleSelect, Undo, on_view,
 };
 use crate::icons::IconName;
 use crate::kit::MenuItem;
@@ -344,11 +344,12 @@ impl LibraryView {
         }
     }
 
-    /// `Fit`: each clip goes to the export queue in order, a `Save` of its stored edits with
-    /// the Fit target of its limit (spec section 16.16, question 4). The card shows its job;
-    /// the queue shows no snackbar for it.
+    /// `Fit`: the clips go to the export queue in their order, each a `Save` of its stored
+    /// edits with the Fit target of its limit (spec section 16.16, question 4). The card shows
+    /// its job; the queue shows no snackbar for it.
     pub fn fit(&mut self, targets: Vec<LibraryClip>, cx: &mut Context<Self>) {
         self.stop_preview_later(cx);
+        let mut queued = Vec::new();
         for clip in targets {
             if self.fits.contains_key(&clip.path) {
                 continue;
@@ -362,25 +363,38 @@ impl LibraryView {
                     follower: ExportFollower::new(),
                 },
             );
-            let queued = clip.clone();
-            let task = self.model.read(cx).call(cx, move |app| {
-                let request = ExportRequest {
-                    clip_path: queued.path.clone(),
-                    edits: Self::stored_edits(app, &queued),
-                    target: ExportTarget::for_limit(queued.limit_bytes),
-                    copy_to_clipboard: false,
-                    keyframe_copy: false,
-                    output: ExportOutput::Save,
-                };
-                app.queue_export(request)
-            });
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                this.update(cx, |this, cx| this.fit_queued(&clip, result, cx))
-                    .ok();
-            })
-            .detach();
+            queued.push(clip);
         }
+        if queued.is_empty() {
+            return;
+        }
+        // 1 call queues each clip after the one before it (`for` with `await` of `fit`).
+        let requests = queued.clone();
+        let task = self.model.read(cx).call(cx, move |app| {
+            requests
+                .iter()
+                .map(|clip| {
+                    app.queue_export(ExportRequest {
+                        clip_path: clip.path.clone(),
+                        edits: Self::stored_edits(app, clip),
+                        target: ExportTarget::for_limit(clip.limit_bytes),
+                        copy_to_clipboard: false,
+                        keyframe_copy: false,
+                        output: ExportOutput::Save,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            this.update(cx, |this, cx| {
+                for (clip, result) in queued.iter().zip(results) {
+                    this.fit_queued(clip, result, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -458,7 +472,10 @@ impl LibraryView {
                     .and_then(|fit| fit.id)
                     .and_then(|id| jobs.iter().find(|job| job.id == id));
                 if let Some(job) = job {
-                    let snack = done_snack(job, &clip, false, &self.model);
+                    // The Fit swapped the clipboard when the clip was on it: `Copied`.
+                    let copied =
+                        matches!(job.state, fn8_ui::ExportState::Done { copied: true, .. });
+                    let snack = done_snack(job, &clip, copied, &self.model);
                     self.snack(snack, cx);
                 }
                 if self
@@ -765,15 +782,15 @@ impl LibraryView {
     // ---------- The keys of the screen ----------
 
     /// The focused card for a key of the grid (`onGridKey`): none during a rename.
-    fn key_card(&self, window: &Window) -> Option<LibraryClip> {
+    fn key_card(&self, window: &Window, cx: &App) -> Option<LibraryClip> {
         if self.renaming.is_some() {
             return None;
         }
-        self.focused_card(window).map(|(_, clip)| clip)
+        self.focused_card(window, cx).map(|(_, clip)| clip)
     }
 
     pub(super) fn on_edit(&mut self, _: &Edit, window: &mut Window, cx: &mut Context<Self>) {
-        match self.key_card(window) {
+        match self.key_card(window, cx) {
             Some(clip) => self.edit(&clip.path, window, cx),
             None => cx.propagate(),
         }
@@ -785,14 +802,14 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.key_card(window) {
+        match self.key_card(window, cx) {
             Some(clip) => self.toggle(&clip.path, cx),
             None => cx.propagate(),
         }
     }
 
     pub(super) fn on_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets(window);
+        let targets = self.targets(window, cx);
         if targets.is_empty() || self.renaming.is_some() {
             cx.propagate();
             return;
@@ -801,7 +818,7 @@ impl LibraryView {
     }
 
     pub(super) fn on_keep(&mut self, _: &Keep, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets(window);
+        let targets = self.targets(window, cx);
         if self.list(cx) != ClipList::Highlights || targets.is_empty() {
             cx.propagate();
             return;
@@ -816,23 +833,23 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) {
         // F acts on the focused card only, as in `onGridKey`.
-        if self.list(cx) != ClipList::Clips || self.key_card(window).is_none() {
+        if self.list(cx) != ClipList::Clips || self.key_card(window, cx).is_none() {
             cx.propagate();
             return;
         }
-        let targets = self.targets(window);
+        let targets = self.targets(window, cx);
         self.favorite(targets, window, cx);
     }
 
     pub(super) fn on_rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
-        match self.key_card(window) {
+        match self.key_card(window, cx) {
             Some(clip) => self.start_rename(&clip.path, window, cx),
             None => cx.propagate(),
         }
     }
 
     pub(super) fn on_delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets(window);
+        let targets = self.targets(window, cx);
         if targets.is_empty() || self.renaming.is_some() {
             cx.propagate();
             return;
@@ -877,8 +894,20 @@ impl LibraryView {
     }
 
     pub(super) fn on_search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
+        // The selection toolbar has no search field: the key does nothing (`search?.focus()`).
+        if !self.selected.is_empty() {
+            return;
+        }
         let focus = self.search_input(cx).read(cx).focus_handle(cx);
         window.focus(&focus, cx);
+    }
+
+    pub(super) fn on_page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_page(false, cx);
+    }
+
+    pub(super) fn on_page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_page(true, cx);
     }
 
     pub(super) fn on_clear(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
