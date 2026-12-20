@@ -207,6 +207,7 @@ pub fn prediction_request(config: &Config, source: (u32, u32)) -> ExportPredicti
     }
 }
 
+// CCR 3: the tests cannot reach `ClipSection`; they read this count through `SaveSection`.
 /// The count of the predictions that Clip and Save started in this app: a hidden section starts
 /// none ([`super::SaveSection::predictions`]).
 #[derive(Default)]

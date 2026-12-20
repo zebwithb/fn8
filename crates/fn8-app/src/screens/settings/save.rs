@@ -281,6 +281,8 @@ fn long_memory_tip(config: &Config, output: Option<&ExportPrediction>) -> String
 /// Run `left` each time the user leaves Settings (the route of the app goes from Settings to
 /// another screen): Svelte loses the state of the screen then (`Settings.svelte` unmounts).
 /// The kept section keeps it, so it clears it here.
+// CCR 1: `Section` has no call for a leave of Settings (`shown(false)` comes also for another
+// section), so the section observes the route of the app view.
 pub fn on_leave_settings<V: 'static>(
     app: &Entity<AppView>,
     cx: &mut Context<V>,
@@ -308,6 +310,8 @@ pub struct KeyRows {
     visit: u64,
 }
 
+// CCR 2: Settings gives its sections no shared state, so the state of the key rows of Save and
+// Audio is a global with 1 entry for each model.
 /// The [`KeyRows`] of each model of the app.
 #[derive(Default)]
 struct AllKeyRows(HashMap<EntityId, KeyRows>);
@@ -453,6 +457,8 @@ impl SaveSection {
         self.clash_reads
     }
 
+    // CCR 3: the tests cannot reach `ClipSection` and `AudioSection` (`settings/mod.rs`
+    // exports only `SaveSection`), so the count of both sections is read here.
     /// The count of the predictions of the output format that Clip and Save started in this
     /// app: a section that does not show starts none (a test reads it).
     pub fn predictions(cx: &App) -> u64 {
