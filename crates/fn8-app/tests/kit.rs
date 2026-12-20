@@ -2415,6 +2415,49 @@ mod kit_round {
     }
 
     #[gpui::test]
+    fn a_tracked_menu_draws_again_for_each_key_also_after_its_handle_changed(
+        cx: &mut TestAppContext,
+    ) {
+        let first = cx.update(MenuHandle::new);
+        let second = cx.update(MenuHandle::new);
+        let runs = calls::<&'static str>();
+        let host = cx.new(|_| KeysHost {
+            handle: first.clone(),
+            runs: Rc::clone(&runs),
+        });
+        let view = host.clone();
+        let cx = open(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(
+                    gpui::AnyView::from(view.clone())
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                .into_any_element()
+        });
+        cx.run_until_parked();
+        // No read of the tree between the keys: a read draws the window again, and the fault
+        // is a menu in a cached view that does not draw again for a key.
+        open_from_code(cx, &first);
+        keys(cx, "down down enter");
+        assert_eq!(*runs.borrow(), vec!["C"], "each Down moved the mark");
+        // The same element tracks another handle in a later frame (a card of the Library that
+        // shows another clip after a delete).
+        host.update(cx, |host, cx| {
+            host.handle = second.clone();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        open_from_code(cx, &second);
+        keys(cx, "down down enter");
+        assert_eq!(
+            *runs.borrow(),
+            vec!["C", "C"],
+            "the watch follows the handle"
+        );
+    }
+
+    #[gpui::test]
     fn a_menu_handle_opens_the_menu_from_code_and_the_menu_tells_each_close(
         cx: &mut TestAppContext,
     ) {
