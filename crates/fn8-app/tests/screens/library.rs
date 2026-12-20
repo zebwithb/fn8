@@ -1597,6 +1597,8 @@ fn a_scroll_during_a_rename_keeps_the_rename_and_the_place(cx: &mut TestAppConte
     let base = mock_clips(&mock).remove(0);
     let clips = many_clips(&base, 500);
     show(cx, &library, &mock, clips.clone());
+    // Only an active window sends the blur of the input that leaves the frame.
+    cx.update(|window, _| window.activate_window());
     focus(cx, &library, &clips[0].path);
     common::keys(cx, "f2");
     wheel(cx, -3000.0);

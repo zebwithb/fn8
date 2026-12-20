@@ -2049,7 +2049,7 @@ fn library_keys(cx: &mut TestAppContext) -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
     let (f, b) = (Rc::clone(&favorites), Rc::clone(&backs));
     cx.update(|cx| {
         cx.bind_keys([
-            shell::screen_key("f", Favorite, "Library"),
+            shell::screen_key("x", Favorite, "Library"),
             shell::screen_key("escape", Back, "Library"),
         ]);
         cx.on_action(move |_: &Favorite, _| f.set(f.get() + 1));
@@ -2064,11 +2064,11 @@ fn with_the_keys_list_open_no_key_of_the_screen_acts_and_esc_closes_it_first(
 ) {
     let (favorites, backs) = library_keys(cx);
     let (_, model, _, cx) = app(cx, Route::Library, false);
-    keys(cx, "f");
-    assert_eq!(favorites.get(), 1, "F is a key of the Library");
+    keys(cx, "x");
+    assert_eq!(favorites.get(), 1, "X is a key of the Library");
     keys(cx, "shift-/");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(favorites.get(), 1, "F acted behind the Keys list");
     keys(cx, "escape");
     assert!(
@@ -2081,7 +2081,7 @@ fn with_the_keys_list_open_no_key_of_the_screen_acts_and_esc_closes_it_first(
     // The same with the queue.
     keys(cx, "q");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).queue));
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(favorites.get(), 1, "F acted behind the queue");
 }
 
@@ -2109,7 +2109,7 @@ fn the_keys_go_on_after_a_control_goes_away_and_after_a_click_in_a_bar(cx: &mut 
     assert_eq!(ran.get(), 1, "the button ran");
     assert!(model.read_with(cx, |model, cx| model.snack(cx).is_none()));
     // The screen has the focus again: its keys and the keys of the shell act.
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(
         favorites.get(),
         1,
@@ -2123,7 +2123,7 @@ fn the_keys_go_on_after_a_control_goes_away_and_after_a_click_in_a_bar(cx: &mut 
     keys(cx, "escape");
     // A click on a cell of the top bar, then a key of the screen.
     click(cx, "buffer-mode-segment-1");
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(
         favorites.get(),
         2,
@@ -2131,7 +2131,7 @@ fn the_keys_go_on_after_a_control_goes_away_and_after_a_click_in_a_bar(cx: &mut 
     );
     // A click on the Keys button of the status bar, then a key of the screen.
     click(cx, "keys");
-    keys(cx, "escape f");
+    keys(cx, "escape x");
     assert_eq!(
         favorites.get(),
         3,
@@ -2383,7 +2383,7 @@ fn the_queue_takes_the_focus_at_each_open_and_gives_it_back(cx: &mut TestAppCont
     );
     keys(cx, "escape");
     assert!(!open(cx));
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(
         favorites.get(),
         1,
@@ -2418,7 +2418,7 @@ fn the_keys_of_the_screen_act_after_each_close_of_the_queue(cx: &mut TestAppCont
     assert!(open(cx), "a press on the status bar keeps the queue");
     keys(cx, "escape");
     assert!(!open(cx));
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(
         favorites.get(),
         1,
@@ -2435,7 +2435,7 @@ fn the_keys_of_the_screen_act_after_each_close_of_the_queue(cx: &mut TestAppCont
         Some("Queue: no exports"),
         "the focus went to the Queue button after a route from the queue"
     );
-    keys(cx, "f");
+    keys(cx, "x");
     assert_eq!(favorites.get(), 2, "F after a route from the queue");
 }
 

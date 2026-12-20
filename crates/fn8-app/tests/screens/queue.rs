@@ -451,8 +451,9 @@ fn each_job_kind_and_state_renders_exact_text_and_a11y_names(cx: &mut TestAppCon
     assert_eq!(labels[10], "Big, Save as new, 20 Mbps, done");
     assert_eq!(labels[11], "Edited, Save, Fit 20 MB, done");
 
-    // Progress bar for running job only, with exact label and value.
-    let bars = find_nodes(cx, "ProgressIndicator", None);
+    // Progress bar for running job only, with exact label and value (the Library behind the
+    // queue has its own bar `Storage`).
+    let bars = find_nodes(cx, "ProgressIndicator", Some("Export progress"));
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0]["aria"]["label"].as_str(), Some("Export progress"));
     assert_eq!(bars[0]["aria"]["numeric_value"].as_f64(), Some(62.0));
@@ -927,14 +928,17 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
     send_jobs(cx, &model, vec![done_job, sub_job]);
 
     // Click Copy -> audit_log records copy, button shows Copied for 2 s then reverts to Copy.
+    // The cards of the Library behind the queue have `Copy` buttons of their own.
+    let copies = find_nodes(cx, "Button", Some("Copy")).len();
     click(cx, "job-50-copy");
     assert_eq!(mock.audit_log().copied_paths.last(), Some(&clip_path));
     assert_eq!(find_nodes(cx, "Button", Some("Copied")).len(), 1);
+    assert_eq!(find_nodes(cx, "Button", Some("Copy")).len(), copies - 1);
     cx.executor()
         .advance_clock(theme::motion::CONFIRM + Duration::from_millis(50));
     cx.run_until_parked();
     assert_eq!(find_nodes(cx, "Button", Some("Copied")).len(), 0);
-    assert_eq!(find_nodes(cx, "Button", Some("Copy")).len(), 1);
+    assert_eq!(find_nodes(cx, "Button", Some("Copy")).len(), copies);
 
     // Click Folder -> audit_log records opened folder.
     click(cx, "job-50-folder");

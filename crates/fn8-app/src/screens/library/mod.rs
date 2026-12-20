@@ -367,9 +367,12 @@ impl Screen for LibraryView {
             &rename,
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted(_) | TextInputEvent::Blurred(_) => {
-                    this.finish_rename(true, window, cx)
-                }
+                TextInputEvent::Submitted(_) => this.finish_rename(true, window, cx),
+                // A card that scrolled out of view takes its input with it, and an active
+                // window then sends the blur: the rename stays (`grid_drawn` gives the focus
+                // back when the card is in view again).
+                TextInputEvent::Blurred(_) if this.renaming_out_of_view() => {}
+                TextInputEvent::Blurred(_) => this.finish_rename(true, window, cx),
                 TextInputEvent::Cancelled => this.finish_rename(false, window, cx),
                 TextInputEvent::Changed(_) => {}
             },
@@ -466,6 +469,10 @@ impl Screen for LibraryView {
         // `Library.svelte` discards an open rename when it unmounts.
         self.finish_rename(false, window, cx);
         self.search_task = None;
+        // `Library.svelte` loses its undo lists when it unmounts: Ctrl+Z after the return
+        // restores nothing of before the leave.
+        self.last_deleted.clear();
+        self.last_kept.clear();
         self.save_error = None;
         self.over_notice = None;
         self.fit_error = None;
@@ -1339,6 +1346,13 @@ impl LibraryView {
         {
             self.start_player(&clip, window, cx);
         }
+    }
+
+    /// The card of the rename is out of view: its input left the frame with it.
+    fn renaming_out_of_view(&self) -> bool {
+        self.renaming
+            .as_ref()
+            .is_some_and(|path| !self.in_view.borrow().contains(path))
     }
 
     /// The grid of this frame is laid out (`render.rs` calls it after each frame that drew the

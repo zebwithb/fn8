@@ -819,7 +819,8 @@ impl LibraryView {
 
     pub(super) fn on_keep(&mut self, _: &Keep, window: &mut Window, cx: &mut Context<Self>) {
         let targets = self.targets(window, cx);
-        if self.list(cx) != ClipList::Highlights || targets.is_empty() {
+        // K is a letter: during a rename (also of a card out of view) it is typed text.
+        if self.list(cx) != ClipList::Highlights || targets.is_empty() || self.renaming.is_some() {
             cx.propagate();
             return;
         }
