@@ -11,7 +11,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use fn8_types::edit::TextSize;
-use fn8_view::edits::{TextPatch, add_text as add_text_item, crop_width, remove_text, set_crop, set_text};
+use fn8_view::edits::{
+    TextPatch, add_text as add_text_item, crop_width, remove_text, set_crop, set_text,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, DispatchPhase, ElementId, Entity, Focusable as _, FontWeight,
@@ -278,8 +280,11 @@ fn move_text(state: &Entity<EditorState>, index: usize, x: f64, y: f64, cx: &mut
         };
         let mut x = x;
         if let Some(frame) = frame_of(edits, clip.width, clip.height) {
-            let half = text_half_width(edits, index, clip.width, clip.height).min(frame.width / 2.0);
-            x = x.max(frame.left + half).min(frame.left + frame.width - half);
+            let half =
+                text_half_width(edits, index, clip.width, clip.height).min(frame.width / 2.0);
+            x = x
+                .max(frame.left + half)
+                .min(frame.left + frame.width - half);
         }
         let next = set_text(
             edits,
@@ -314,7 +319,13 @@ impl Render for VideoTextsPart {
             let frame_width = frame.width as f32 * width;
             let id = ElementId::Name("crop-frame".into());
             let focus = use_focus(&id, window, cx);
-            let ring = focus_ring(&focus, size::LINE_STRONG, crate::kit::Look::Rest, window, cx);
+            let ring = focus_ring(
+                &focus,
+                size::LINE_STRONG,
+                crate::kit::Look::Rest,
+                window,
+                cx,
+            );
             let crop = edits.crop_9x16.unwrap_or(0.5);
             let key_state = self.state.clone();
             let drag = Rc::clone(&self.drag);
@@ -334,7 +345,15 @@ impl Render for VideoTextsPart {
                     .bg(c.handle)
             };
             root = root
-                .child(div().absolute().top_0().bottom_0().left_0().w(px(left)).bg(c.scrim))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(left))
+                        .bg(c.scrim),
+                )
                 .child(
                     div()
                         .absolute()
@@ -362,16 +381,20 @@ impl Render for VideoTextsPart {
                         .border(px(size::LINE_STRONG))
                         .border_color(c.handle)
                         .cursor_ew_resize()
-                        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                            window.focus(&down_focus, cx);
-                            *drag.borrow_mut() = Some(PictureDrag::Crop {
-                                from: event.position.x,
-                                start: crop,
-                            });
-                            if let Some(id) = capture.get() {
-                                window.capture_pointer(id);
-                            }
-                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                window.focus(&down_focus, cx);
+                                *drag.borrow_mut() = Some(PictureDrag::Crop {
+                                    from: event.position.x,
+                                    start: crop,
+                                });
+                                if let Some(id) = capture.get() {
+                                    window.capture_pointer(id);
+                                }
+                            },
+                        )
                         .on_key_down(move |event, _, cx| {
                             let step = match key(event) {
                                 Some("right") => 1.0,
@@ -379,10 +402,21 @@ impl Render for VideoTextsPart {
                                 _ => return,
                             };
                             cx.stop_propagation();
-                            let step = step * if event.keystroke.modifiers.shift { 0.1 } else { 0.01 };
+                            let step = step
+                                * if event.keystroke.modifiers.shift {
+                                    0.1
+                                } else {
+                                    0.01
+                                };
                             move_crop(&key_state, crop + step, cx);
                         })
-                        .child(div().absolute().inset_0().border_1().border_color(c.on_handle))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .border_1()
+                                .border_color(c.on_handle),
+                        )
                         .child(grip(true))
                         .child(grip(false))
                         .child(
@@ -397,7 +431,11 @@ impl Render for VideoTextsPart {
                                 .whitespace_nowrap()
                                 .child(data(
                                     "crop-format",
-                                    format!("{} x {}", crop_width(clip.width, clip.height), clip.height),
+                                    format!(
+                                        "{} x {}",
+                                        crop_width(clip.width, clip.height),
+                                        clip.height
+                                    ),
                                 )),
                         )
                         .children(ring),
@@ -471,29 +509,32 @@ impl Render for VideoTextsPart {
                 .line_height(px(font_px * 1.2))
                 .whitespace_nowrap()
                 .cursor_move()
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                    if down_state.read(cx).editing() {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    down_state.update(cx, |state, cx| {
-                        state.select(Selection::Text(index), cx);
-                        if event.click_count >= 2 {
-                            state.set_editing(true, cx);
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if down_state.read(cx).editing() {
+                            return;
                         }
-                    });
-                    if event.click_count >= 2 {
-                        return;
-                    }
-                    *drag.borrow_mut() = Some(PictureDrag::Text {
-                        index,
-                        from: event.position,
-                        start,
-                    });
-                    if let Some(id) = capture.get() {
-                        window.capture_pointer(id);
-                    }
-                })
+                        cx.stop_propagation();
+                        down_state.update(cx, |state, cx| {
+                            state.select(Selection::Text(index), cx);
+                            if event.click_count >= 2 {
+                                state.set_editing(true, cx);
+                            }
+                        });
+                        if event.click_count >= 2 {
+                            return;
+                        }
+                        *drag.borrow_mut() = Some(PictureDrag::Text {
+                            index,
+                            from: event.position,
+                            start,
+                        });
+                        if let Some(id) = capture.get() {
+                            window.capture_pointer(id);
+                        }
+                    },
+                )
                 .on_key_down(move |event, _, cx| {
                     if key_state.read(cx).editing() {
                         return;
@@ -653,7 +694,8 @@ fn listen(
                     return;
                 };
                 let free = f64::from(width)
-                    * (1.0 - f64::from(crop_width(clip.width, clip.height)) / f64::from(clip.width));
+                    * (1.0
+                        - f64::from(crop_width(clip.width, clip.height)) / f64::from(clip.width));
                 if free > 0.0 {
                     let moved = f64::from(f32::from(event.position.x - from)) / free;
                     move_crop(&state, start + moved, cx);

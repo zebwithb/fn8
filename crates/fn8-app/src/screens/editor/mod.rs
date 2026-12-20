@@ -15,9 +15,11 @@
 //! [`EditorState`] ([`state`]). A key whose action is in another part is an
 //! [`state::EditorOrder`].
 //!
-//! Each piece of the layout is a cached view: a frame of the player draws the picture, the
-//! time of the transport and the playhead, and no other piece (the header, the tabs, the tools
-//! row, the rows of the timeline and the right panel keep their last draw).
+//! Each piece of the layout is a view of its own, and only the picture, the time of the
+//! transport and the playhead observe the playhead. GPUI 0.3 draws each view again whose
+//! descendant changed, and each view inside it (a cached view lays out with the box of its
+//! style only, so a row of unknown height is not cached): a frame of the player draws the
+//! editor once, and an idle editor draws nothing.
 //!
 //! The base code of this file opens the clip (the card, the hold of a clip of the list
 //! Highlights, the stored edits, the transcript) and leaves it (the store of the edits, the
@@ -41,8 +43,10 @@ use std::path::PathBuf;
 
 use fn8_types::clip::ClipMeta;
 use fn8_ui::LibraryClip;
-use fn8_view::edits::{GainPatch, new_edits, remove_text, step_speed, split_or_join, toggle_remove};
 use fn8_view::editor_keys::{EDITOR_KEYS, workspace_keys};
+use fn8_view::edits::{
+    GainPatch, new_edits, remove_text, split_or_join, step_speed, toggle_remove,
+};
 use fn8_view::format::{date_text, duration, file_name, format, mb, time_of_day};
 use fn8_view::navigation::{Step, neighbor_path};
 use fn8_view::speakers::{LineFilter, filtered_lines};
@@ -73,6 +77,8 @@ pub const ENTRY: ScreenEntry =
 const NAME: &str = "Editor";
 /// The longest title of a clip (`maxlength` of the field).
 pub const MAX_TITLE: usize = 80;
+/// The lowest player in the workspace `Subtitles` (spec section 22.5 rule 6).
+pub const PLAYER_MIN_PX: f32 = 160.0;
 
 actions!(
     editor,
@@ -565,7 +571,9 @@ impl EditorView {
                 name
             }
         });
-        let mode = state.in_workspace().then(|| SharedString::from("Subtitles"));
+        let mode = state
+            .in_workspace()
+            .then(|| SharedString::from("Subtitles"));
         let keys = (state.workspace() == Workspace::Subtitles).then(|| {
             workspace_keys()
                 .into_iter()
@@ -611,7 +619,14 @@ impl EditorView {
 
     /// The length of a frame of the clip in ms.
     fn frame(&self, cx: &App) -> f64 {
-        1000.0 / f64::from(self.state.read(cx).clip().map_or(60, |clip| clip.fps).max(1))
+        1000.0
+            / f64::from(
+                self.state
+                    .read(cx)
+                    .clip()
+                    .map_or(60, |clip| clip.fps)
+                    .max(1),
+            )
     }
 
     /// The selected line, if any.
@@ -629,14 +644,17 @@ impl EditorView {
         if neighbor_path(&library.editor_order, library.editor_index, step).is_none() {
             return;
         }
-        self.header
-            .update(cx, |header, cx| header.finish_rename(true, false, window, cx));
-        self.state.update(cx, |state, cx| state.set_editing(false, cx));
+        self.header.update(cx, |header, cx| {
+            header.finish_rename(true, false, window, cx)
+        });
+        self.state
+            .update(cx, |state, cx| state.set_editing(false, cx));
         let Some(path) = self.model.update(cx, |model, cx| model.step_clip(step, cx)) else {
             return;
         };
-        self.app
-            .update(cx, |app, cx| app.navigate(Route::Editor { path }, window, cx));
+        self.app.update(cx, |app, cx| {
+            app.navigate(Route::Editor { path }, window, cx)
+        });
     }
 
     /// Esc (`onWindowKey`): end the typing, then clear the selection (a text item, a line, a
@@ -645,7 +663,8 @@ impl EditorView {
         let state = self.state.read(cx);
         if state.clip().is_some() {
             if state.editing() {
-                self.state.update(cx, |state, cx| state.set_editing(false, cx));
+                self.state
+                    .update(cx, |state, cx| state.set_editing(false, cx));
                 return;
             }
             if state.selection() != Selection::None {
@@ -693,7 +712,13 @@ impl EditorView {
         let mut times: Vec<f64> = state
             .card()
             .and_then(|card| card.highlight.as_ref())
-            .map(|highlight| highlight.marks.iter().map(|mark| f64::from(mark.at_ms)).collect())
+            .map(|highlight| {
+                highlight
+                    .marks
+                    .iter()
+                    .map(|mark| f64::from(mark.at_ms))
+                    .collect()
+            })
             .unwrap_or_default();
         times.sort_by(f64::total_cmp);
         let at = state.playhead_ms(cx);
@@ -766,8 +791,9 @@ impl EditorView {
         }
         if state.workspace() == Workspace::Subtitles {
             if state.in_workspace() {
-                self.state
-                    .update(cx, |state, cx| state.order(EditorOrder::MoveLine(digit), cx));
+                self.state.update(cx, |state, cx| {
+                    state.order(EditorOrder::MoveLine(digit), cx)
+                });
             }
         } else if (1..=4).contains(&digit) {
             self.state.update(cx, |state, cx| {
@@ -797,11 +823,7 @@ impl EditorView {
     }
 
     /// Run a key of the editor while no text field of the header takes the keys.
-    fn key(
-        &mut self,
-        cx: &mut Context<Self>,
-        run: impl FnOnce(&mut Self, &mut Context<Self>),
-    ) {
+    fn key(&mut self, cx: &mut Context<Self>, run: impl FnOnce(&mut Self, &mut Context<Self>)) {
         if self.blocked(cx) || self.state.read(cx).clip().is_none() {
             return;
         }
@@ -917,12 +939,10 @@ fn delete_clip(
             let restore = gone.clone();
             let run: crate::model::SnackRun = std::rc::Rc::new(move |window, cx| {
                 let restore = restore.clone();
-                let task = undo_model
-                    .read(cx)
-                    .call(cx, {
-                        let restore = restore.clone();
-                        move |app| app.undo_delete(&restore)
-                    });
+                let task = undo_model.read(cx).call(cx, {
+                    let restore = restore.clone();
+                    move |app| app.undo_delete(&restore)
+                });
                 let app = undo_app.clone();
                 let handle = window.window_handle();
                 cx.spawn(async move |cx| {
@@ -982,7 +1002,11 @@ fn local_offset(meta: &ClipMeta) -> i32 {
         return 0;
     };
     // Days from the civil date (the algorithm of Howard Hinnant).
-    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;
@@ -1020,9 +1044,9 @@ impl Render for EditorView {
         let workspace = state.in_workspace();
         let export_tab = state.workspace() == Workspace::Export;
         let picture = state.picture_size();
-        let aspect = state
-            .clip()
-            .map_or(16.0 / 9.0, |clip| clip.width.max(1) as f32 / clip.height.max(1) as f32);
+        let aspect = state.clip().map_or(16.0 / 9.0, |clip| {
+            clip.width.max(1) as f32 / clip.height.max(1) as f32
+        });
         let root = screen_root(NAME, &self.focus)
             .flex()
             .flex_col()
@@ -1062,13 +1086,15 @@ impl Render for EditorView {
                                 .child(Mark::new("no-clip-mark", MarkKind::Info))
                                 .child(text("no-clip", "No clip")),
                         )
-                        .child(Button::new("no-clip-library", "Library").on_click(
-                            move |_, window, cx| {
-                                library.update(cx, |app, cx| {
-                                    app.navigate(Route::Library, window, cx);
-                                });
-                            },
-                        ))
+                        .child(
+                            Button::new("no-clip-library", "Library").on_click(
+                                move |_, window, cx| {
+                                    library.update(cx, |app, cx| {
+                                        app.navigate(Route::Library, window, cx);
+                                    });
+                                },
+                            ),
+                        )
                     }),
             );
         }
@@ -1081,8 +1107,7 @@ impl Render for EditorView {
         let (picture_view, transport, tools) =
             (timeline.picture(), timeline.transport(), timeline.tools());
         let full = || StyleRefinement::default().size_full();
-        let row = || StyleRefinement::default().w_full().flex_none();
-        let measure_state = self.state.clone();
+        let (measure_state, measure_model) = (self.state.clone(), self.model.clone());
         let player = div()
             .id("player")
             .relative()
@@ -1109,6 +1134,20 @@ impl Render for EditorView {
                                 state.update(cx, |state, cx| state.set_picture_size(size, cx));
                             });
                         }
+                        // The player keeps 160 px (spec section 22.5 rule 6): an unfold that
+                        // makes it lower folds the speaker lane that the user unfolded first.
+                        let state = measure_state.read(cx);
+                        if h < PLAYER_MIN_PX
+                            && state.in_workspace()
+                            && !state.lanes().unfolded_speakers.is_empty()
+                        {
+                            let mut lanes = state.lanes().clone();
+                            lanes.unfolded_speakers.remove(0);
+                            let (state, model) = (measure_state.clone(), measure_model.clone());
+                            window.defer(cx, move |_, cx| {
+                                timeline::set_layout(&model, &state, lanes, cx);
+                            });
+                        }
                     },
                     |_, _, _, _| {},
                 )
@@ -1116,26 +1155,36 @@ impl Render for EditorView {
                 .size_full(),
             )
             .child(
+                // The picture box takes no room in the layout: the player row gets the height
+                // that the transport, the tools and the timeline leave.
                 div()
-                    .id("picture")
-                    .relative()
-                    .flex_none()
-                    .w(picture.width)
-                    .h(picture.height)
-                    .child(picture_view.cached(full()))
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(
-                        self.parts
-                            .video_texts
-                            .clone()
-                            .cached(full().absolute().top_0().left_0()),
-                    )
-                    .child(
-                        self.parts
-                            .video_subs
-                            .clone()
-                            .cached(full().absolute().top_0().left_0()),
-                    )
-                    .child(picture_area()),
+                        div()
+                            .id("picture")
+                            .relative()
+                            .flex_none()
+                            .w(picture.width)
+                            .h(picture.height)
+                            .child(picture_view.cached(full()))
+                            .child(
+                                self.parts
+                                    .video_texts
+                                    .clone()
+                                    .cached(full().absolute().top_0().left_0()),
+                            )
+                            .child(
+                                self.parts
+                                    .video_subs
+                                    .clone()
+                                    .cached(full().absolute().top_0().left_0()),
+                            )
+                            .child(picture_area()),
+                    ),
             );
         let main = div()
             .id("editor-main")
@@ -1148,13 +1197,13 @@ impl Render for EditorView {
             .px(px(size::SPACE_4))
             .py(px(size::SPACE_3))
             .child(player)
-            .child(transport.cached(row()))
+            .child(transport)
             .child(if workspace {
-                self.parts.speakers.clone().cached(row())
+                self.parts.speakers.clone()
             } else {
-                tools.cached(row())
+                tools
             })
-            .child(self.parts.timeline.clone().cached(row()));
+            .child(self.parts.timeline.clone());
         let panel = div()
             .id("editor-panel")
             .role(Role::Complementary)
@@ -1167,7 +1216,7 @@ impl Render for EditorView {
             .border_l(px(size::LINE))
             .border_color(c.stroke)
             .bg(c.surface)
-            .child(AnyView::from(self.tabs.clone()).cached(row()))
+            .child(self.tabs.clone())
             .child(
                 div()
                     .flex()
@@ -1177,30 +1226,33 @@ impl Render for EditorView {
                     .gap(px(size::SPACE_3))
                     .px(px(size::SPACE_4))
                     .py(px(size::SPACE_3))
-                    .child(tab.cached(StyleRefinement::default().w_full().flex_1().min_h_0())),
+                    .child(div().flex().flex_col().flex_1().min_h_0().child(tab)),
             );
         with_keys(root, cx)
-            .child(AnyView::from(self.header.clone()).cached(row()))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(main)
-                    .child(panel),
-            )
+            .child(self.header.clone())
+            .child(div().flex().flex_1().min_h_0().child(main).child(panel))
     }
 }
 
 /// The keys of the editor, bound on its root.
-fn with_keys(root: gpui::Stateful<gpui::Div>, cx: &mut Context<EditorView>) -> gpui::Stateful<gpui::Div> {
+fn with_keys(
+    root: gpui::Stateful<gpui::Div>,
+    cx: &mut Context<EditorView>,
+) -> gpui::Stateful<gpui::Div> {
     root.on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
         this.key(cx, |this, cx| {
-            this.timeline.update(cx, |timeline, cx| timeline.toggle_play(cx));
+            this.timeline
+                .update(cx, |timeline, cx| timeline.toggle_play(cx));
         });
     }))
-    .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.key(cx, |this, cx| this.seek_by(-1000.0, cx))))
-    .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.key(cx, |this, cx| this.seek_by(1000.0, cx))))
+    .on_action(
+        cx.listener(|this, _: &SeekBack, _, cx| this.key(cx, |this, cx| this.seek_by(-1000.0, cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &SeekForward, _, cx| {
+            this.key(cx, |this, cx| this.seek_by(1000.0, cx))
+        }),
+    )
     .on_action(cx.listener(|this, _: &FrameBack, _, cx| {
         this.key(cx, |this, cx| {
             let frame = this.frame(cx);
@@ -1242,12 +1294,18 @@ fn with_keys(root: gpui::Stateful<gpui::Div>, cx: &mut Context<EditorView>) -> g
     .on_action(cx.listener(|this, _: &SplitAt, _, cx| {
         this.key(cx, |this, cx| this.at_playhead(cx, split_or_join));
     }))
-    .on_action(cx.listener(|this, _: &RemoveTool, _, cx| this.key(cx, |this, cx| this.remove_tool(cx))))
+    .on_action(
+        cx.listener(|this, _: &RemoveTool, _, cx| this.key(cx, |this, cx| this.remove_tool(cx))),
+    )
     .on_action(cx.listener(|this, _: &SpeedDown, _, cx| {
-        this.key(cx, |this, cx| this.at_playhead(cx, |e, ms, _| step_speed(e, ms, -1)));
+        this.key(cx, |this, cx| {
+            this.at_playhead(cx, |e, ms, _| step_speed(e, ms, -1))
+        });
     }))
     .on_action(cx.listener(|this, _: &SpeedUp, _, cx| {
-        this.key(cx, |this, cx| this.at_playhead(cx, |e, ms, _| step_speed(e, ms, 1)));
+        this.key(cx, |this, cx| {
+            this.at_playhead(cx, |e, ms, _| step_speed(e, ms, 1))
+        });
     }))
     .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| {
         this.key(cx, |this, cx| {
@@ -1265,40 +1323,60 @@ fn with_keys(root: gpui::Stateful<gpui::Div>, cx: &mut Context<EditorView>) -> g
         }
         video_texts::add_text(&this.state, window, cx);
     }))
-    .on_action(cx.listener(|this, _: &ToggleTab, _, cx| this.key(cx, |this, cx| this.toggle_tab(cx))))
-    .on_action(cx.listener(|this, _: &LineUp, _, cx| this.key(cx, |this, cx| this.step_line(false, cx))))
-    .on_action(cx.listener(|this, _: &LineDown, _, cx| this.key(cx, |this, cx| this.step_line(true, cx))))
+    .on_action(
+        cx.listener(|this, _: &ToggleTab, _, cx| this.key(cx, |this, cx| this.toggle_tab(cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &LineUp, _, cx| this.key(cx, |this, cx| this.step_line(false, cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &LineDown, _, cx| this.key(cx, |this, cx| this.step_line(true, cx))),
+    )
     .on_action(cx.listener(|this, _: &EditLine, _, cx| {
         this.key(cx, |this, cx| type_line(&this.state, cx));
     }))
     .on_action(cx.listener(|this, _: &SplitLine, _, cx| {
         this.key(cx, |this, cx| {
             if this.selected_line(cx).is_some() {
-                this.state.update(cx, |state, cx| state.order(EditorOrder::SplitLine, cx));
+                this.state
+                    .update(cx, |state, cx| state.order(EditorOrder::SplitLine, cx));
             }
         });
     }))
     .on_action(cx.listener(|this, _: &JoinLine, _, cx| {
         this.key(cx, |this, cx| {
             if this.selected_line(cx).is_some() {
-                this.state.update(cx, |state, cx| state.order(EditorOrder::JoinLine, cx));
+                this.state
+                    .update(cx, |state, cx| state.order(EditorOrder::JoinLine, cx));
             }
         });
     }))
-    .on_action(cx.listener(|this, _: &MuteLane1, _, cx| this.key(cx, |this, cx| this.mute_lane(0, cx))))
-    .on_action(cx.listener(|this, _: &MuteLane2, _, cx| this.key(cx, |this, cx| this.mute_lane(1, cx))))
-    .on_action(cx.listener(|this, _: &MuteLane3, _, cx| this.key(cx, |this, cx| this.mute_lane(2, cx))))
+    .on_action(
+        cx.listener(|this, _: &MuteLane1, _, cx| this.key(cx, |this, cx| this.mute_lane(0, cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &MuteLane2, _, cx| this.key(cx, |this, cx| this.mute_lane(1, cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &MuteLane3, _, cx| this.key(cx, |this, cx| this.mute_lane(2, cx))),
+    )
     .on_action(cx.listener(|this, _: &MutePlayer, _, cx| {
         this.key(cx, |this, cx| {
-            this.timeline.update(cx, |timeline, cx| timeline.toggle_mute(cx));
+            this.timeline
+                .update(cx, |timeline, cx| timeline.toggle_mute(cx));
         });
     }))
-    .on_action(cx.listener(|this, _: &NextMark, _, cx| this.key(cx, |this, cx| this.jump_mark(true, cx))))
-    .on_action(cx.listener(|this, _: &PrevMark, _, cx| this.key(cx, |this, cx| this.jump_mark(false, cx))))
+    .on_action(
+        cx.listener(|this, _: &NextMark, _, cx| this.key(cx, |this, cx| this.jump_mark(true, cx))),
+    )
+    .on_action(
+        cx.listener(|this, _: &PrevMark, _, cx| this.key(cx, |this, cx| this.jump_mark(false, cx))),
+    )
     .on_action(cx.listener(|this, _: &Keep, _, cx| {
         this.key(cx, |this, cx| {
             if this.state.read(cx).card().is_some_and(listed) {
-                this.state.update(cx, |state, cx| state.order(EditorOrder::Keep, cx));
+                this.state
+                    .update(cx, |state, cx| state.order(EditorOrder::Keep, cx));
             }
         });
     }))
@@ -1324,15 +1402,22 @@ fn with_keys(root: gpui::Stateful<gpui::Div>, cx: &mut Context<EditorView>) -> g
     .on_action(cx.listener(|this, _: &Digit6, _, cx| this.key(cx, |this, cx| this.digit(6, cx))))
     .on_action(cx.listener(|this, _: &Digit7, _, cx| this.key(cx, |this, cx| this.digit(7, cx))))
     .on_action(cx.listener(|this, _: &Save, _, cx| {
-        this.key(cx, |this, cx| this.state.update(cx, |state, cx| state.order(EditorOrder::Save, cx)));
+        this.key(cx, |this, cx| {
+            this.state
+                .update(cx, |state, cx| state.order(EditorOrder::Save, cx))
+        });
     }))
     .on_action(cx.listener(|this, _: &SaveAsNew, _, cx| {
         this.key(cx, |this, cx| {
-            this.state.update(cx, |state, cx| state.order(EditorOrder::SaveAsNew, cx));
+            this.state
+                .update(cx, |state, cx| state.order(EditorOrder::SaveAsNew, cx));
         });
     }))
     .on_action(cx.listener(|this, _: &Copy, _, cx| {
-        this.key(cx, |this, cx| this.state.update(cx, |state, cx| state.order(EditorOrder::Copy, cx)));
+        this.key(cx, |this, cx| {
+            this.state
+                .update(cx, |state, cx| state.order(EditorOrder::Copy, cx))
+        });
     }))
     .on_action(cx.listener(|this, _: &Favorite, _, cx| {
         this.key(cx, |this, cx| set_favorite(&this.model, &this.state, cx));
@@ -1341,7 +1426,8 @@ fn with_keys(root: gpui::Stateful<gpui::Div>, cx: &mut Context<EditorView>) -> g
         if this.blocked(cx) || this.state.read(cx).clip().is_none() {
             return;
         }
-        this.header.update(cx, |header, cx| header.start_rename(window, cx));
+        this.header
+            .update(cx, |header, cx| header.start_rename(window, cx));
     }))
     .on_action(cx.listener(|this, _: &Delete, window, cx| {
         if this.blocked(cx) || this.state.read(cx).clip().is_none() {
@@ -1516,7 +1602,11 @@ impl Render for HeaderView {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64);
-        let shown_title: SharedString = clip.title.clone().unwrap_or_else(|| clip.game.clone()).into();
+        let shown_title: SharedString = clip
+            .title
+            .clone()
+            .unwrap_or_else(|| clip.game.clone())
+            .into();
         let back_app = self.app.clone();
         let step_app = self.app.clone();
         let (prev_model, next_model) = (self.model.clone(), self.model.clone());
@@ -1578,7 +1668,8 @@ impl Render for HeaderView {
         };
         let badge = match card.as_ref().filter(|card| card.edited.is_some()) {
             Some(card) => {
-                let badge = crate::model::SnackBadge::of(card.meta.bytes, card.meta.limit_bytes, true);
+                let badge =
+                    crate::model::SnackBadge::of(card.meta.bytes, card.meta.limit_bytes, true);
                 SizeBadge::new("editor-size", badge.text, badge.over)
                     .edited(true)
                     .title(format!("Edited version. Original: {} MB.", mb(clip.bytes)))
@@ -1589,7 +1680,11 @@ impl Render for HeaderView {
             }
         };
         let tag = card.as_ref().and_then(fn8_view::highlights::card_label);
-        let favorite_word = if clip.favorite { "Unfavorite" } else { "Favorite" };
+        let favorite_word = if clip.favorite {
+            "Unfavorite"
+        } else {
+            "Favorite"
+        };
         let (fav_model, fav_state) = (self.model.clone(), self.state.clone());
         let rename = cx.entity().downgrade();
         let (folder_model, folder_path) = (self.model.clone(), clip.path.clone());
@@ -1598,8 +1693,10 @@ impl Render for HeaderView {
             (self.model.clone(), self.app.clone(), self.state.clone());
         let items = vec![
             Some(
-                MenuItem::new(favorite_word, move |_, cx| set_favorite(&fav_model, &fav_state, cx))
-                    .hint("F"),
+                MenuItem::new(favorite_word, move |_, cx| {
+                    set_favorite(&fav_model, &fav_state, cx)
+                })
+                .hint("F"),
             ),
             Some(
                 MenuItem::new("Rename", move |window, cx| {
@@ -1643,7 +1740,8 @@ impl Render for HeaderView {
                     .title("Previous clip (PageUp)")
                     .disabled(!prev)
                     .on_click(move |_, window, cx| {
-                        let path = prev_model.update(cx, |model, cx| model.step_clip(Step::Prev, cx));
+                        let path =
+                            prev_model.update(cx, |model, cx| model.step_clip(Step::Prev, cx));
                         if let Some(path) = path {
                             step_app.update(cx, |app, cx| {
                                 app.navigate(Route::Editor { path }, window, cx);
@@ -1657,7 +1755,8 @@ impl Render for HeaderView {
                     .title("Next clip (PageDown)")
                     .disabled(!next)
                     .on_click(move |_, window, cx| {
-                        let path = next_model.update(cx, |model, cx| model.step_clip(Step::Next, cx));
+                        let path =
+                            next_model.update(cx, |model, cx| model.step_clip(Step::Next, cx));
                         if let Some(path) = path {
                             next_app.update(cx, |app, cx| {
                                 app.navigate(Route::Editor { path }, window, cx);
@@ -1686,7 +1785,7 @@ impl Render for HeaderView {
             )
             .children(tag.map(|tag| KindTag::new("editor-tag", tag)))
             .child(badge)
-            .child(self.save.clone().cached(StyleRefinement::default().flex_none()))
+            .child(self.save.clone())
             .child(MenuButton::new("editor-more", "More", items).end())
     }
 }
@@ -1724,7 +1823,11 @@ impl Render for TabsView {
                 "panel-tabs",
                 vec![
                     (Workspace::Export, "Export".into(), SharedString::default()),
-                    (Workspace::Subtitles, "Subtitles".into(), SharedString::default()),
+                    (
+                        Workspace::Subtitles,
+                        "Subtitles".into(),
+                        SharedString::default(),
+                    ),
                 ],
                 workspace,
             )
