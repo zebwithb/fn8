@@ -1171,6 +1171,10 @@ impl PanelPart {
     }
 
     fn on_jobs(&mut self, cx: &mut Context<Self>) {
+        // A hidden editor that follows no job copies no list.
+        if self.quick_jobs.is_empty() && self.save_job.is_none() && !self.shows(cx) {
+            return;
+        }
         let jobs: Vec<QueuedExport> = self.model.read(cx).jobs(cx).to_vec();
         // The jobs of `Quick cut` show their end also after another clip opened or after a
         // leave (`quickCut` of `Editor.svelte` awaits its job, lines 1187 to 1209): the model

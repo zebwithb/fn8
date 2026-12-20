@@ -1012,6 +1012,56 @@ fn a_kept_editor_copies_nothing_after_the_leave(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_parts_catch_up_after_a_return_to_the_clip(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let (mock, model, view, state, cx) = editor_on(cx, mock, &path);
+    trim(cx, &state, 2000.0, 20_000.0);
+    cx.run_until_parked();
+    order(cx, &state, EditorOrder::Save);
+    order(cx, &state, EditorOrder::Copy);
+    let edits = state.read_with(cx, |s, _| s.edits().cloned().expect("edits"));
+    // The user leaves, and the Save ends while the Library shows.
+    navigate(cx, &view, Route::Library);
+    let mut job = jobs(cx, &model).remove(0);
+    let task = ExportTask {
+        request: ExportRequest {
+            clip_path: path.clone(),
+            edits,
+            target: ExportTarget::Fit20Mb,
+            copy_to_clipboard: false,
+            keyframe_copy: false,
+            output: ExportOutput::Save,
+        },
+        settings: mock.read_config().expect("the config"),
+    };
+    let card = mock
+        .run_export(&task, &|_| {}, &std::sync::atomic::AtomicBool::new(false))
+        .expect("an edited version");
+    job.state = ExportState::Done {
+        clip: Box::new(card),
+        copied: false,
+    };
+    send_jobs(cx, &model, vec![job]);
+    assert_eq!(mock.clipboard(), None, "the clipboard did not change");
+    // The same clip opens again: no guard of the leave stops a part.
+    navigate(cx, &view, Route::Editor { path: path.clone() });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(save_state(cx, &model, &state), SaveState::Saved);
+    let predicted = panel_of(cx, &view).read_with(cx, |p, _| p.predicted_bytes());
+    assert!(predicted.iter().any(Option::is_some), "a prediction");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.versions().copy_wait.map(|w| w.window)),
+        None,
+        "the copy of before the leave waits no more"
+    );
+    order(cx, &state, EditorOrder::Copy);
+    assert!(mock.clipboard().is_some(), "Ctrl+C copies after the return");
+    assert_eq!(snack(cx, &model).as_deref(), Some("Copied"));
+}
+
+#[gpui::test]
 fn a_hidden_editor_starts_no_prediction(cx: &mut TestAppContext) {
     let mock = Arc::new(MockBackend::new());
     let path = clip_path(&mock, FIRST);
