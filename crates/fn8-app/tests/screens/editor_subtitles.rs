@@ -1311,6 +1311,8 @@ fn up_and_down_keep_the_typing_and_an_empty_line_goes(cx: &mut TestAppContext) {
 fn split_with_the_mouse_keeps_the_typing_and_splits_at_the_caret(cx: &mut TestAppContext) {
     let app = subtitled(cx);
     let state = app.state.clone();
+    // The window has the focus of Windows, so a field hears that it lost the focus.
+    app.cx.update(|window, _| window.activate_window());
     app.cx.update(|_, cx| {
         state.update(cx, |state, cx| {
             state.select(Selection::Line(1), cx);
@@ -1321,7 +1323,24 @@ fn split_with_the_mouse_keeps_the_typing_and_splits_at_the_caret(cx: &mut TestAp
     // The caret after `is`; the playhead stays at the start of the line.
     common::keys(app.cx, "home right right right right right");
     assert_eq!(state.read_with(app.cx, |s, _| s.caret_word()), Some(2));
-    common::click(app.cx, "line-split");
+    // The press and the release in 2 frames, as a hand does: a focus that the press moved
+    // ends the typing before the release.
+    let at = common::center(app.cx, "line-split");
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.cx.update(|window, _| window.refresh());
+    app.cx.run_until_parked();
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
     assert_eq!(words(app.cx, &state, 1), "he is");
     assert_eq!(words(app.cx, &state, 2), "low push");
     assert!(state.read_with(app.cx, |s, _| s.editing()), "the typing goes on");
@@ -1339,8 +1358,16 @@ fn split_takes_the_playhead_of_the_press(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     at(app.cx, 3_100.0);
-    // The playhead moves on inside the line: `Split` stays on, the row does not draw again,
-    // and the press splits before the word of the playhead now.
+    // The pointer presses `Split` (the row draws for its hover), the playhead moves on inside
+    // the line, then the release: the split is before the word of the playhead at the press.
+    let split = common::center(app.cx, "line-split");
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: split,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
     at(app.cx, 4_100.0);
     let before = edits(app.cx, &state);
     let line = before.subtitles.as_ref().expect("subtitles").lines[1].clone();
@@ -1351,11 +1378,16 @@ fn split_takes_the_playhead_of_the_press(cx: &mut TestAppContext) {
         "another word than at the draw"
     );
     let expected = engine(&app, &before, SpeakerChange::SplitLine { line: 1, word });
-    common::click(app.cx, "line-split");
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: split,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
     assert_eq!(
         edits(app.cx, &state),
         expected,
-        "the split at the playhead now"
+        "the split at the playhead of the press"
     );
 }
 
@@ -1729,7 +1761,13 @@ fn a_late_job_reply_changes_nothing_of_the_next_clip(cx: &mut TestAppContext) {
     app.mock
         .set_clip_edits(&path, Some(&job_edits))
         .expect("the job writes");
-    app.cx.update(|window, cx| {
+    let card = app
+        .mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the clips")
+        .remove(1);
+    // The split job of clip A ends: the part reads its lines.
+    app.cx.update(|_, cx| {
         model.update(cx, |m, cx| {
             m.handle_event(
                 AppEvent::Ui(UiEvent::Exports {
@@ -1746,6 +1784,14 @@ fn a_late_job_reply_changes_nothing_of_the_next_clip(cx: &mut TestAppContext) {
                 }),
                 cx,
             );
+        });
+    });
+    // Page Down: clip B shows with its edits before the reply of clip A comes.
+    app.cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.open(other.clone(), cx);
+            state.set_card(card, cx);
+            state.set_loaded(&other, None, cx);
         });
         navigate(cx, window, &view, Route::Editor {
             path: other.clone(),
