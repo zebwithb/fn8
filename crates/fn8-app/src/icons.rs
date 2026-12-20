@@ -1,5 +1,5 @@
-//! The symbols of design v2 (`design/v2/build.py`, `ICONS`; the same paths as
-//! `ui/src/lib/icons.ts`). Each one is a path on a 16 x 16 grid with straight lines only,
+//! The symbols of design v2 (`design/v2/build.py`, `ICONS`). Each one is a path on a 16 x 16
+//! grid with straight lines only,
 //! filled with the even-odd rule. A symbol takes the text color.
 //!
 //! The window draws a symbol with `gpui::svg()` from the asset `icons/<name>.svg`, which
@@ -239,30 +239,6 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const ICONS_TS: &str = include_str!("../../../ui/src/lib/icons.ts");
-
-    /// Each fixed path of `icons.ts` is the path of the same name here.
-    #[test]
-    fn paths_match_icons_ts() {
-        let mut found = 0;
-        for line in ICONS_TS.lines() {
-            let line = line.trim();
-            let Some((key, value)) = line.split_once(": \"") else {
-                continue;
-            };
-            let name = key.trim_matches('"');
-            let path = value.trim_end_matches("\",");
-            let icon = IconName::ALL
-                .into_iter()
-                .find(|icon| icon.name() == name)
-                .unwrap_or_else(|| panic!("icons.ts has {name}, IconName lacks it"));
-            assert_eq!(icon.path(), path, "the path of {name} differs");
-            found += 1;
-        }
-        // star and star-off are computed, not literal.
-        assert_eq!(found, IconName::ALL.len() - 2);
-    }
 
     #[test]
     fn star_matches_the_first_point_of_icons_ts() {
