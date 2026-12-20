@@ -171,7 +171,8 @@ impl VideoTextsPart {
             _ => {}
         }
         match event {
-            EditorEvent::Edits
+            EditorEvent::Editing
+            | EditorEvent::Edits
             | EditorEvent::Loaded
             | EditorEvent::Clip
             | EditorEvent::Selection

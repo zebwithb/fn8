@@ -47,7 +47,7 @@ use fn8_view::format::{
 use fn8_view::versions::{JobState, RenderKey, SaveFacts, SaveState, render_key, save_state};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, Role,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Toggled, Window, div, point, prelude::FluentBuilder as _, px, relative,
 };
@@ -2201,13 +2201,7 @@ impl PanelPart {
                     .border_color(c.stroke)
                     .when(checked, |el| el.bg(c.selected))
                     .cursor_pointer()
-                    // The press moves no focus: the click focuses the row and selects it in
-                    // 1 change, so a click draws the window once.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.targets[index], cx);
-                        this.set_kind(row, cx);
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_kind(row, cx)))
                     .on_key_down(cx.listener(
                         move |this, event: &gpui::KeyDownEvent, window, cx| {
                             let step: isize = match crate::kit::key(event) {

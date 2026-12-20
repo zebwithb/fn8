@@ -1506,7 +1506,10 @@ fn a_frame_of_the_player_a_job_of_another_clip_and_a_status_draw_no_part(cx: &mu
         cx.run_until_parked();
     }
     assert_eq!(draws(cx), before, "the frames of the player drew a part");
-    // Each percent step of a job of another clip.
+    // Each percent step of a job of another clip: no part draws, and the panel reads no
+    // state of Save again (no copy of the list and of the edits). The first list also drops
+    // the job of this clip (a change of this clip): the steps after it count.
+    let mut reads = None;
     for done in [100, 200, 300] {
         other.state = ExportState::Running {
             done_ms: done,
@@ -1514,8 +1517,15 @@ fn a_frame_of_the_player_a_job_of_another_clip_and_a_status_draw_no_part(cx: &mu
             step: None,
         };
         send_jobs(cx, &model, vec![other.clone()]);
+        reads.get_or_insert_with(|| panel.read_with(cx, |p, _| p.job_reads()));
     }
+    let reads = reads.expect("the reads after the first list");
     assert_eq!(draws(cx), before, "the steps of another job drew a part");
+    assert_eq!(
+        panel.read_with(cx, |p, _| p.job_reads()),
+        reads,
+        "a step of a job of another clip read the state of Save"
+    );
     // A status with the same `Game running`.
     for mode in [BufferMode::On, BufferMode::Auto, BufferMode::On] {
         let mut status = fn8_ui::backend::sample_status();
@@ -1533,6 +1543,168 @@ fn a_frame_of_the_player_a_job_of_another_clip_and_a_status_draw_no_part(cx: &mu
         cx.run_until_parked();
     }
     assert_eq!(draws(cx), before, "a status drew a part");
+}
+
+#[gpui::test]
+fn k_then_ctrl_s_before_the_reply_keeps_once_and_saves(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let listed = mock.add_listed_clip();
+    let (_, model, _, state, cx) = editor_on(cx, mock, &listed);
+    trim(cx, &state, 1000.0, 20_000.0);
+    cx.run_until_parked();
+    // K, then Ctrl+S before the reply of the Keep (1 guard for both).
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.order(EditorOrder::Keep, cx);
+            state.order(EditorOrder::Save, cx);
+        })
+    });
+    cx.run_until_parked();
+    let kept = state
+        .read_with(cx, |s, _| s.path().cloned())
+        .expect("a path");
+    assert_ne!(kept, listed, "Keep moved the clip");
+    assert_ne!(snack(cx, &model).as_deref(), Some("Failed"));
+    let all = jobs(cx, &model);
+    assert_eq!(all.len(), 1, "the Save was lost: {all:?}");
+    assert_eq!(all[0].clip_path, kept);
+}
+
+#[gpui::test]
+fn fit_of_the_snackbar_of_a_copy_changes_no_other_clip(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let over = clip_path(&mock, OVER);
+    let first = clip_path(&mock, FIRST);
+    let (_, model, view, state, cx) = editor_on(cx, mock, &over);
+    order(cx, &state, EditorOrder::Target(0));
+    order(cx, &state, EditorOrder::Copy);
+    assert_eq!(snack(cx, &model).as_deref(), Some("Over 20 MB"));
+    let run = model
+        .read_with(cx, |m, cx| {
+            m.snack(cx)
+                .and_then(|s| s.action.as_ref())
+                .map(|a| a.run.clone())
+        })
+        .expect("the button Fit");
+    // Another clip opens with its target `Source`; then `Fit` of the old snackbar.
+    navigate(cx, &view, Route::Editor { path: first });
+    order(cx, &state, EditorOrder::Target(0));
+    cx.update(|window, cx| run(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        state.read_with(cx, |s, _| s.target().copied()),
+        Some(ExportTarget::Original),
+        "Fit changed the target of another clip"
+    );
+}
+
+#[gpui::test]
+fn smooth_commits_the_edits_of_the_state_at_the_click(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let (_, _, _, state, cx) = editor_on(cx, mock, &path);
+    let switch = common::center(cx, "smooth");
+    // A trim and a click in the same update: the switch of the last draw had the edits before
+    // the trim.
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            let next = set_handles(state.edits().expect("the edits"), 2_000.0, 20_000.0);
+            state.commit(next, Some("handles"), cx);
+        });
+        press(window, cx, switch);
+    });
+    cx.run_until_parked();
+    let edits = state
+        .read_with(cx, |s, _| s.edits().cloned())
+        .expect("the edits");
+    assert!(edits.smooth, "Smooth is on");
+    assert_eq!(edits.start_ms, 2_000, "the click lost the trim");
+}
+
+#[gpui::test]
+fn u_with_the_pointer_on_quick_cut_takes_its_range_off(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let (_, _, _, state, cx) = editor_on(cx, mock, &path);
+    trim(cx, &state, 12_300.0, 25_600.0);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    let at = common::center(cx, "quick-cut");
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(state.read_with(cx, |s, _| s.quick_cut_shown()));
+    // U: the tab `Subtitles` takes the place of `Quick cut` under the pointer.
+    common::keys(cx, "u");
+    assert!(
+        !state.read_with(cx, |s, _| s.quick_cut_shown()),
+        "the range of Quick cut stayed on the timeline"
+    );
+}
+
+#[gpui::test]
+fn the_tab_starts_at_its_top_for_each_clip(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    let over = clip_path(&mock, OVER);
+    let (_, model, view, state, cx) = editor_on(cx, mock, &path);
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.advanced.enabled = true, cx)
+        })
+    });
+    cx.run_until_parked();
+    order(cx, &state, EditorOrder::Target(3));
+    cx.simulate_resize(size(px(800.0), px(500.0)));
+    cx.run_until_parked();
+    let panel = panel_of(cx, &view);
+    assert!(panel.read_with(cx, |p, _| p.scrolls()), "800 x 500 scrolls");
+    // The bar is a Tab stop with the name `Export` only while the tab scrolls.
+    assert_eq!(common::count_nodes(cx, "ScrollView", Some("Export")), 1);
+    let meter = |cx: &mut VisualTestContext| {
+        f32::from(cx.debug_bounds("size-meter").expect("the meter").top())
+    };
+    let top = meter(cx);
+    let room = cx.debug_bounds("panel-content").expect("the panel");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: room.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-2000.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(meter(cx) < top, "the wheel scrolls the tab");
+    // Another clip: the tab starts at its top again.
+    navigate(cx, &view, Route::Editor { path: over });
+    order(cx, &state, EditorOrder::Target(3));
+    assert_eq!(meter(cx), top, "the tab kept the place of the clip before");
+}
+
+#[gpui::test]
+fn save_with_no_edit_and_source_does_what_original_does(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let path = clip_path(&mock, FIRST);
+    edited_version(&mock, &path);
+    let (_, model, _, state, cx) = editor_on(cx, mock, &path);
+    assert!(state.read_with(cx, |s, _| s.card().is_some_and(|c| c.edited.is_some())));
+    // No edit and the target `Source`: Save gives the clip as it is, so it deletes the
+    // edited version as `Original` does, and adds no job.
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let next = state
+                .clip()
+                .map(|clip| fn8_view::edits::new_edits(clip.duration_ms, &state.tracks()));
+            state.commit(next, None, cx);
+        })
+    });
+    order(cx, &state, EditorOrder::Target(0));
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    order(cx, &state, EditorOrder::Save);
+    assert_eq!(snack(cx, &model).as_deref(), Some("Original"));
+    assert!(jobs(cx, &model).is_empty(), "Save added a job");
+    assert!(
+        state.read_with(cx, |s, _| s.card().is_some_and(|c| c.edited.is_none())),
+        "the edited version is gone"
+    );
 }
 
 /// The pictures of the tab `Export` and of `Keep` and `Copy` on the GPU, in the real layout of

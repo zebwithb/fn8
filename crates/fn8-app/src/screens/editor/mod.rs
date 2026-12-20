@@ -522,6 +522,11 @@ impl EditorView {
         &self.header
     }
 
+    /// The 2 tabs of the right panel.
+    pub fn tabs(&self) -> &Entity<TabsView> {
+        &self.tabs
+    }
+
     /// The clip has no file or no card: the screen shows its empty state.
     pub fn missing(&self) -> bool {
         self.missing
@@ -1822,6 +1827,7 @@ impl Render for HeaderView {
 /// its own Tab stop and the tip of its key; Left and Right reach the screen (they seek).
 pub struct TabsView {
     state: Entity<EditorState>,
+    renders: u64,
     _subscription: Subscription,
 }
 
@@ -1834,13 +1840,21 @@ impl TabsView {
         });
         Self {
             state,
+            renders: 0,
             _subscription: subscription,
         }
+    }
+
+    /// The draws of the tabs so far: a frame of the player draws none.
+    #[doc(hidden)]
+    pub fn draws(&self) -> u64 {
+        self.renders
     }
 }
 
 impl Render for TabsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         let workspace = self.state.read(cx).workspace();
         let state = self.state.clone();
         PanelTabs::new(
