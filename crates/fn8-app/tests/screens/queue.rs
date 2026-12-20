@@ -1786,7 +1786,11 @@ fn a_row_that_moves_keeps_the_focus_of_its_button(cx: &mut TestAppContext) {
     settle(cx);
     let after = row_bounds(cx, 1).expect("row 1");
     assert_ne!(during.top(), after.top(), "the row slid");
-    assert_eq!(during.top(), before.top(), "the slide starts at its old place");
+    assert_eq!(
+        during.top(),
+        before.top(),
+        "the slide starts at its old place"
+    );
 }
 
 /// N2, F5: a row that entered with the queue open (a retried job, a new job) plays its
@@ -1950,7 +1954,10 @@ fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
     let mut more: Vec<QueuedExport> = (101..=110).map(queued_job).collect();
     more.extend(done);
     send_jobs(cx, &model, more);
-    assert!(!row_in_view(cx, 1), "the new jobs pushed the last row out of view");
+    assert!(
+        !row_in_view(cx, 1),
+        "the new jobs pushed the last row out of view"
+    );
     keys(cx, "down");
     assert!(row_in_view(cx, 1), "Down shows the focused last row");
 }
@@ -2014,7 +2021,9 @@ fn shift_o_shift_r_and_ctrl_delete_act_on_a_row(cx: &mut TestAppContext) {
     keys(cx, "shift-o");
     assert_eq!(
         mock.audit_log().opened_folders.last(),
-        Some(&PathBuf::from(r"C:\Users\Sam\Videos\fn8\Valorant\Clip 1.mp4")),
+        Some(&PathBuf::from(
+            r"C:\Users\Sam\Videos\fn8\Valorant\Clip 1.mp4"
+        )),
         "Shift+O opens the folder"
     );
     keys(cx, "escape");
