@@ -1,63 +1,102 @@
-//! `fn8-ui.exe --smoke`: the release check of the app on the real data of this PC, with no
-//! window that shows (WP-GP25).
+//! `fn8-ui.exe --smoke`: the release check of the app on a profile of this PC, with no window
+//! that shows (WP-GP25, WP-GP25F).
 //!
-//! It builds the real app on the [`fn8_ui::RealBackend`] of the user, opens its window hidden
-//! (never shown, never activated, so no taskbar button and no focus change), reads the Library
-//! and Settings as a start does, and draws at least [`MIN_FRAMES`] frames of each of the 3
-//! screens: the Library, the editor on the newest clip of the list `Clips` (when there is
-//! one), and Settings. It writes 1 line for each screen to `fn8-smoke.log` in the log folder of
-//! fn8 (`FN8_LOG_DIR` when set), a new file at each run, then ends by itself: exit code 0, or
-//! a code above 0 with the reason in the log ([`SmokeEnd`]).
+//! It starts the window through the start path of the app ([`super::open_app_window`]: the
+//! root `Opening`, the backend and the font list on the background executor, then the screen
+//! of [`super::start_route`] and the first page), but hidden: never shown, never activated, so
+//! no taskbar button and no focus change. It checks the first page, reads the Library and
+//! Settings as a start does, and draws at least [`MIN_FRAMES`] frames of each screen: Setup on
+//! a first run (a profile with no config; it presses nothing there), the Library, the editor on
+//! the newest clip of the list `Clips` (when there is one), and Settings. It writes 1 line for
+//! each step to `fn8-smoke.log` in the log folder of fn8 (`FN8_LOG_DIR` when set), a new file at
+//! each run, then ends by itself: exit code 0, or a code above 0 with the reason in the log
+//! ([`SmokeEnd`]).
 //!
-//! What it does not do: it starts no recorder (the backend opens without
-//! `fn8_ui::open_backend`), claims no single instance (an open app of the user stays as it
-//! is), changes no setting and no clip, opens no microphone (its mic meter has no device) and
-//! no sound output (a quiet model decodes no sound), runs no PC check and no update check, and
-//! adds no automatic subtitles job of a closed app. Like each start of the app, the folder scan
-//! adds the clips of the folder that the library does not know yet, and the thumbnail worker
-//! makes the missing pictures of the clip cards.
+//! The profile is the environment of the process ([`paths`]): `APPDATA` (the config),
+//! `LOCALAPPDATA` (the library with the edits and the transcripts, the thumbnails, the voices,
+//! the speech models, and the log when `FN8_LOG_DIR` is not set) and `USERPROFILE` (the clip
+//! folder when the config names none). The first line of the log names the config file and the
+//! library file. A release check runs on scratch folders, not on the profile of the user.
+//!
+//! The flags of a start: `--updated <version>` (the first page is Settings > App with the
+//! snackbar `Updated · <version>`; a first run shows Setup and no snackbar) and
+//! `--screen library|settings`.
+//!
+//! The smoke run asks no recorder. Its backend has a pipe that no recorder has ([`pipe`]):
+//! no status, no event and no order of the tray reaches it, so it starts no PC check, no job
+//! and no recorder, sends no `Quit`, and never shows its window; and it never takes the 1 client
+//! place of the pipe from an open app of the user.
+//!
+//! What it does not do: it claims no single instance (an open app of the user stays as it is),
+//! presses nothing, changes no setting (a change of the config file fails the run) and no clip,
+//! opens no microphone (its mic meter has no device) and no sound output (a quiet model decodes
+//! no sound), and shows no message box (it only logs). Like each start of the app, the folder
+//! scan adds the clips of the folder that the library does not know yet, and the thumbnail
+//! worker makes the missing pictures of the clip cards.
+//!
+//! Not covered by the smoke run: the start jobs of a real model (`Startup::Real`: the PC check
+//! at the start and at a game start, the update check at the start and each hour, the automatic
+//! subtitles jobs of a closed app and of a saved clip, the microphone watch), the start of the
+//! recorder when its pipe is absent, the single-instance claim and the bring-to-front of a
+//! second start, the orders of the tray (`ShowWindow`, `Exit`), and a visible window (its show,
+//! its focus, its taskbar button).
 //!
 //! With `--stats` it also measures the window while it is idle: the Library for
 //! [`IDLE_SECONDS`] s with a paint message each 16 ms and no change, then the frames, the CPU
 //! time, the private memory and the count of the processes of the app.
 //!
-//! The run ends within [`TIME_LIMIT`]: a watch thread ends the process with
-//! [`SmokeEnd::Timeout`] after it.
+//! The run ends within [`TIME_LIMIT`], the sum of the limits of its steps: a watch thread ends
+//! the process with [`SmokeEnd::Timeout`] after it.
 
+use std::cell::Cell;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fn8_ui::mic_level::MicWatch;
-use fn8_ui::{AppState, ClipFilter, ClipList, LibraryClip, RealBackend};
+use fn8_ui::{AppState, BackendError, ClipFilter, ClipList, LibraryClip, RealBackend, RealPaths};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Point, QuitMode, WindowBounds,
-    WindowHandle, WindowOptions, px, size,
+    AnyWindowHandle, App, AsyncApp, Bounds, Point, QuitMode, WindowBounds, WindowHandle,
+    WindowOptions, px, size,
 };
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-use super::{AppView, Route, ScreenId, frame, init};
+use super::{
+    AppEnd, AppView, Launch, Route, ScreenId, StartError, frame, init, open_app_window,
+    start_route,
+};
 use crate::model::{AppModel, Startup};
-use crate::theme::{self, Theme};
 use crate::{icons, kit};
 
 /// The frames that each screen must draw.
 pub const MIN_FRAMES: u64 = 10;
 /// The seconds of the idle measure of `--stats`.
 pub const IDLE_SECONDS: u64 = 10;
-/// The time after which the watch thread ends the run.
-pub const TIME_LIMIT: Duration = Duration::from_secs(28);
+/// The seconds of the longest wait of a step.
+const STEP_SECONDS: u64 = 5;
+/// The longest wait of a step: the config, the first page, the draw of a screen.
+const STEP_LIMIT: Duration = Duration::from_secs(STEP_SECONDS);
+/// The steps with the limit [`STEP_LIMIT`]: the config, the first page, Setup, the Library, the
+/// editor, Settings and the Library of `--stats`.
+const STEPS: u64 = 7;
+/// The seconds for the open of the backend and the 2 reads of the clip list, which have no
+/// limit of their own.
+const OPEN_SECONDS: u64 = 5;
+/// The time after which the watch thread ends the run: the sum of the limits of the steps
+/// (50 s). A smoke run is a hidden GPU run, and each GPU run stays under 60 s.
+pub const TIME_LIMIT: Duration =
+    Duration::from_secs(STEPS * STEP_SECONDS + IDLE_SECONDS + OPEN_SECONDS);
+const _: () = assert!(TIME_LIMIT.as_secs() <= 55);
 /// The file of the log of the smoke run, in the log folder of fn8.
 pub const LOG_FILE: &str = "fn8-smoke.log";
 /// The size of the hidden window in device pixels: the size of a first start.
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
-/// The longest wait for a step: the config, the clip list, a screen.
-const STEP_LIMIT: Duration = Duration::from_secs(5);
 /// The time that the editor gets to open its clip before its frames count.
 const EDITOR_OPEN: Duration = Duration::from_millis(1500);
 /// The time between 2 paint messages: a vertical blank of a 60 Hz screen.
@@ -68,9 +107,10 @@ const PAINT_EVERY: Duration = Duration::from_millis(16);
 pub enum SmokeEnd {
     /// Each step worked: exit code 0.
     Pass = 0,
-    /// The backend, the log or the window did not open: exit code 1.
+    /// The profile, the backend, the log or the window did not open: exit code 1.
     NoStart = 1,
-    /// A screen did not open or drew fewer than [`MIN_FRAMES`] frames: exit code 2.
+    /// The first page or a screen did not show, a screen drew fewer than [`MIN_FRAMES`]
+    /// frames, a recorder status arrived, or the config file changed: exit code 2.
     Screen = 2,
     /// The app wrote an error to the log during the run: exit code 3.
     Errors = 3,
@@ -78,8 +118,23 @@ pub enum SmokeEnd {
     Timeout = 4,
 }
 
-/// Run the smoke check and return its exit code. `stats`: also the idle measure.
-pub fn run(stats: bool) -> i32 {
+/// The pipe of the backend of the smoke run: `fn8-smoke-<process id>`, a name that no recorder
+/// has (the recorder of a user listens on `fn8-<user>`).
+pub fn pipe() -> String {
+    format!("fn8-smoke-{}", std::process::id())
+}
+
+/// The paths of the smoke run: the profile of the environment ([`RealPaths::from_env`]) with
+/// the pipe of [`pipe`].
+pub fn paths() -> Result<RealPaths, BackendError> {
+    Ok(RealPaths {
+        pipe: pipe(),
+        ..RealPaths::from_env()?
+    })
+}
+
+/// Run the smoke check of `launch` (its flags and `--stats`) and return its exit code.
+pub fn run(launch: Launch) -> i32 {
     let started = Instant::now();
     let counter = Counter::default();
     let log = match start_log(&counter) {
@@ -90,9 +145,18 @@ pub fn run(stats: bool) -> i32 {
             return SmokeEnd::NoStart as i32;
         }
     };
+    let version = env!("CARGO_PKG_VERSION");
+    let paths = match paths() {
+        Ok(paths) => paths,
+        Err(error) => {
+            tracing::error!("smoke: fn8-ui {version} starts: FAIL: no profile: {error}");
+            return SmokeEnd::NoStart as i32;
+        }
+    };
     tracing::info!(
-        "smoke: fn8-ui {} starts, log {}",
-        env!("CARGO_PKG_VERSION"),
+        "smoke: fn8-ui {version} starts: config {}, library {}, log {}",
+        paths.config.display(),
+        paths.library_db.display(),
         log.display()
     );
     std::thread::Builder::new()
@@ -103,35 +167,38 @@ pub fn run(stats: bool) -> i32 {
                 "smoke: FAIL: the run did not end within {} s",
                 TIME_LIMIT.as_secs()
             );
-            std::process::exit(SmokeEnd::Timeout as i32);
+            end_process(SmokeEnd::Timeout);
         })
         .ok();
 
-    let end: Arc<Mutex<(SmokeEnd, Option<Arc<AppState>>)>> =
-        Arc::new(Mutex::new((SmokeEnd::NoStart, None)));
-    let keep = Arc::clone(&end);
+    let config = paths.config.clone();
+    let config_before = stamp(&config);
+    let end = Rc::new(AppEnd::default());
+    let result = Rc::new(Cell::new(SmokeEnd::NoStart));
+    let (run_end, keep) = (Rc::clone(&end), Rc::clone(&result));
     gpui_platform::application()
         .with_assets(icons::Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             kit::init(cx);
             init(cx);
-            let font = theme::pick_font(&cx.text_system().all_font_names());
-            Theme::set_font(font, cx);
+            run_end.end_at_quit(cx);
             cx.spawn(async move |cx| {
-                let result = steps(stats, counter, cx).await;
-                *keep.lock().unwrap_or_else(|poison| poison.into_inner()) = result;
+                keep.set(steps(launch, paths, &counter, &run_end, cx).await);
                 cx.update(|cx| cx.quit());
             })
             .detach();
         });
-    let (end, app) = std::mem::replace(
-        &mut *end.lock().unwrap_or_else(|poison| poison.into_inner()),
-        (SmokeEnd::NoStart, None),
-    );
-    // The end of each start: the export queue stops (it has no job), the meter stays closed.
-    if let Some(app) = app {
-        app.shutdown();
+    // The end of each start, once (the quit of GPUI ran it): the config and the edits that
+    // wait (none: the smoke run changes nothing), then the export queue stops (it has no job)
+    // and the meter stays closed.
+    end.end();
+    let mut end = result.get();
+    if stamp(&config) != config_before {
+        tracing::error!("smoke: FAIL: the run changed the config file");
+        if end == SmokeEnd::Pass {
+            end = SmokeEnd::Screen;
+        }
     }
     let seconds = started.elapsed().as_secs_f64();
     match end {
@@ -142,6 +209,24 @@ pub fn run(stats: bool) -> i32 {
         ),
     }
     end as i32
+}
+
+/// End this process at once with the code of `end`. `TerminateProcess` runs no exit code of a
+/// DLL, so a thread that hangs with the loader lock cannot block it (`std::process::exit`
+/// would wait for that lock).
+fn end_process(end: SmokeEnd) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+
+    // SAFETY: the pseudo handle of this process, which needs no close.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), end as u32) };
+    std::process::exit(end as i32)
+}
+
+/// The size and the time of the last change of the file at `path`, or `None` when it does not
+/// exist.
+fn stamp(path: &Path) -> Option<(u64, Option<SystemTime>)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
 }
 
 /// The log of the run: a new `fn8-smoke.log` in the log folder of fn8, with the counter of the
@@ -164,59 +249,10 @@ fn start_log(counter: &Counter) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The steps of the run on the thread of the window. Returns how the run ends, and the app for
-/// its shutdown.
-async fn steps(
-    stats: bool,
-    counter: Counter,
-    cx: &mut AsyncApp,
-) -> (SmokeEnd, Option<Arc<AppState>>) {
-    let backend = cx
-        .background_spawn(async move { RealBackend::open_default() })
-        .await;
-    let backend = match backend {
-        Ok(backend) => backend,
-        Err(error) => {
-            tracing::error!("smoke: FAIL: the backend did not open: {error}");
-            return (SmokeEnd::NoStart, None);
-        }
-    };
-    // The mic meter of the smoke run has no device: it never opens a microphone.
-    let app = AppState::with_mic(Arc::new(backend), None, |_emit| {
-        MicWatch::new(Box::new(|_, _| {
-            Err("no microphone in the smoke run".to_owned())
-        }))
-    });
-    let info = app.app_info();
-    tracing::info!(
-        "smoke: app {} ({}), config {}",
-        info.version,
-        info.sha.as_deref().unwrap_or("no sha"),
-        if info.config_path.is_some() {
-            "found"
-        } else {
-            "not found"
-        }
-    );
-    let end = match screens(Arc::clone(&app), stats, &counter, cx).await {
-        Ok(()) if counter.errors() > 0 => SmokeEnd::Errors,
-        Ok(()) => SmokeEnd::Pass,
-        Err(end) => end,
-    };
-    (end, Some(app))
-}
-
-/// Open the hidden window and check each screen.
-async fn screens(
-    app: Arc<AppState>,
-    stats: bool,
-    counter: &Counter,
-    cx: &mut AsyncApp,
-) -> Result<(), SmokeEnd> {
-    // A quiet model: no PC check, no update check, no automatic subtitles job of a closed app,
-    // no recorder start, and no sound output in the editor.
-    let model = cx.update(|cx| cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx)));
-    let options = WindowOptions {
+/// The options of the hidden window: the size of a first start, never shown, never focused,
+/// and no title, so a second start of the app never finds it.
+fn window_options() -> WindowOptions {
+    WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Point::default(),
             size: size(px(WIDTH as f32), px(HEIGHT as f32)),
@@ -225,45 +261,101 @@ async fn screens(
         focus: false,
         titlebar: None,
         ..Default::default()
+    }
+}
+
+/// The steps of the run on the thread of the window. Returns how the run ends.
+async fn steps(
+    launch: Launch,
+    paths: RealPaths,
+    counter: &Counter,
+    end: &Rc<AppEnd>,
+    cx: &mut AsyncApp,
+) -> SmokeEnd {
+    let updated = launch.flags.updated.clone();
+    // The backend of `paths` with its own pipe: no `fn8_ui::open_backend`, which starts the
+    // recorder when its pipe is absent.
+    let open = move || {
+        let backend =
+            RealBackend::new(paths, Arc::new(fn8_ui::RecycleBin)).map_err(|e| e.to_string())?;
+        // The mic meter of the smoke run has no device: it never opens a microphone.
+        Ok(AppState::with_mic(Arc::new(backend), updated, |_emit| {
+            MicWatch::new(Box::new(|_, _| {
+                Err("no microphone in the smoke run".to_owned())
+            }))
+        }))
     };
+    // A quiet model: no PC check, no update check, no automatic subtitles job of a closed app,
+    // no recorder start, and no sound output in the editor.
     let opened = cx
         .update(|cx| {
-            cx.open_window(options, move |window, cx| {
-                cx.new(|cx| AppView::new(model, Route::Library, false, window, cx))
-            })
+            open_app_window(&launch, window_options(), Startup::Quiet, open, end, cx)
         })
         .await;
-    let window: WindowHandle<AppView> = match opened {
+    let window = match opened {
         Ok(window) => window,
-        Err(error) => {
+        Err(StartError::Backend(error)) => {
+            tracing::error!("smoke: FAIL: the backend did not open: {error}");
+            return SmokeEnd::NoStart;
+        }
+        Err(StartError::Window(error)) => {
             tracing::error!("smoke: FAIL: the hidden window did not open: {error}");
-            return Err(SmokeEnd::NoStart);
+            return SmokeEnd::NoStart;
         }
     };
-    let any: AnyWindowHandle = window.into();
+    match screens(&launch, &window, counter, cx).await {
+        Ok(()) if counter.errors() > 0 => SmokeEnd::Errors,
+        Ok(()) => SmokeEnd::Pass,
+        Err(end) => end,
+    }
+}
+
+/// Check the first page and each screen in the hidden window.
+async fn screens(
+    launch: &Launch,
+    window: &WindowHandle<AppView>,
+    counter: &Counter,
+    cx: &mut AsyncApp,
+) -> Result<(), SmokeEnd> {
+    let any: AnyWindowHandle = (*window).into();
     if frame::size_hidden_windows(WIDTH, HEIGHT) != 1 {
         tracing::warn!("smoke: the hidden window kept its size");
     }
     let model = window
         .update(cx, |view, _, _| view.model().clone())
         .map_err(|_| SmokeEnd::NoStart)?;
+    let facts = cx.update(|cx| {
+        model
+            .read(cx)
+            .call(cx, |app| (app.app_info(), app.is_first_run()))
+    });
+    let (info, first) = facts.await;
+    let first = match first {
+        Ok(first) => first,
+        Err(error) => {
+            tracing::error!("smoke: FAIL: the first run is not known: {error}");
+            return Err(SmokeEnd::Screen);
+        }
+    };
+    tracing::info!(
+        "smoke: app {} ({}), {}",
+        info.version,
+        info.sha.as_deref().unwrap_or("no sha"),
+        if first {
+            "no config: a first run"
+        } else {
+            "config found"
+        }
+    );
 
-    // The config and the status, as the first page of a start reads them.
+    // 1. The config, as the first page of a start reads it.
     let waited = wait_for(cx, STEP_LIMIT, |cx| model.read(cx).config(cx).is_some()).await;
     if !waited {
-        tracing::error!("smoke: FAIL: the config did not load within 5 s");
+        tracing::error!("smoke: FAIL: the config did not load within {STEP_SECONDS} s");
         return Err(SmokeEnd::Screen);
     }
-    let recorder = match cx.update(|cx| model.read(cx).status(cx).map(|status| status.cloned())) {
-        Some(Some(status)) => format!("recorder {} {:?}", status.version, status.state),
-        // The pipe of the recorder takes 1 app: an open app of the user holds it (the log has
-        // the warning `another program holds the recorder pipe` then).
-        Some(None) => {
-            "no recorder status (the recorder does not run, or an open app holds its pipe)"
-                .to_owned()
-        }
-        None => "recorder status not read".to_owned(),
-    };
+    // 2. The first page.
+    let mut failed = !first_page(launch, first, window, cx).await;
 
     let all = clips(&model, None, cx).await;
     let listed = clips(
@@ -282,16 +374,31 @@ async fn screens(
             return Err(SmokeEnd::Screen);
         }
     };
-    let mut failed = false;
 
-    // 1. The Library: the screen of the start.
+    // 3. Setup on a first run: the screen of the start. The run presses nothing there.
+    if first {
+        let mark = counter.mark();
+        let drawn = draw(window, any, MIN_FRAMES, Duration::ZERO, cx).await;
+        failed |= !report(
+            window,
+            ScreenId::Setup,
+            "the first run, no config",
+            drawn,
+            counter.since(mark),
+            cx,
+        );
+    }
+
+    // 4. The Library.
+    failed |= !no_recorder(&model, cx);
     let mark = counter.mark();
-    let drawn = draw(&window, any, MIN_FRAMES, Duration::ZERO, cx).await;
+    navigate(window, Route::Library, cx);
+    let drawn = draw(window, any, MIN_FRAMES, Duration::ZERO, cx).await;
     failed |= !report(
-        &window,
+        window,
         ScreenId::Library,
         &format!(
-            "{} clips ({} in Clips, {} in Highlights), {recorder}",
+            "{} clips ({} in Clips, {} in Highlights), the smoke run asks no recorder",
             all.len(),
             listed.len(),
             all.len() - listed.len()
@@ -301,17 +408,17 @@ async fn screens(
         cx,
     );
 
-    // 2. The editor on the newest clip of the list `Clips`.
+    // 5. The editor on the newest clip of the list `Clips`.
     match listed.first() {
         Some(clip) => {
             let mark = counter.mark();
             let route = Route::Editor {
                 path: clip.path.clone(),
             };
-            navigate(&window, route, cx);
-            let drawn = draw(&window, any, MIN_FRAMES, EDITOR_OPEN, cx).await;
+            navigate(window, route, cx);
+            let drawn = draw(window, any, MIN_FRAMES, EDITOR_OPEN, cx).await;
             failed |= !report(
-                &window,
+                window,
                 ScreenId::Editor,
                 &format!(
                     "the newest clip: {:.1} s, {}x{} at {} fps, {:.1} MB",
@@ -329,12 +436,12 @@ async fn screens(
         None => tracing::info!("smoke: Editor skipped: the list Clips has no clip"),
     }
 
-    // 3. Settings, on the section that a start opens.
+    // 6. Settings, on the section that a start opens.
     let mark = counter.mark();
-    navigate(&window, Route::settings(None), cx);
-    let drawn = draw(&window, any, MIN_FRAMES, Duration::ZERO, cx).await;
+    navigate(window, Route::settings(None), cx);
+    let drawn = draw(window, any, MIN_FRAMES, Duration::ZERO, cx).await;
     failed |= !report(
-        &window,
+        window,
         ScreenId::Settings,
         "the config read",
         drawn,
@@ -342,16 +449,102 @@ async fn screens(
         cx,
     );
 
-    // 4. `--stats`: the Library while it is idle.
-    if stats {
-        navigate(&window, Route::Library, cx);
-        let _ = draw(&window, any, 1, Duration::from_secs(1), cx).await;
-        idle(&window, cx).await;
+    // 7. `--stats`: the Library while it is idle.
+    if launch.stats {
+        navigate(window, Route::Library, cx);
+        let _ = draw(window, any, 1, Duration::from_secs(1), cx).await;
+        idle(window, cx).await;
     }
+    failed |= !no_recorder(&model, cx);
     if failed {
         Err(SmokeEnd::Screen)
     } else {
         Ok(())
+    }
+}
+
+/// The first page of the start, as the old app chose it (`App.svelte` lines 128 to 133): Setup
+/// on a first run (no `Updated` snackbar then), else Settings > App with the snackbar
+/// `Updated · <version>` after `--updated <version>`, else the route of [`start_route`]
+/// (`--screen`, else the Library). True when the window shows it within [`STEP_LIMIT`]; else a
+/// line with the reason.
+async fn first_page(
+    launch: &Launch,
+    first: bool,
+    window: &WindowHandle<AppView>,
+    cx: &mut AsyncApp,
+) -> bool {
+    let updated = launch.flags.updated.as_deref().filter(|_| !first);
+    let route = if first {
+        Route::Setup { step: 1 }
+    } else if updated.is_some() {
+        Route::settings(Some("app"))
+    } else {
+        start_route(launch)
+    };
+    let snack = updated.map(|version| format!("Updated · {version}"));
+    let shown = |cx: &App| {
+        window
+            .read(cx)
+            .map(|view| {
+                let snack = view
+                    .model()
+                    .read(cx)
+                    .snack(cx)
+                    .map(|snack| snack.text.to_string());
+                (view.route().clone(), snack)
+            })
+            .ok()
+    };
+    let wanted = |(shown_route, shown_snack): &(Route, Option<String>)| {
+        *shown_route == route
+            && match &snack {
+                Some(snack) => shown_snack.as_ref() == Some(snack),
+                None => !shown_snack
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Updated")),
+            }
+    };
+    let ok = wait_for(cx, STEP_LIMIT, |cx| shown(cx).as_ref().is_some_and(wanted)).await;
+    let (shown_route, shown_snack) = cx
+        .update(|cx| shown(cx))
+        .unwrap_or((Route::Library, None));
+    let page = |route: &Route, snack: Option<&str>| {
+        let mut text = format!("{route:?}");
+        if let Some(snack) = snack {
+            let _ = write!(text, ", snackbar `{snack}`");
+        }
+        text
+    };
+    if ok {
+        tracing::info!(
+            "smoke: first page OK: {}",
+            page(&shown_route, shown_snack.as_deref())
+        );
+    } else {
+        tracing::error!(
+            "smoke: first page FAIL: expected {}; the window shows {}",
+            page(&route, snack.as_deref()),
+            page(&shown_route, shown_snack.as_deref())
+        );
+    }
+    ok
+}
+
+/// True while no recorder status reached the model: the smoke run asks no recorder ([`pipe`]).
+/// Else a line with the status.
+fn no_recorder(model: &gpui::Entity<AppModel>, cx: &mut AsyncApp) -> bool {
+    let status = cx.update(|cx| model.read(cx).status(cx).flatten().cloned());
+    match status {
+        None => true,
+        Some(status) => {
+            tracing::error!(
+                "smoke: FAIL: a recorder status arrived: {} {:?}",
+                status.version,
+                status.state
+            );
+            false
+        }
     }
 }
 
@@ -675,5 +868,33 @@ mod tests {
             .iter()
             .all(|end| *end as i32 > 0)
         );
+    }
+
+    #[test]
+    fn the_smoke_run_has_a_pipe_of_its_own_and_the_profile_of_the_environment() {
+        let smoke = paths().expect("the profile of the environment");
+        let user = RealPaths::from_env().expect("the profile of the environment");
+        assert_ne!(smoke.pipe, user.pipe, "the pipe of the recorder of the user");
+        assert!(
+            smoke
+                .pipe
+                .ends_with(&format!("-{}", std::process::id())),
+            "the pipe carries the process id: {}",
+            smoke.pipe
+        );
+        assert_eq!(smoke.config, user.config);
+        assert_eq!(smoke.library_db, user.library_db);
+        assert_eq!(smoke.default_clip_folder, user.default_clip_folder);
+    }
+
+    #[test]
+    fn the_time_limit_holds_each_step_at_its_limit_and_stays_under_55_s() {
+        // Each wait at its limit (the editor waits the longer of its open and the step limit),
+        // the idle seconds of `--stats`, and the open of the backend with the 2 clip lists.
+        let worst = STEP_LIMIT * 6
+            + EDITOR_OPEN.max(STEP_LIMIT)
+            + Duration::from_secs(IDLE_SECONDS + OPEN_SECONDS);
+        assert!(TIME_LIMIT >= worst, "{TIME_LIMIT:?} < {worst:?}");
+        assert!(TIME_LIMIT <= Duration::from_secs(55), "{TIME_LIMIT:?}");
     }
 }

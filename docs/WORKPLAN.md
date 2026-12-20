@@ -102,7 +102,7 @@ Gate 1:
 1. All wave 1 branches are merged.
 2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass.
 3. `cargo test --workspace -- --ignored` passes on the desktop (GPU and live tests).
-4. In `ui/`: `bun run check`, `bun run build`, `bun test` pass. The WP-D1 check scripts pass.
+4. For the app (`crates/fn8-app`, `fn8-ui.exe`): `cargo clippy -p fn8-app --all-targets -- -D warnings`, `cargo test -p fn8-app`, `python design/v2/check.py`, and the hidden release check `fn8-ui.exe --smoke` on a scratch profile. The WP-D1 check scripts pass.
 5. The FPS cost in live capture meets PLAN section 7. Wave 1b measures it automatically with a synthetic game (WP-T2). The comparison with ShadowPlay needs Instant Replay on for one session, so it stays an owner step or uses the published 2 to 3%. If the cost fails, the fallback order in PLAN.md section 6 applies before wave 2.
 
 ### Wave 1b: automatic owner tests

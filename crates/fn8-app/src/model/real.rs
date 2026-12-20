@@ -194,7 +194,6 @@ pub const FN8_UI_ALLOWED: &[&str] = &[
     "AppResult",
     "AppState",
     "UiEvent",
-    "UI_EVENT",
     "DEV_VERSION",
     "BackendError",
     "ClipHighlight",
@@ -245,7 +244,6 @@ pub const FN8_UI_ALLOWED: &[&str] = &[
     "has_edits",
     "predict_export_budget",
     "profile_encoding",
-    "screen_hash",
 ];
 
 /// The methods of GPUI that reach the PC, show something outside the window, or change the
@@ -735,6 +733,22 @@ pub fn ungated_methods(app: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_allowed_name_is_an_item_of_fn8_ui() {
+        // The root of `fn8_ui` names each item that a screen may use (`pub use`, `pub mod`): a
+        // name that the root does not have is an item that went (`UI_EVENT`, `screen_hash`).
+        let root = include_str!("../../../fn8-ui/src/lib.rs");
+        let words: std::collections::HashSet<&str> = root
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
+        let gone: Vec<&str> = FN8_UI_ALLOWED
+            .iter()
+            .copied()
+            .filter(|name| !words.contains(name))
+            .collect();
+        assert!(gone.is_empty(), "no item of fn8_ui: {gone:?}");
+    }
 
     #[test]
     fn the_gate_finds_a_call_with_no_real_call() {

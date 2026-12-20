@@ -1522,7 +1522,7 @@ fn the_demo_log_never_touches_the_log_of_the_app(_: &mut TestAppContext) {
 fn a_stats_line_has_the_frames_the_cpu_the_memory_and_the_size(_: &mut TestAppContext) {
     assert_eq!(
         shell::stats_header("0.1.0", true),
-        "stats: fn8-app 0.1.0 demo"
+        "stats: fn8-ui 0.1.0 demo"
     );
     assert_eq!(
         shell::stats_line(
@@ -3232,4 +3232,129 @@ fn the_editor_state_tells_its_leave_and_counts_each_change_of_the_edits(cx: &mut
     go(cx, &view, Route::Editor { path });
     assert!(state.read_with(cx, |s, _| s.shown()));
     assert!(revision(cx) > loaded + 3, "an open");
+}
+
+/// The quiet app of `mock` that `fn8-update.exe` started after it installed `updated`
+/// (`--updated <version>`): its mic meter opens no microphone.
+fn updated_app(mock: MockBackend, updated: &str) -> Arc<fn8_ui::AppState> {
+    fn8_ui::AppState::with_mic(Arc::new(mock), Some(updated.to_owned()), |_emit| {
+        fn8_ui::mic_level::MicWatch::new(Box::new(|_, _| {
+            Err("no microphone in a test".to_owned())
+        }))
+    })
+}
+
+/// The window of a start with no `--screen` on `app`, through the start path of the app
+/// (`shell::open_app_window`: the root `Opening`, the backend on the background executor, then
+/// the app view and its first page).
+fn start(
+    cx: &mut TestAppContext,
+    app: Arc<fn8_ui::AppState>,
+) -> gpui::WindowHandle<AppView> {
+    common::init(cx);
+    let end = Rc::new(shell::AppEnd::default());
+    let started = Rc::new(RefCell::new(None));
+    let keep = Rc::clone(&started);
+    cx.update(|cx| {
+        let task = shell::open_app_window(
+            &shell::Launch::default(),
+            shell::window_options(shell::TITLE, cx),
+            Startup::Quiet,
+            move || Ok(app),
+            &end,
+            cx,
+        );
+        cx.spawn(async move |_| *keep.borrow_mut() = Some(task.await))
+            .detach();
+    });
+    cx.run_until_parked();
+    let started = started.borrow_mut().take().expect("the start ended");
+    started.expect("the window of the start")
+}
+
+/// The route of `window` and the text of its snackbar.
+fn first_page(
+    cx: &mut TestAppContext,
+    window: gpui::WindowHandle<AppView>,
+) -> (Route, Option<String>) {
+    cx.update(|cx| {
+        window.read(cx).map(|view| {
+            let snack = view
+                .model()
+                .read(cx)
+                .snack(cx)
+                .map(|snack| snack.text.to_string());
+            (view.route().clone(), snack)
+        })
+    })
+    .expect("the app view is the root of the window")
+}
+
+#[gpui::test]
+fn the_first_page_after_an_update_is_settings_app_with_its_snackbar(cx: &mut TestAppContext) {
+    let window = start(cx, updated_app(MockBackend::new(), "0.1.999"));
+    let (route, snack) = first_page(cx, window);
+    assert_eq!(route, Route::settings(Some("app")));
+    assert_eq!(snack.as_deref(), Some("Updated · 0.1.999"));
+}
+
+#[gpui::test]
+fn a_first_run_after_an_update_opens_setup_with_no_updated_snackbar(cx: &mut TestAppContext) {
+    // No config file: a first run (`App.svelte` lines 128 to 133: the first run wins).
+    let config = std::env::temp_dir()
+        .join(format!("fn8-app-first-run-{}", std::process::id()))
+        .join("config.toml");
+    let mock = MockBackend::with_config_path(config, Arc::new(fn8_ui::RecordingRecycler::new()));
+    let window = start(cx, updated_app(mock, "0.1.999"));
+    let (route, snack) = first_page(cx, window);
+    assert_eq!(route, Route::Setup { step: 1 });
+    assert!(
+        !snack
+            .as_deref()
+            .is_some_and(|text| text.starts_with("Updated")),
+        "{snack:?}"
+    );
+}
+
+#[gpui::test]
+fn the_least_size_of_the_window_is_960_by_600(cx: &mut TestAppContext) {
+    let options = cx.update(|cx| shell::window_options(shell::TITLE, cx));
+    assert_eq!(options.window_min_size, Some(size(px(960.0), px(600.0))));
+}
+
+#[gpui::test]
+fn the_end_of_the_app_runs_its_steps_once(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let app = quiet_app(Arc::clone(&mock));
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    cx.run_until_parked();
+    let end = shell::AppEnd::default();
+    cx.update(|cx| end.keep(Arc::clone(&app), model.read(cx)));
+    let stored = |mock: &MockBackend| mock.read_config().expect("config").capture;
+    // A change that no write stored yet: the end writes it.
+    let desktop = !stored(&mock).desktop;
+    cx.update(|cx| model.update(cx, |m, cx| m.update_config(|c| c.capture.desktop = desktop, cx)));
+    assert!(end.end(), "the first call runs the steps");
+    assert_eq!(stored(&mock).desktop, desktop, "the end wrote the change");
+    // A change after the end (the quit callback of GPUI ran it, then `run` returned): a second
+    // run of the steps would write it.
+    let cursor = !stored(&mock).cursor;
+    cx.update(|cx| model.update(cx, |m, cx| m.update_config(|c| c.capture.cursor = cursor, cx)));
+    assert!(!end.end(), "the second call does nothing");
+    assert_ne!(stored(&mock).cursor, cursor, "the second call wrote nothing");
+    cx.run_until_parked();
+}
+
+#[test]
+fn the_box_of_a_window_that_cannot_open_names_the_log() {
+    let log = std::path::Path::new(r"C:\Users\Sam\AppData\Local\fn8\logs\fn8-ui.log");
+    assert_eq!(
+        shell::no_window_text(Some(log)),
+        "fn8 cannot open its window. The log has the reason.\n\
+         C:\\Users\\Sam\\AppData\\Local\\fn8\\logs\\fn8-ui.log"
+    );
+    assert_eq!(
+        shell::no_window_text(None),
+        "fn8 cannot open its window. The log has the reason."
+    );
 }
