@@ -1,11 +1,9 @@
 //! Settings > Storage (`Settings.svelte`, `current === "Storage"`): the clip folder with
-//! `Change` and `Open`, the storage cap with its switch, and the bar `Disk low` or `Disk full`
-//! of the drive of the clip folder (`DiskBar.svelte`, `fn8_view::disk`). Each change writes the
-//! config.
+//! `Change` and `Open`, and the storage cap with its switch. Each change writes the config.
+//! The bar of the drive (`DiskBar.svelte`) shows in the Library only, as in the Svelte app.
 
 use std::path::PathBuf;
 
-use fn8_view::disk::disk_bar;
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div, px,
@@ -14,11 +12,10 @@ use gpui::{
 use super::{Section, row};
 use crate::icons::IconName;
 use crate::kit::Button;
-use crate::kit::bars::DiskBar;
 use crate::kit::number::{NumberField, NumberFieldEvent, NumberSpec};
 use crate::kit::{Switch, data};
 use crate::model::{AppModel, PartKind, Snack};
-use crate::shell::{AppView, Route};
+use crate::shell::AppView;
 use crate::theme::size;
 
 /// The help of the row Folder.
@@ -32,16 +29,27 @@ pub const TIP_NO_CAP: &str = "No storage cap is set, so fn8 never deletes clips.
 pub const GB: u64 = 1_000_000_000;
 /// The cap that the switch `Cap` sets, and the value that the field shows with no cap.
 pub const DEFAULT_CAP: u64 = 50 * GB;
+/// The largest cap that the field takes, in GB: the largest whole GB in a `u64` of bytes. A
+/// larger typed value becomes this one, so the cap in bytes never wraps to a small cap (the
+/// Svelte app fails the write there).
+pub const MAX_CAP_GB: u64 = u64::MAX / GB;
 
 /// The cap in GB that the field shows for `cap_bytes`.
 pub fn cap_gb(cap_bytes: Option<u64>) -> f64 {
     (cap_bytes.unwrap_or(DEFAULT_CAP) as f64 / GB as f64).round()
 }
 
+/// The cap in bytes of the value `value` of the field: at least 1 GB, at most
+/// [`MAX_CAP_GB`].
+pub fn cap_bytes_of(value: f64) -> u64 {
+    // `as` saturates a float that is too large for the integer.
+    let gb = (value.round().max(1.0) as u64).min(MAX_CAP_GB);
+    gb.saturating_mul(GB)
+}
+
 /// The section Storage.
 pub struct StorageSection {
     model: Entity<AppModel>,
-    app: Entity<AppView>,
     /// The clip folder of the backend (`storageFolder`): the folder with no folder set.
     folder: SharedString,
     cap: Entity<NumberField>,
@@ -53,7 +61,7 @@ pub struct StorageSection {
 impl Section for StorageSection {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -62,7 +70,7 @@ impl Section for StorageSection {
             .config(cx)
             .and_then(|config| config.storage.cap_bytes);
         let spec = NumberSpec::new("Cap in GB", "GB")
-            .range(1.0, None)
+            .range(1.0, Some(MAX_CAP_GB as f64))
             .fallback(cap_gb(None));
         let cap = cx.new(|cx| {
             let mut field = NumberField::new(spec, cap_gb(cap_bytes), window, cx);
@@ -74,15 +82,14 @@ impl Section for StorageSection {
             AppModel::observe_in(&model, PartKind::Config, window, cx, |this, window, cx| {
                 this.follow_config(window, cx)
             }),
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
             cx.subscribe(&cap, move |_, _, event: &NumberFieldEvent, cx| {
                 let NumberFieldEvent::Changed(value) = event;
-                let gb = value.round().max(1.0) as u64;
+                let bytes = cap_bytes_of(*value);
                 field_model.update(cx, |model, cx| {
                     model.update_config(
                         |config| {
                             if config.storage.cap_bytes.is_some() {
-                                config.storage.cap_bytes = Some(gb * GB);
+                                config.storage.cap_bytes = Some(bytes);
                             }
                         },
                         cx,
@@ -93,18 +100,14 @@ impl Section for StorageSection {
         let usage = model.read(cx).call(cx, |app| app.backend().storage_usage());
         cx.spawn(async move |this, cx| match usage.await {
             Ok(usage) => {
-                this.update(cx, |this, cx| {
-                    this.folder = usage.clip_folder.display().to_string().into();
-                    cx.notify();
-                })
-                .ok();
+                this.update(cx, |this, cx| this.usage_arrived(&usage.clip_folder, cx))
+                    .ok();
             }
             Err(error) => tracing::warn!("the storage usage: {error}"),
         })
         .detach();
         Self {
             model,
-            app,
             folder: SharedString::default(),
             cap,
             cap_off: cap_bytes.is_none(),
@@ -133,6 +136,15 @@ impl StorageSection {
         cx.notify();
     }
 
+    /// The clip folder of the backend arrived. A folder that the picker gave before this reply
+    /// stays.
+    fn usage_arrived(&mut self, clip_folder: &std::path::Path, cx: &mut Context<Self>) {
+        if self.folder.is_empty() {
+            self.folder = clip_folder.display().to_string().into();
+            cx.notify();
+        }
+    }
+
     /// The folder that the row shows: the folder of the config, else the folder of the backend.
     fn shown_folder(&self, cx: &gpui::App) -> SharedString {
         self.model
@@ -147,7 +159,8 @@ impl StorageSection {
 
     /// `Change`: the folder picker of the model from the folder of the row (`changeFolder`).
     fn change_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let start = (!self.folder.is_empty()).then(|| PathBuf::from(self.folder.as_ref()));
+        let shown = self.shown_folder(cx);
+        let start = (!shown.is_empty()).then(|| PathBuf::from(shown.as_ref()));
         let Some(task) = self
             .model
             .update(cx, |model, cx| model.choose_folder(start, window, cx))
@@ -181,7 +194,6 @@ impl Render for StorageSection {
         let Some(config) = self.model.read(cx).config(cx).cloned() else {
             return section;
         };
-        let status = self.model.read(cx).status(cx).flatten().cloned();
         let folder = self.shown_folder(cx);
         let this = cx.weak_entity();
         let open_model = self.model.clone();
@@ -242,16 +254,31 @@ impl Render for StorageSection {
                 )),
             cx,
         );
-        let app = self.app.clone();
-        // The brief of WP-GP10 asks for the bar of the drive here too; `Settings.svelte` shows
-        // it in the Library only, and `Storage` then opens this section again.
-        let disk = disk_bar(status.as_ref()).map(|view| {
-            DiskBar::new("storage-disk", view, move |window, cx| {
-                app.update(cx, |app, cx| {
-                    app.navigate(Route::settings(Some("storage")), window, cx)
-                });
+        section.child(folder_row).child(cap_row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use gpui::TestAppContext;
+
+    use super::StorageSection;
+    use crate::screens::settings::games::test_app;
+
+    /// A reply of the storage usage that arrives after the picker gave a folder keeps that
+    /// folder (a kept section: the reply of the first open is late).
+    #[gpui::test]
+    fn a_late_usage_keeps_the_chosen_folder(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<StorageSection>(cx, "storage", "Storage");
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                section.folder_chosen(PathBuf::from(r"D:\Clips"), cx);
+                section.usage_arrived(Path::new(r"C:\Users\Sam\Videos\fn8"), cx);
             })
         });
-        section.children(disk).child(folder_row).child(cap_row)
+        let folder = section.read_with(cx, |section, _| section.folder.to_string());
+        assert_eq!(folder, r"D:\Clips");
     }
 }

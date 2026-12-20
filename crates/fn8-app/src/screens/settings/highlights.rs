@@ -3,46 +3,48 @@
 //! that the detectors give, `Cap` with the info bar `Clips expire`, `Sound`, the list `Games`
 //! with the state of each game, and the info bar `No detection` (`LostBar.svelte`). With `Save
 //! highlights` off the section has 2 rows. Each change writes the config.
+//!
+//! The list `Games` is 1 Tab stop (spec section 20.11 rule 5): Up and Down move the focus over
+//! the rows whose switch is not off.
+
+use std::collections::HashMap;
 
 use fn8_types::config::HighlightsConfig;
 use fn8_ui::{HighlightGame, HighlightsUsage};
 use fn8_view::format::mb;
 use fn8_view::highlights::{
-    DetectMark, GameRow, KIND_ROWS, KindRow, TIP_CAP, TIP_EXPIRE, TIP_GAMES, TIP_READS, TIP_SAVE,
-    TIP_SOUND, detect_words, game_rows, kind_rows, lost_bar, set_game, turn_off,
+    Detect, DetectMark, GameRow, KIND_ROWS, KindRow, TIP_CAP, TIP_EXPIRE, TIP_GAMES, TIP_READS,
+    TIP_SAVE, TIP_SOUND, detect_words, game_rows, kind_rows, lost_bar, set_game, turn_off,
 };
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
-use super::games::{ListSwitch, SwitchFocus};
 use super::{Section, row};
 use crate::icons::IconName;
 use crate::kit::lost_bar::LostBar;
 use crate::kit::number::{NumberField, NumberFieldEvent, NumberSpec};
-use crate::kit::{self, Button, Help, Icon, InfoBar, Mark, MarkKind, Switch, data, text};
-use crate::model::{AppModel, PartKind};
+use crate::kit::{
+    self, Button, Help, Icon, InfoBar, Mark, MarkKind, StyleExt as _, Switch, data, text,
+};
+use crate::model::{self, AppModel, PartKind};
 use crate::shell::AppView;
-use crate::theme::{size, theme};
+use crate::theme::{font, size, theme};
 
 /// The mark of the window that the first use of `Save highlights` sets: the tooltip of `Reads`
 /// opens 1 time (`HighlightsSection.svelte` line 24).
 pub const INTRODUCED: &str = "highlights.introduced";
 /// 1 GB = 1,000,000,000 bytes.
 pub const GB: u64 = 1_000_000_000;
-/// The least cap in GB.
+/// The least cap in GB. An empty field gives it (`Number("")` is 0 in `setCap`).
 pub const MIN_GB: f64 = 1.0;
 /// The largest cap in GB.
 pub const MAX_GB: f64 = 100.0;
-
-// CCR 7: the offset of the local time is a private function of the model
-// (`local_offset_min`); the time in `No detection` needs it. Until it is public, the bar shows
-// the time in UTC.
-/// The offset of the local time from UTC in minutes.
-const OFFSET_MIN: i32 = 0;
+/// The width of the state of a game (`.highlight-state`).
+const STATE_WIDTH: f32 = 160.0;
 
 /// The cap of `config` in whole GB.
 pub fn cap_gb(config: &HighlightsConfig) -> f64 {
@@ -95,11 +97,18 @@ pub struct HighlightsSection {
     undo_cap: Option<u64>,
     cap: Entity<NumberField>,
     reads_focus: FocusHandle,
-    switches: SwitchFocus,
-    /// The game whose switch has the focus of the list.
+    /// The focus handle of the switch of each game, by its name.
+    switches: HashMap<String, FocusHandle>,
+    /// The game whose switch has the focus of the list (`focusName`).
     focus_name: Option<String>,
-    /// The game whose switch takes the focus in the next frame.
-    focus_next: Option<String>,
+    /// The section shows.
+    shown: bool,
+    /// The count of the opens and the leaves of the section: the games of an older open
+    /// change nothing.
+    opens: u64,
+    /// The count of the reads of the usage, and of the opens and the leaves: a reply of an
+    /// older read changes nothing.
+    reads: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -116,7 +125,7 @@ impl Section for HighlightsSection {
             .map_or(10.0, |config| cap_gb(&config.highlights));
         let spec = NumberSpec::new("Cap in GB", "GB")
             .range(MIN_GB, Some(MAX_GB))
-            .fallback(value);
+            .fallback(MIN_GB);
         let cap = cx.new(|cx| NumberField::new(spec, value, window, cx));
         let subscriptions = vec![
             AppModel::observe(&model, PartKind::Config, cx, |this, cx| {
@@ -143,27 +152,33 @@ impl Section for HighlightsSection {
             undo_cap: None,
             cap,
             reads_focus: cx.focus_handle(),
-            switches: SwitchFocus::default(),
+            switches: HashMap::new(),
             focus_name: None,
-            focus_next: None,
+            shown: false,
+            opens: 0,
+            reads: 0,
             _subscriptions: subscriptions,
         }
     }
 
     fn shown(&mut self, shown: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = shown;
+        self.opens += 1;
+        self.reads += 1;
         if !shown {
+            // The Svelte section ends when it hides: its `Undo` and its focus end too.
+            self.undo_cap = None;
+            self.focus_name = None;
             return;
         }
         // `onMount`: the games of the detectors and the size of the list, each time the
         // section opens.
+        let open = self.opens;
         let games = self.model.read(cx).call(cx, |app| app.highlight_games());
         cx.spawn(async move |this, cx| {
             let games = games.await;
-            this.update(cx, |this, cx| {
-                this.games = games;
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.games_arrived(open, games, cx))
+                .ok();
         })
         .detach();
         self.read_usage(cx);
@@ -186,20 +201,49 @@ impl HighlightsSection {
         });
     }
 
-    /// Read the size of the list and the clips over the cap (`readUsage`).
+    /// The games of the detectors of the open `open` arrived.
+    fn games_arrived(&mut self, open: u64, games: Vec<HighlightGame>, cx: &mut Context<Self>) {
+        if !self.shown || open != self.opens {
+            return;
+        }
+        self.games = games;
+        cx.notify();
+    }
+
+    /// Read the size of the list and the clips over the cap (`readUsage`), after the newest
+    /// config is on the disk: the backend reads the cap from the file (`await save` of
+    /// `setCap`).
     fn read_usage(&mut self, cx: &mut Context<Self>) {
-        let usage = self.model.read(cx).call(cx, |app| app.highlights_usage());
+        self.reads += 1;
+        let read = self.reads;
+        let flush = self.model.read(cx).config_flush();
+        let usage = self.model.read(cx).call(cx, move |app| {
+            flush.flush(app);
+            app.highlights_usage()
+        });
         cx.spawn(async move |this, cx| {
             let usage = usage.await;
-            this.update(cx, |this, cx| {
-                this.usage = usage
-                    .inspect_err(|error| tracing::warn!("the highlights usage: {error}"))
-                    .ok();
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.usage_arrived(read, usage, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// The usage of the read `read` arrived: only the reply of the newest read while the
+    /// section shows changes it.
+    fn usage_arrived(
+        &mut self,
+        read: u64,
+        usage: fn8_ui::AppResult<HighlightsUsage>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shown || read != self.reads {
+            return;
+        }
+        self.usage = usage
+            .inspect_err(|error| tracing::warn!("the highlights usage: {error}"))
+            .ok();
+        cx.notify();
     }
 
     /// `Save highlights`: the first use gives the focus to the help of `Reads`, so its
@@ -249,41 +293,70 @@ impl HighlightsSection {
         self.read_usage(cx);
     }
 
+    /// The rows of the list `Games`.
+    fn rows(&self, cx: &App) -> Vec<GameRow> {
+        let Some(config) = self.config(cx) else {
+            return Vec::new();
+        };
+        let status = self.model.read(cx).status(cx).flatten().cloned();
+        game_rows(&self.games, status.as_ref(), &config)
+    }
+
+    /// The game whose switch is the Tab stop of the list (`tabName`): the game with the focus,
+    /// else the first game whose switch is not off.
+    fn tab_name(&self, rows: &[GameRow]) -> Option<String> {
+        rows.iter()
+            .find(|row| Some(&row.name) == self.focus_name.as_ref() && !row.locked)
+            .or_else(|| rows.iter().find(|row| !row.locked))
+            .map(|row| row.name.clone())
+    }
+
+    /// The focus handle of the switch of `name`.
+    fn switch_focus(&mut self, name: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.switches
+            .entry(name.to_owned())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
     /// Up and Down in the list `Games` move over the rows whose switch is not off (spec
-    /// section 20.11 rule 5).
+    /// section 20.11 rule 5, `onListKey`). No key acts while the Keys list or the queue is
+    /// open.
     fn list_key(
         &mut self,
-        name: &str,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let popups = self.model.read(cx).popups(cx);
+        if popups.keys || popups.queue {
+            return false;
+        }
         let step: isize = match kit::key(event) {
             Some("down") if !event.keystroke.modifiers.shift => 1,
             Some("up") if !event.keystroke.modifiers.shift => -1,
             _ => return false,
         };
-        let (Some(config), status) = (
-            self.config(cx),
-            self.model.read(cx).status(cx).flatten().cloned(),
-        ) else {
-            return false;
-        };
-        let open: Vec<String> = game_rows(&self.games, status.as_ref(), &config)
-            .into_iter()
+        let rows = self.rows(cx);
+        let open: Vec<String> = rows
+            .iter()
             .filter(|row| !row.locked)
-            .map(|row| row.name)
+            .map(|row| row.name.clone())
             .collect();
-        let at = open.iter().position(|open| open == name).unwrap_or(0) as isize;
-        let next = (at + step).clamp(0, open.len() as isize - 1) as usize;
-        if let Some(target) = open.get(next).cloned() {
-            self.focus_name = Some(target.clone());
-            match self.switches.borrow().get(&target) {
-                Some(focus) => window.focus(focus, cx),
-                None => self.focus_next = Some(target),
-            }
-            cx.notify();
+        if open.is_empty() {
+            return true;
         }
+        let tab = self.tab_name(&rows);
+        let at = open
+            .iter()
+            .position(|open| Some(open) == tab.as_ref())
+            .unwrap_or(0) as isize;
+        let next = (at + step).clamp(0, open.len() as isize - 1) as usize;
+        let target = open[next].clone();
+        let focus = self.switch_focus(&target, cx);
+        self.focus_name = Some(target);
+        window.focus(&focus, cx);
+        cx.notify();
         true
     }
 
@@ -319,9 +392,9 @@ impl HighlightsSection {
     }
 
     fn render_row(
-        &self,
+        &mut self,
         game: &GameRow,
-        focus_now: bool,
+        tab_stop: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let c = theme(cx).colors;
@@ -343,15 +416,19 @@ impl HighlightsSection {
         let model = self.model.clone();
         let name = game.name.clone();
         let on = game.on;
-        let switch_id: ElementId = SharedString::from(format!("{id}-switch")).into();
+        let this = cx.weak_entity();
         let switch = Switch::new(
-            switch_id.clone(),
+            SharedString::from(format!("{id}-switch")),
             format!("Highlights in {}", game.name),
             game.on,
         )
         .disabled(game.locked)
+        .tab_stop(tab_stop)
+        .with_focus(self.switch_focus(&game.name, cx))
         .on_change(move |_, _, cx| {
             let name = name.clone();
+            this.update(cx, |this, _| this.focus_name = Some(name.clone()))
+                .ok();
             model.update(cx, |model, cx| {
                 model.update_config(
                     |config| config.highlights = set_game(&config.highlights, &name, !on),
@@ -360,8 +437,19 @@ impl HighlightsSection {
             });
         });
         let this = cx.weak_entity();
-        let key_name = game.name.clone();
         let title: SharedString = game.title.clone().into();
+        // `.game:has(.game-toggle[aria-checked="false"]) .game-name` and `:disabled`.
+        let name_color = if game.on && !game.locked {
+            c.text
+        } else {
+            c.text_tertiary
+        };
+        // `.highlight-state`: the text color while it watches or lost the detection.
+        let state_color = if matches!(game.detect, Detect::Watching | Detect::Lost) {
+            c.text
+        } else {
+            c.text_secondary
+        };
         div()
             .id(id.clone())
             .role(Role::ListItem)
@@ -369,7 +457,7 @@ impl HighlightsSection {
             .tooltip(move |_, cx| kit::tip_view(title.clone(), cx))
             .on_key_down(move |event, window, cx| {
                 let taken = this
-                    .update(cx, |this, cx| this.list_key(&key_name, event, window, cx))
+                    .update(cx, |this, cx| this.list_key(event, window, cx))
                     .unwrap_or(false);
                 if taken {
                     cx.stop_propagation();
@@ -377,7 +465,7 @@ impl HighlightsSection {
             })
             .flex()
             .items_center()
-            .gap(px(size::SPACE_2))
+            .gap(px(size::SPACE_3))
             .h(px(super::games::ROW_PX))
             .px(px(size::SPACE_2))
             .border_b(px(size::LINE))
@@ -396,6 +484,7 @@ impl HighlightsSection {
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_color(name_color)
                     .child(data(
                         SharedString::from(format!("{id}-name")),
                         game.name.clone(),
@@ -406,20 +495,17 @@ impl HighlightsSection {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(size::SPACE_1))
-                    .text_color(c.text_secondary)
+                    .gap(px(size::SPACE_2))
+                    .w(px(STATE_WIDTH))
+                    .whitespace_nowrap()
+                    .type_style(font::CAPTION)
+                    .text_color(state_color)
                     .children(mark)
                     .when(!words.text.is_empty(), |el| {
                         el.child(text(SharedString::from(format!("{id}-state")), words.text))
                     }),
             )
-            .child(ListSwitch::new(
-                switch_id,
-                switch,
-                game.name.clone(),
-                &self.switches,
-                focus_now,
-            ))
+            .child(switch)
             .into_any_element()
     }
 }
@@ -489,7 +575,8 @@ impl Render for HighlightsSection {
             if let Some(undo) = undo {
                 bar = bar.action(undo);
             }
-            section = section.child(bar);
+            // `.settings-group > .infobar`: 8 px above and below.
+            section = section.child(div().my(px(size::SPACE_2)).child(bar));
         }
         let sound_model = self.model.clone();
         section = section.child(row(
@@ -523,12 +610,12 @@ impl Render for HighlightsSection {
         );
         let status = self.model.read(cx).status(cx).flatten().cloned();
         let rows = game_rows(&self.games, status.as_ref(), &highlights);
-        let focus_next = self.focus_next.take();
-        self.switches.borrow_mut().clear();
+        let tab = self.tab_name(&rows);
         let items: Vec<_> = rows
             .iter()
             .map(|game| {
-                self.render_row(game, focus_next.as_deref() == Some(game.name.as_str()), cx)
+                let tab_stop = tab.as_deref() == Some(game.name.as_str());
+                self.render_row(game, tab_stop, cx)
             })
             .collect();
         section = section.child(
@@ -546,10 +633,10 @@ impl Render for HighlightsSection {
         let lost = lost_bar(
             status.as_ref().map(|status| &status.highlights),
             Some(&highlights),
-            OFFSET_MIN,
+            model::local_offset_min(),
         );
         section.children(lost.map(|view| {
-            LostBar::new("highlights-lost", view, move |game, _, cx| {
+            let bar = LostBar::new("highlights-lost", view, move |game, _, cx| {
                 let game = game.to_owned();
                 model.update(cx, |model, cx| {
                     model.update_config(
@@ -557,7 +644,78 @@ impl Render for HighlightsSection {
                         cx,
                     )
                 });
-            })
+            });
+            // `.settings-group > .infobar`: 8 px above and below.
+            div().my(px(size::SPACE_2)).child(bar)
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{KeyDownEvent, Keystroke, TestAppContext};
+
+    use super::HighlightsSection;
+    use crate::screens::settings::Section as _;
+    use crate::screens::settings::games::test_app;
+
+    /// Up or Down in a list with no game whose switch can take the focus takes the key and
+    /// moves nothing: no panic.
+    #[gpui::test]
+    fn the_arrows_in_a_list_with_no_open_game_move_nothing(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("down").expect("a key"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        cx.update(|window, cx| {
+            section.update(cx, |section, cx| {
+                section.games.clear();
+                assert!(section.list_key(&event, window, cx));
+                assert_eq!(section.focus_name, None);
+            })
+        });
+    }
+
+    /// The usage of a new cap is read after the newest config is on the disk: with a write in
+    /// flight, the change of the cap waits behind it, and the usage still gives the new cap
+    /// (the mock reads the cap from its config).
+    #[gpui::test]
+    fn the_usage_of_a_new_cap_reads_the_new_cap(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                section.set_cap(20.0, cx);
+                section.set_cap(30.0, cx);
+            })
+        });
+        cx.run_until_parked();
+        let cap = section.read_with(cx, |section, _| {
+            section.usage.as_ref().map(|usage| usage.cap_bytes)
+        });
+        assert_eq!(cap, Some(30 * super::GB));
+    }
+
+    /// A kept section: the replies of an open that the user left change nothing, and the
+    /// leave ends `Undo` of `Clips expire`.
+    #[gpui::test]
+    fn the_replies_after_a_leave_change_nothing(cx: &mut TestAppContext) {
+        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        cx.update(|window, cx| {
+            section.update(cx, |section, cx| {
+                section.games.clear();
+                section.usage = None;
+                section.set_cap(20.0, cx);
+                section.shown(true, window, cx);
+                section.shown(false, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        section.read_with(cx, |section, _| {
+            assert!(section.games.is_empty(), "the games of a left open");
+            assert!(section.usage.is_none(), "the usage of a left open");
+            assert_eq!(section.undo_cap, None, "the leave ends Undo");
+        });
     }
 }
