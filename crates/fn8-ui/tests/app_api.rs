@@ -137,3 +137,29 @@ fn a_close_with_a_waiting_job_hides_the_window_and_the_app_exits_after_the_job()
     assert_eq!(app.close_requested(), CloseAction::Exit);
     app.shutdown();
 }
+
+/// WP-GP24: the mock gives its sample sound as the mixed sound of a sample clip with no
+/// tracks file, in the form of `decode_track`, and an error for a path that it does not know.
+#[test]
+fn the_mock_gives_the_mixed_sound_of_a_sample_clip_and_an_error_for_an_unknown_path() {
+    let (app, _) = app();
+    let clip = app
+        .list_clips(None)
+        .unwrap()
+        .into_iter()
+        .find(|clip| clip.tracks.is_empty())
+        .expect("a sample clip with no tracks");
+    let mix = app.decode_mix(&clip.path).unwrap();
+    assert_eq!((mix.sample_rate, mix.channels), (8_000, 2));
+    assert_eq!((mix.start_ms, mix.gain_db), (0.0, 0.0));
+    let frames = mix.samples.len() / 2;
+    assert_eq!(frames, clip.duration_ms as usize * 8);
+    assert!(
+        mix.samples.iter().any(|s| s.abs() > 0.2),
+        "the sample is not silent"
+    );
+    let unknown = clip.path.with_file_name("Not a sample clip.mp4");
+    let err = app.decode_mix(&unknown).unwrap_err();
+    assert!(err.contains("Not a sample clip.mp4"), "{err}");
+    app.shutdown();
+}
