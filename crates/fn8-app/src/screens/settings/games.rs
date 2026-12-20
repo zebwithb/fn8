@@ -14,31 +14,32 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use fn8_types::config::{Config, EncodeProfile, GameOverride, GamesConfig};
+use fn8_types::config::{BufferMode, Config, EncodeProfile, GameOverride, GamesConfig};
+use fn8_types::events::RecorderState;
 use fn8_ui::{GameProgram, GameScan};
 use fn8_view::buffer::{NowKind, now_view};
+use fn8_view::clip::{LENGTHS, PROFILES, profile_word};
 use fn8_view::format::{clip_length, file_name, folder_of};
 use fn8_view::games::{
     Lists, Row, add_folder, add_game, entry_fits, ignore, index_rows, is_empty_override, lists_of,
-    matches, new_games_in, override_of, remove_entry, remove_folder, restore, set_entry, set_game,
-    set_override,
+    matches, new_games_in, normalize, override_of, remove_entry, remove_folder, restore, set_entry,
+    set_game, set_override,
 };
-use fn8_view::icon::Icon as ViewIcon;
 use gpui::{
-    Anchor, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, RenderOnce, Role, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::{Section, fill_list, row};
 use crate::icons::IconName;
 use crate::kit::{
-    self, Button, Help, Icon, IconButton, InfoBar, KindTag, Mark, MarkKind, ScrollArea, Segment,
-    Segmented, Select, StyleExt as _, Switch, TextInput, TextInputEvent, data, text,
+    self, Button, Help, Icon, IconButton, InfoBar, KindTag, Mark, MarkKind, MenuButton, MenuHandle,
+    MenuItem, ScrollArea, Segment, Segmented, Select, StyleExt as _, Switch, TextInput,
+    TextInputEvent, data, text,
 };
-use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction, SnackRun};
+use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction};
 use crate::shell::AppView;
 use crate::theme::{font, motion, size, theme};
 
@@ -87,18 +88,6 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+1", "Library"),
 ];
 
-// CCR 3: the lengths and the profiles of Settings > Clip (`LENGTHS`, `PROFILES` of
-// `Settings.svelte`) also make the rows of WP-GP9; they belong in `fn8_view`. Until then the
-// panel of a game keeps this copy.
-/// The lengths of the row `Length` of Settings > Clip, in seconds.
-pub const LENGTHS: [u32; 9] = [15, 30, 45, 60, 90, 120, 180, 240, 300];
-/// The profiles with their words (`PROFILES` of `Settings.svelte`).
-pub const PROFILES: [(EncodeProfile, &str); 3] = [
-    (EncodeProfile::Fluid, "Fluid"),
-    (EncodeProfile::Sharp, "Sharp"),
-    (EncodeProfile::Classic, "Classic"),
-];
-
 /// The help of `Folders`: which folders are missing (`foldersTip` of `GamesSection.svelte`).
 pub fn folders_tip(gone: &[&str]) -> String {
     match gone {
@@ -111,14 +100,6 @@ pub fn folders_tip(gone: &[&str]) -> String {
             many.len()
         ),
     }
-}
-
-/// The word of a profile.
-fn profile_word(profile: EncodeProfile) -> &'static str {
-    PROFILES
-        .iter()
-        .find(|(value, _)| *value == profile)
-        .map_or("Fluid", |(_, word)| word)
 }
 
 /// The tooltip of the tag `Custom`: the settings that the game changes (`ownText`).
@@ -144,268 +125,17 @@ pub fn games_count(count: usize) -> String {
     format!("{count} {}", if count == 1 { "game" } else { "games" })
 }
 
-// CCR 5: the symbol of a state of the recorder (`fn8_view::icon::Icon`) is a private function
-// of `shell/top_bar.rs`; it belongs in `icons.rs` (`impl From<ViewIcon> for IconName`).
-/// The symbol of `icon`.
-pub(super) fn view_icon(icon: ViewIcon) -> IconName {
-    match icon {
-        ViewIcon::StateOff => IconName::StateOff,
-        ViewIcon::StateAuto => IconName::StateAuto,
-        ViewIcon::StateBuffering => IconName::StateBuffering,
-        ViewIcon::StateSaving => IconName::StateSaving,
-        ViewIcon::StateError => IconName::StateError,
-        ViewIcon::Bang => IconName::Bang,
-        ViewIcon::Info => IconName::Info,
-    }
-}
+/// The values of the status that the section Games shows (`Now`: the symbol of the state, the
+/// game, `Desktop` or `Auto`; `Ignore` reads the program). Another change draws nothing: a
+/// press of push to talk, the free disk room, the last press.
+type GamesStatus = Option<(RecorderState, BufferMode, Option<String>, Option<PathBuf>)>;
 
-// CCR 4: the path rule of the index (`fn8_games::paths::normalize`: no case, `/` is `\`, no
-// end separator) is not public in `fn8_view`; the missing folders need it. Until
-// `fn8_view::games::normalize` exists, this copy follows it for drive paths.
-/// A path for a comparison: no case, `\` for `/`, no repeated or trailing separator.
-pub fn normalize(path: &str) -> String {
-    let plain = path.trim().trim_matches('"').replace('/', "\\");
-    let mut out = String::with_capacity(plain.len());
-    let mut after_separator = false;
-    for ch in plain.chars() {
-        if ch == '\\' {
-            if !after_separator {
-                out.push('\\');
-            }
-            after_separator = true;
-        } else {
-            out.extend(ch.to_lowercase());
-            after_separator = false;
-        }
-    }
-    while out.ends_with('\\') {
-        out.pop();
-    }
-    out
-}
-
-/// An item of a [`LocalMenu`]: its word, data after it, a tooltip and its action.
-#[derive(Clone)]
-struct LocalItem {
-    label: SharedString,
-    detail: Option<SharedString>,
-    title: Option<SharedString>,
-    run: SnackRun,
-}
-
-impl LocalItem {
-    fn new(label: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self {
-            label: label.into(),
-            detail: None,
-            title: None,
-            run: Rc::new(run),
-        }
-    }
-}
-
-/// The open state of a [`LocalMenu`].
-#[derive(Clone)]
-struct MenuOpen {
-    items: Vec<Option<LocalItem>>,
-    active: usize,
-    up: bool,
-}
-
-impl MenuOpen {
-    fn new(items: Vec<Option<LocalItem>>, up: bool) -> Self {
-        let active = items.iter().position(Option::is_some).unwrap_or(0);
-        Self { items, active, up }
-    }
-
-    /// The next item that is no separator, 1 step down (`down`) or up from the active one; the
-    /// last item goes on to the first (`kit/menu.rs`, `Menu.svelte` lines 67 and 68).
-    fn step(&mut self, down: bool) {
-        let reachable = self.reachable();
-        let Some(at) = reachable.iter().position(|&index| index == self.active) else {
-            return;
-        };
-        let count = reachable.len();
-        self.active = reachable[if down {
-            (at + 1) % count
-        } else {
-            (at + count - 1) % count
-        }];
-    }
-
-    /// The first (`last` false) or the last item that is no separator.
-    fn edge(&mut self, last: bool) {
-        let reachable = self.reachable();
-        let found = if last {
-            reachable.last()
-        } else {
-            reachable.first()
-        };
-        if let Some(&index) = found {
-            self.active = index;
-        }
-    }
-
-    fn reachable(&self) -> Vec<usize> {
-        (0..self.items.len())
-            .filter(|&index| self.items[index].is_some())
-            .collect()
-    }
-}
-
-// CCR 2: the kit menu opens only from its `...` button (`MenuButton`) or a select: `Add game` is
-// a button with words, and `A` and Shift+F10 open a menu from a key. Until the kit has a menu of
-// a button with words that a key opens, this local menu has the keys and the click rules of the
-// kit menu (`kit/menu.rs`): Up and Down wrap, Home, End, Enter, Space, Esc; each plain key but
-// Tab stays in the menu; a click on its opener closes it; a press outside closes it and gives
-// the focus back to the opener only while the focus is still in the menu.
-/// A menu that the section opens below or above its opener.
-#[derive(IntoElement)]
-struct LocalMenu {
-    id: ElementId,
-    aria: SharedString,
-    open: MenuOpen,
-    focus: FocusHandle,
-    section: WeakEntity<GamesSection>,
-}
-
-/// The opener of the open menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum MenuOf {
-    /// `Add game`.
-    Add,
-    /// `More` of the row with this key.
-    More(String),
-}
-
-impl RenderOnce for LocalMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = theme(cx).colors;
-        let items = Rc::new(self.open.items.clone());
-        let active = self.open.active;
-        let keys_section = self.section.clone();
-        let out_section = self.section.clone();
-        let rows = items.iter().enumerate().map(|(index, item)| {
-            let Some(item) = item else {
-                return div()
-                    .id(kit::child_id(&self.id, format!("separator-{index}")))
-                    .flex_none()
-                    .h(px(size::LINE))
-                    .my(px(size::SPACE_1))
-                    .bg(c.stroke)
-                    .into_any_element();
-            };
-            let current = index == active;
-            let detail_color = if current { c.on_inv } else { c.text_tertiary };
-            let item_id = kit::child_id(&self.id, format!("item-{index}"));
-            let selector = format!("{}-item-{index}", self.id);
-            let run = Rc::clone(&item.run);
-            let section = self.section.clone();
-            let hover_section = self.section.clone();
-            let title = item.title.clone();
-            div()
-                .id(item_id.clone())
-                .role(Role::MenuItem)
-                .aria_label(item.label.clone())
-                .when(current, |el| el.aria_active_descendant())
-                .on_click(move |_, window, cx| {
-                    section
-                        .update(cx, |section, cx| section.close_menu(true, window, cx))
-                        .ok();
-                    run(window, cx);
-                })
-                .debug_selector(move || selector.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .gap(px(size::SPACE_6))
-                .h(px(size::CONTROL_HEIGHT))
-                .px(px(size::SPACE_3))
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .on_mouse_move(move |_, _, cx| {
-                    hover_section
-                        .update(cx, |section, cx| section.set_menu_active(index, cx))
-                        .ok();
-                })
-                .map(|el| {
-                    if current {
-                        el.bg(c.inv).text_color(c.on_inv)
-                    } else {
-                        el.text_color(c.text)
-                    }
-                })
-                .when_some(title, |el, title| {
-                    el.tooltip(move |_, cx| kit::tip_view(title.clone(), cx))
-                })
-                .child(data(kit::child_id(&item_id, "label"), item.label.clone()))
-                .children(item.detail.clone().map(|detail| {
-                    div()
-                        .text_color(detail_color)
-                        .type_style(font::CAPTION)
-                        .child(data(kit::child_id(&item_id, "detail"), detail))
-                }))
-                .into_any_element()
-        });
-        let menu = div()
-            .id(self.id.clone())
-            .role(Role::Menu)
-            .aria_label(self.aria.clone())
-            .key_context(kit::KEY_CAPTURE)
-            .track_focus(&self.focus)
-            .occlude()
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let Some(pressed) = kit::key(event) else {
-                    return;
-                };
-                // Each plain key but Tab stays in the menu: Del or Page Down never reach the
-                // row below it (`kit/menu.rs`). Tab closes the menu and moves on.
-                if pressed != "tab" {
-                    cx.stop_propagation();
-                }
-                keys_section
-                    .update(cx, |section, cx| section.menu_key(pressed, window, cx))
-                    .ok();
-            })
-            .on_mouse_down_out(move |_, window, cx| {
-                out_section
-                    .update(cx, |section, cx| section.press_outside(window, cx))
-                    .ok();
-            })
-            .flex()
-            .flex_col()
-            .min_w(px(168.0))
-            .max_w(px(size::SETTINGS_MAX_WIDTH))
-            .py(px(size::SPACE_1))
-            .border(px(size::LINE))
-            .border_color(c.stroke_control)
-            .bg(c.surface_raised)
-            .type_style(font::BODY)
-            .children(rows);
-        let (place, anchor, offset) = if self.open.up {
-            (
-                div().absolute().top_0().right_0(),
-                Anchor::BottomRight,
-                -size::SPACE_1,
-            )
-        } else {
-            (
-                div().absolute().bottom_0().right_0(),
-                Anchor::TopRight,
-                size::SPACE_1,
-            )
-        };
-        place.size_0().child(
-            deferred(
-                anchored()
-                    .anchor(anchor)
-                    .offset(point(px(0.0), px(offset)))
-                    .child(menu),
-            )
-            .with_priority(1),
-        )
-    }
+fn games_status(model: &Entity<AppModel>, cx: &App) -> GamesStatus {
+    model
+        .read(cx)
+        .status(cx)
+        .flatten()
+        .map(|s| (s.state, s.buffer_mode, s.game.clone(), s.game_path.clone()))
 }
 
 /// The section Games.
@@ -427,11 +157,11 @@ pub struct GamesSection {
     flash: Option<Task<()>>,
     /// The lists before the last action with `Undo`, and the ID of its snackbar.
     undo: Option<(Lists, u64)>,
-    /// The open menu and its opener.
-    menu: Option<(MenuOf, MenuOpen)>,
-    /// The press of the pointer began on the opener of the open menu: its click closes the
-    /// menu, so the press is no press outside.
-    opener_down: bool,
+    /// The menu `Add game` and its items of the last read of the programs.
+    add_menu: MenuHandle,
+    add_items: Vec<Option<MenuItem>>,
+    /// The menu `More` of each row, by its key (1 handle serves 1 menu).
+    row_menus: HashMap<String, MenuHandle>,
     /// The programs of `Add game` are being read.
     menu_loading: bool,
     /// The count of the reads of the programs of `Add game` and of the leaves: the programs of
@@ -451,10 +181,11 @@ pub struct GamesSection {
     built: HashSet<String>,
     /// The count of the scans: a scan that is older than the newest changes nothing.
     scans: u64,
-    add_focus: FocusHandle,
-    menu_focus: FocusHandle,
-    back_focus: FocusHandle,
+    /// The select `Length` of the panel of a game: the panel opens with the focus on it.
+    length_focus: FocusHandle,
     folder_focus: HashMap<String, FocusHandle>,
+    /// The values of the status that the section draws now.
+    shown_status: GamesStatus,
     shown: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -476,9 +207,16 @@ impl Section for GamesSection {
         });
         let subscriptions = vec![
             AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Status, cx, |this, cx| {
+                let now = games_status(&this.model, cx);
+                if this.shown && now != this.shown_status {
+                    this.shown_status = now;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&search, _window, Self::on_search),
         ];
+        let shown_status = games_status(&model, cx);
         Self {
             model,
             scan: None,
@@ -491,8 +229,9 @@ impl Section for GamesSection {
             new_keys: HashSet::new(),
             flash: None,
             undo: None,
-            menu: None,
-            opener_down: false,
+            add_menu: MenuHandle::new(cx),
+            add_items: Vec::new(),
+            row_menus: HashMap::new(),
             menu_loading: false,
             menu_reads: 0,
             panel: None,
@@ -502,10 +241,9 @@ impl Section for GamesSection {
             switches: HashMap::new(),
             built: HashSet::new(),
             scans: 0,
-            add_focus: cx.focus_handle(),
-            menu_focus: cx.focus_handle(),
-            back_focus: cx.focus_handle(),
+            length_focus: cx.focus_handle(),
             folder_focus: HashMap::new(),
+            shown_status,
             shown: false,
             _subscriptions: subscriptions,
         }
@@ -515,25 +253,31 @@ impl Section for GamesSection {
         self.shown = shown;
         if shown {
             // `onMount` of `GamesSection.svelte`: the scan runs each time the section opens.
+            self.shown_status = games_status(&self.model, cx);
             self.rescan(cx);
+            cx.notify();
             return;
         }
-        // The Svelte section ends when it hides: its search, filter, menu, panel, frames of new
-        // rows and the reads that run end too. A reply that comes later changes nothing.
-        self.menu = None;
-        self.opener_down = false;
+        // The Svelte section ends when it hides: its search, filter, menus, panel, frames of
+        // new rows, the row with the focus, the scroll place and the reads that run end too. A
+        // reply that comes later changes nothing.
+        self.close_menus(None, window, cx);
+        if self.add_menu.is_open(cx) {
+            self.add_menu.close(window, cx);
+        }
         self.menu_loading = false;
         self.menu_reads += 1;
         self.scans += 1;
         self.panel = None;
+        self.focus_key = None;
         self.focus_next = None;
+        self.list.set_offset(point(px(0.0), px(0.0)));
         self.flash = None;
         self.new_keys.clear();
         self.off_only = false;
         self.off_shown.clear();
         self.query = SharedString::default();
         self.search.update(cx, |input, cx| input.set_text("", cx));
-        let _ = window;
         cx.notify();
     }
 
@@ -616,20 +360,7 @@ impl GamesSection {
     /// The scan of the games: the real scan after the newest config is on the disk (the scan
     /// reads `games.folders` from the file), or the sample scan of a quiet model.
     fn scan_task(&self, cx: &mut Context<Self>) -> Task<Result<GameScan, String>> {
-        self.model.update(cx, |model, cx| {
-            // CCR 9: `AppModel::scan_games` does not write the newest config before it scans,
-            // and the real scan reads `games.folders` from the file: a folder that the user
-            // just added or removed would be missing. So the real call writes it first (the
-            // tuple runs the write, then the scan), and the sample scan of a quiet model follows
-            // in the same statement, which the gate of `AppModel::real` accepts. When the scan
-            // of the model writes first, this is `model.scan_games(cx)`.
-            let flush = model.config_flush();
-            model
-                .real(RealCall::ScanGames, cx, move |app| {
-                    (flush.flush(app), app.scan_games()).1
-                })
-                .unwrap_or_else(|| model.scan_games(cx))
-        })
+        self.model.update(cx, |model, cx| model.scan_games(cx))
     }
 
     /// Read the games again (`rescan`): when the section opens and after each change of
@@ -674,34 +405,30 @@ impl GamesSection {
         self.scan.clone()
     }
 
-    // CCR 11: `AppModel::update_config` gives no result of its write (`save` of Svelte returns
-    // `false` on a failed write). Until a call of the model gives that result, this writes the
-    // newest config itself (`ConfigFlush::flush`) and reads the file back.
-    /// After the newest config is on the disk: `then` runs when the games of the file pass
-    /// `check` and the section still shows (`if (!(await save(...))) return` of
-    /// `GamesSection.svelte`). So a failed write shows no `Removed`, `Ignored` or `Folder
-    /// added`.
-    fn after_write(
+    /// Write `games`, then run `then` when the write landed and the games of the window still
+    /// pass `check` (`if (!(await save(...))) return` of `GamesSection.svelte`): a failed write
+    /// shows no `Removed`, `Ignored` or `Folder added`, and neither does an `Undo` or another
+    /// change of the same lists before the write ended.
+    fn save_then(
         &self,
-        check: impl FnOnce(&GamesConfig) -> bool + Send + 'static,
+        games: GamesConfig,
+        check: impl FnOnce(&GamesConfig) -> bool + 'static,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let model = self.model.read(cx);
-        let flush = model.config_flush();
-        let written = model.call(cx, move |app| {
-            flush.flush(app);
-            app.read_config().is_ok_and(|config| check(&config.games))
+        let written = self.model.update(cx, |model, cx| {
+            model.update_config_task(|config| config.games = games, cx)
         });
         cx.spawn(async move |this, cx| {
-            if written.await {
-                this.update(cx, |this, cx| {
-                    if this.shown {
-                        then(this, cx);
-                    }
-                })
-                .ok();
+            if !written.await {
+                return;
             }
+            this.update(cx, |this, cx| {
+                if this.games(cx).is_some_and(|games| check(&games)) {
+                    then(this, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
@@ -798,8 +525,10 @@ impl GamesSection {
         // A program that is off is only in `deny`: the check reads both lists.
         let (allow, deny) = (next.allow.clone(), next.deny.clone());
         let name = row.name.clone();
-        self.save(next, false, cx);
-        self.after_write(
+        // The snackbar shows also when the user left Games before the write ended: Svelte
+        // shows it, its snackbar is global (a decision of the integrator).
+        self.save_then(
+            next,
             move |games| games.allow == allow && games.deny == deny,
             move |this, cx| this.offer_undo("Removed", name, before, cx),
             cx,
@@ -828,12 +557,15 @@ impl GamesSection {
         let before = lists_of(&games);
         let change = ignore(&games, &scan, &program.to_string_lossy());
         let deny = change.games.deny.clone();
-        self.save(change.games, false, cx);
         let (row, name) = (change.row, change.name);
-        self.after_write(
+        self.save_then(
+            change.games,
             move |games| games.deny == deny,
             move |this, cx| {
-                this.flash(vec![row], true, cx);
+                // The frame of the row only while the index shows.
+                if this.shown {
+                    this.flash(vec![row], true, cx);
+                }
                 this.offer_undo("Ignored", name, before, cx);
             },
             cx,
@@ -858,12 +590,12 @@ impl GamesSection {
     }
 
     /// The menu `Add game`: the programs with a window, a separator, `Browse…`. An open `More`
-    /// menu closes.
+    /// menu closes first.
     fn open_add_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.menu, Some((MenuOf::Add, _))) || self.menu_loading {
+        if self.add_menu.is_open(cx) || self.menu_loading {
             return;
         }
-        self.menu = None;
+        self.close_menus(None, window, cx);
         self.menu_loading = true;
         self.menu_reads += 1;
         let read = self.menu_reads;
@@ -884,7 +616,7 @@ impl GamesSection {
     }
 
     /// The programs of the read `read` arrived: the menu opens, unless the user left the
-    /// section or a newer read runs.
+    /// section, a newer read runs or the panel of a game shows in the place of `Add game`.
     fn show_add_menu(
         &mut self,
         read: u64,
@@ -896,19 +628,22 @@ impl GamesSection {
             return;
         }
         self.menu_loading = false;
+        if self.panel.is_some() {
+            return;
+        }
         let this = cx.weak_entity();
-        let mut items: Vec<Option<LocalItem>> = programs
+        let mut items: Vec<Option<MenuItem>> = programs
             .into_iter()
             .map(|program| {
                 let path = program.path.to_string_lossy().into_owned();
                 let this = this.clone();
                 let run_path = path.clone();
-                let mut item = LocalItem::new(program.exe, move |_, cx| {
+                let item = MenuItem::new(program.exe, move |_, cx| {
                     this.update(cx, |this, cx| this.add_program(&run_path, cx))
                         .ok();
-                });
-                item.detail = Some(file_name(folder_of(&path)).to_owned().into());
-                item.title = Some(path.into());
+                })
+                .detail(file_name(folder_of(&path)).to_owned())
+                .title(path);
                 Some(item)
             })
             .collect();
@@ -916,12 +651,34 @@ impl GamesSection {
             items.push(None);
         }
         let browse = this.clone();
-        items.push(Some(LocalItem::new("Browse…", move |window, cx| {
+        items.push(Some(MenuItem::new("Browse…", move |window, cx| {
             browse.update(cx, |this, cx| this.browse(window, cx)).ok();
         })));
-        self.menu = Some((MenuOf::Add, MenuOpen::new(items, false)));
-        window.focus(&self.menu_focus, cx);
+        self.add_items = items;
+        self.add_menu.open(window, cx);
         cx.notify();
+    }
+
+    /// Close the `More` menu of each row but `keep` (1 menu at a time: `kit::MenuHandle` closes
+    /// no other menu).
+    fn close_menus(&mut self, keep: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        for (key, handle) in &self.row_menus {
+            if Some(key.as_str()) != keep && handle.is_open(cx) {
+                handle.close(window, cx);
+            }
+        }
+    }
+
+    /// A draw of the index: the `More` menu of a row that the draw does not build (the row left
+    /// the view, the search or the panel hid it) closes after this frame. A focus during a draw
+    /// does not hold, so the close waits for the end of the draw.
+    fn close_hidden_menus(&self, built: &[Row], window: &mut Window, cx: &mut Context<Self>) {
+        for (key, handle) in &self.row_menus {
+            if handle.is_open(cx) && !built.iter().any(|row| &row.key == key) {
+                let handle = handle.clone();
+                window.defer(cx, move |window, cx| handle.close(window, cx));
+            }
+        }
     }
 
     /// `Browse…`: the file picker of the model, then `Add game` with its program.
@@ -994,6 +751,10 @@ impl GamesSection {
             return;
         };
         let Some(next) = add_folder(&games, folder.clone()) else {
+            // A kept section moves no focus while it does not show.
+            if !self.shown {
+                return;
+            }
             if let Some(focus) = self.folder_focus.get(&normalize(&folder.to_string_lossy())) {
                 window.focus(focus, cx);
             }
@@ -1004,10 +765,14 @@ impl GamesSection {
             missing_folders: Vec::new(),
         });
         let folders = next.folders.clone();
-        self.save(next, false, cx);
-        self.after_write(
+        self.save_then(
+            next,
             move |games| games.folders == folders,
-            move |this, cx| this.scan_new_folder(before, folder, cx),
+            move |this, cx| {
+                if this.shown {
+                    this.scan_new_folder(before, folder, cx);
+                }
+            },
             cx,
         );
     }
@@ -1049,13 +814,13 @@ impl GamesSection {
         let next = remove_folder(&games, folder);
         let folders = next.folders.clone();
         let name = folder.display().to_string();
-        self.save(next, false, cx);
-        self.rescan(cx);
-        self.after_write(
+        self.save_then(
+            next,
             move |games| games.folders == folders,
             move |this, cx| this.offer_undo("Removed", name, before, cx),
             cx,
         );
+        self.rescan(cx);
     }
 
     /// `Off`: only the rows that are off (and those that the user turns on while it is
@@ -1229,119 +994,41 @@ impl GamesSection {
             return true;
         }
         if (key == "f10" && modifiers.shift) || key == "menu" {
-            self.open_more(&row.key, at, window, cx);
+            self.open_more(&row.key, window, cx);
             return true;
         }
         false
     }
 
-    /// The menu `More` of the row `key` at `at`: below the row, above it in the lower half of
-    /// the index. A second press closes it.
-    fn open_more(&mut self, key: &str, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(&self.menu, Some((MenuOf::More(open), _)) if open == key) {
-            self.close_menu(false, window, cx);
+    /// The menu `More` of the row `key` (Shift+F10, the ContextMenu key, a click on its `...`):
+    /// a second press closes it. Each other menu closes first.
+    fn open_more(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.row_menu(key, cx);
+        if handle.is_open(cx) {
+            handle.close(window, cx);
             return;
         }
-        let view = f32::from(self.list.bounds().size.height);
-        let scrolled = -f32::from(self.list.offset().y);
-        let bottom = (at as f32 + 1.0) * ROW_PX - scrolled;
-        let up = view > 0.0 && bottom > view / 2.0;
-        let this = cx.weak_entity();
-        let row_key = key.to_owned();
-        let item = LocalItem::new("Settings", move |window, cx| {
-            this.update(cx, |this, cx| this.open_panel(&row_key, window, cx))
-                .ok();
-        });
-        self.menu = Some((
-            MenuOf::More(key.to_owned()),
-            MenuOpen::new(vec![Some(item)], up),
-        ));
-        window.focus(&self.menu_focus, cx);
-        cx.notify();
-    }
-
-    /// Close the open menu. `chosen`: an item ran; else the focus goes back to the opener when
-    /// it is still in the menu (a press outside can put it on another control: `kit/menu.rs`).
-    fn close_menu(&mut self, chosen: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((which, _)) = self.menu.take() else {
-            return;
-        };
-        self.opener_down = false;
-        let in_menu = window.focused(cx).is_none() || self.menu_focus.contains_focused(window, cx);
-        if !chosen && in_menu {
-            match which {
-                MenuOf::Add => window.focus(&self.add_focus, cx),
-                MenuOf::More(key) => self.focus_row(&key, window, cx),
-            }
+        self.close_menus(Some(key), window, cx);
+        if self.add_menu.is_open(cx) {
+            self.add_menu.close(window, cx);
         }
-        cx.notify();
+        handle.open(window, cx);
     }
 
-    /// A press of the pointer outside the open menu: it closes the menu, unless the press is
-    /// on its opener, whose click then closes it (`opener_down` of `kit/menu.rs`).
-    fn press_outside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opener_down {
-            self.opener_down = false;
-        } else {
-            self.close_menu(false, window, cx);
-        }
+    /// The menu handle of the `More` of the row `key`.
+    fn row_menu(&mut self, key: &str, cx: &mut Context<Self>) -> MenuHandle {
+        self.row_menus
+            .entry(key.to_owned())
+            .or_insert_with(|| MenuHandle::new(cx))
+            .clone()
     }
 
-    /// A press on the opener `of`: the press is no press outside while its menu is open.
-    fn opener_pressed(&mut self, of: &MenuOf) {
-        self.opener_down = self.menu.as_ref().is_some_and(|(open, _)| open == of);
-    }
-
-    fn set_menu_active(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some((_, open)) = self.menu.as_mut()
-            && open.active != index
-            && open.items.get(index).is_some_and(Option::is_some)
-        {
-            open.active = index;
-            cx.notify();
-        }
-    }
-
-    /// A key of the open menu.
-    fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, open)) = self.menu.as_mut() else {
-            return;
-        };
-        match key {
-            "down" => open.step(true),
-            "up" => open.step(false),
-            "home" => open.edge(false),
-            "end" => open.edge(true),
-            "enter" | "space" => {
-                let run = open
-                    .items
-                    .get(open.active)
-                    .cloned()
-                    .flatten()
-                    .map(|item| item.run);
-                self.close_menu(true, window, cx);
-                // The action updates this section: it runs after this update.
-                if let Some(run) = run {
-                    window.defer(cx, move |window, cx| run(window, cx));
-                }
-                return;
-            }
-            "escape" | "tab" => {
-                self.close_menu(false, window, cx);
-                return;
-            }
-            _ => return,
-        }
-        cx.notify();
-    }
-
-    /// The settings of the row `key` show in the place of the head and of the index.
+    /// The settings of the row `key` show in the place of the head and of the index, with the
+    /// focus on the select `Length` (`GameSettings.svelte`).
     pub fn open_panel(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_key = Some(key.to_owned());
         self.panel = Some(key.to_owned());
-        // CCR 6: `GameSettings.svelte` gives the focus to the select `Length`; a kit select
-        // has no `with_focus`, so the focus goes to `Index`, 3 Tab stops before it.
-        window.focus(&self.back_focus, cx);
+        window.focus(&self.length_focus, cx);
         cx.notify();
     }
 
@@ -1399,7 +1086,7 @@ impl GamesSection {
         let c = theme(cx).colors;
         let status = self.model.read(cx).status(cx).flatten().cloned();
         let now = now_view(status.as_ref());
-        let icon = Icon::new(view_icon(now.icon), c.text);
+        let icon = Icon::new(IconName::from(now.icon), c.text);
         let control = div()
             .flex()
             .items_center()
@@ -1583,45 +1270,23 @@ impl GamesSection {
                     this.update(cx, |this, cx| this.set_off_only(on, cx)).ok();
                 })
         });
-        let open = matches!(self.menu, Some((MenuOf::Add, _)));
         let add_this = this.clone();
-        let add = Button::new("add-game", "Add game")
-            .icon(IconName::Plus)
-            .hint("A")
-            .title("Add a program as a game (A)")
-            .pressed(open)
-            .expanded(open)
-            .with_focus(self.add_focus.clone())
-            .on_click(move |_, window, cx| {
+        // `Add game` opens its menu after the read of the programs (`open_with`); the menu sits
+        // at the right edge of the button (`end`, `GamesSection.svelte` line 440).
+        let add_area = MenuButton::new("add-game", "Add game", self.add_items.clone())
+            .word(
+                Button::new("add-game", "Add game")
+                    .icon(IconName::Plus)
+                    .hint("A")
+                    .title("Add a program as a game (A)"),
+            )
+            .end()
+            .track(&self.add_menu)
+            .open_with(move |window, cx| {
                 add_this
-                    .update(cx, |this, cx| {
-                        if matches!(this.menu, Some((MenuOf::Add, _))) {
-                            this.close_menu(false, window, cx);
-                        } else {
-                            this.open_add_menu(window, cx);
-                        }
-                    })
+                    .update(cx, |this, cx| this.open_add_menu(window, cx))
                     .ok();
             });
-        let menu = match &self.menu {
-            Some((MenuOf::Add, open)) => Some(LocalMenu {
-                id: "add-game-menu".into(),
-                aria: "Add game".into(),
-                open: open.clone(),
-                focus: self.menu_focus.clone(),
-                section: this.clone(),
-            }),
-            _ => None,
-        };
-        let add_area = div()
-            .id("add-game-area")
-            .relative()
-            .flex_none()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
-                this.opener_pressed(&MenuOf::Add);
-            }))
-            .child(add)
-            .children(menu);
         let search = div()
             .flex()
             .flex_none()
@@ -1736,14 +1401,9 @@ impl GamesSection {
             cx.defer(move |cx| cx.notify(view));
         }
         let (first, last) = self.window_of(total);
-        // A `More` menu is drawn in its row: a row that left the view closes it, so `Add game`
-        // and the keys stay alive.
-        if let Some((MenuOf::More(key), _)) = &self.menu
-            && !shown[first..last].iter().any(|row| &row.key == key)
-        {
-            self.menu = None;
-            self.opener_down = false;
-        }
+        // A `More` menu is drawn in its row: a row that left the view closes its menu (after
+        // this frame), so `Add game` and the keys stay alive.
+        self.close_hidden_menus(&shown[first..last], window, cx);
         let focus_next = self.focus_next.take();
         let tab_key = self.tab_key(shown);
         let tab_key = tab_key
@@ -1900,44 +1560,42 @@ impl GamesSection {
                 })
                 .ok();
         });
-        let more_open = matches!(&self.menu, Some((MenuOf::More(key), _)) if key == &row.key);
-        let more_this = this.clone();
-        let more_key = row.key.clone();
-        let more = IconButton::new(
+        let handle = self.row_menu(&row.key, cx);
+        let panel_this = this.clone();
+        let panel_key = row.key.clone();
+        let open_this = this.clone();
+        let open_key = row.key.clone();
+        let close_this = this.clone();
+        let close_key = row.key.clone();
+        let more_area = MenuButton::new(
             SharedString::from(format!("{id}-more")),
-            IconName::More,
             format!("More for {}", row.name),
+            vec![Some(MenuItem::new("Settings", move |window, cx| {
+                panel_this
+                    .update(cx, |this, cx| this.open_panel(&panel_key, window, cx))
+                    .ok();
+            }))],
         )
         .quiet()
-        .tab_stop(false)
         .title("More (Shift+F10)")
-        .expanded(more_open)
-        .on_click(move |_, window, cx| {
-            more_this
-                .update(cx, |this, cx| this.open_more(&more_key, at, window, cx))
+        .tab_stop(false)
+        .end()
+        .track(&handle)
+        // 1 menu at a time: the other menus close first.
+        .open_with(move |window, cx| {
+            open_this
+                .update(cx, |this, cx| this.open_more(&open_key, window, cx))
                 .ok();
+        })
+        // Esc, Tab or a press outside: the switch of the row gets the focus (`closeMore`).
+        .on_close(move |ran, window, cx| {
+            if !ran {
+                close_this
+                    .update(cx, |this, cx| this.focus_row(&close_key, window, cx))
+                    .ok();
+            }
         });
-        let menu = match &self.menu {
-            Some((MenuOf::More(key), open)) if key == &row.key => Some(LocalMenu {
-                id: SharedString::from(format!("{id}-more-menu")).into(),
-                aria: format!("More for {}", row.name).into(),
-                open: open.clone(),
-                focus: self.menu_focus.clone(),
-                section: this.clone(),
-            }),
-            _ => None,
-        };
         let key_this = this.clone();
-        let more_of = MenuOf::More(row.key.clone());
-        let more_area = div()
-            .id(SharedString::from(format!("{id}-more-area")))
-            .relative()
-            .flex_none()
-            .capture_any_mouse_down(cx.listener(move |this, _, _, _| {
-                this.opener_pressed(&more_of);
-            }))
-            .child(more)
-            .children(menu);
         div()
             .id(id.clone())
             .role(Role::ListItem)
@@ -2026,7 +1684,6 @@ impl GamesSection {
                         Button::new("game-panel-back", "Index")
                             .icon(IconName::Back)
                             .title("Back to the index (Esc)")
-                            .with_focus(self.back_focus.clone())
                             .on_click(move |_, window, cx| {
                                 back_this
                                     .update(cx, |this, cx| this.close_panel(window, cx))
@@ -2056,19 +1713,19 @@ impl GamesSection {
             .collect();
         let length_set = Rc::clone(&set);
         let length_own = own.clone();
-        let length = Select::new("game-length", "Length", lengths, own.clip_seconds).on_change(
-            move |value, _, cx| {
+        let length = Select::new("game-length", "Length", lengths, own.clip_seconds)
+            .with_focus(self.length_focus.clone())
+            .on_change(move |value, _, cx| {
                 let mut next = length_own.clone();
                 next.clip_seconds = *value;
                 length_set(next, cx)
-            },
-        );
+            });
         let profiles: Vec<Segment<Option<EncodeProfile>>> =
             std::iter::once(Segment::new(None, "Default"))
                 .chain(
                     PROFILES
                         .iter()
-                        .map(|&(profile, word)| Segment::new(Some(profile), word)),
+                        .map(|&(profile, word, _)| Segment::new(Some(profile), word)),
                 )
                 .collect();
         let profile_set = Rc::clone(&set);
@@ -2196,10 +1853,12 @@ impl Render for GamesSection {
             .as_ref()
             .and_then(|key| rows.iter().find(|row| &row.key == key).cloned());
         if let Some(row) = panel_row {
-            // The index is not drawn: no switch of it has a place, and no `More` menu.
+            // The index and its head are not drawn: no switch of it has a place, and no menu.
             self.built.clear();
-            if matches!(self.menu, Some((MenuOf::More(_), _))) {
-                self.menu = None;
+            self.close_hidden_menus(&[], window, cx);
+            if self.add_menu.is_open(cx) {
+                let add = self.add_menu.clone();
+                window.defer(cx, move |window, cx| add.close(window, cx));
             }
             return section.child(self.render_panel(&row, &config, cx));
         }
@@ -2210,9 +1869,7 @@ impl Render for GamesSection {
         let section = section.child(self.render_head(&games, rows.len(), shown.len(), off, cx));
         if self.scan.is_some() && shown.is_empty() {
             self.built.clear();
-            if matches!(self.menu, Some((MenuOf::More(_), _))) {
-                self.menu = None;
-            }
+            self.close_hidden_menus(&[], window, cx);
             return section.child(self.render_empty(rows.is_empty(), cx));
         }
         let index = self.render_index(&config, &shown, window, cx);
@@ -2220,137 +1877,30 @@ impl Render for GamesSection {
     }
 }
 
-// CCR 10: the section types are private (`settings/mod.rs` re-exports only `CaptureSection` and
-// `SaveSection`), so the tests of the test module cannot reach `folder_picked`, the usage of
-// Highlights or a late reply. Until `pub use` lines exist for the 3 sections, these tests run
-// inside the crate. The source check of `tests/look.rs` reads this file too, so the tests name
-// no item of `fn8_ui`: the quiet app takes the mock of the samples (its type comes from
-// `model::quiet_app`), and the config changes through the model.
-#[cfg(test)]
-pub(super) mod test_app {
-    use std::sync::Arc;
-
-    use fn8_types::config::Config;
-    use gpui::{AppContext as _, Entity, Render, TestAppContext, VisualTestContext};
-
-    use crate::model::{AppModel, Startup, quiet_app};
-    use crate::screens::settings::SettingsView;
-    use crate::shell::{AppView, Route, ScreenId};
-
-    /// The window of the app on a quiet model at Settings > `slug`, with the config changed by
-    /// `change`, and the view of the section `name`.
-    pub(crate) fn section_with<'a, S: Render>(
-        cx: &'a mut TestAppContext,
-        slug: &str,
-        name: &str,
-        change: impl FnOnce(&mut Config),
-    ) -> (&'a mut VisualTestContext, Entity<S>) {
-        cx.update(|cx| {
-            crate::kit::init(cx);
-            crate::shell::init(cx);
-            cx.set_reduce_motion(true);
-        });
-        let model =
-            cx.new(|cx| AppModel::new(quiet_app(Arc::new(Default::default())), Startup::Quiet, cx));
-        cx.run_until_parked();
-        model.update(cx, |model, cx| model.update_config(change, cx));
-        cx.run_until_parked();
-        let route = Route::settings(Some(slug));
-        let (view, cx) =
-            cx.add_window_view(move |window, cx| AppView::new(model, route, false, window, cx));
-        cx.run_until_parked();
-        let section = view
-            .read_with(cx, |view, cx| {
-                view.screen_view(ScreenId::Settings)
-                    .cloned()
-                    .and_then(|settings| settings.downcast::<SettingsView>().ok())
-                    .and_then(|settings| settings.read(cx).section_of(name).cloned())
-            })
-            .expect("the section")
-            .downcast::<S>()
-            .expect("the type of the section");
-        (cx, section)
-    }
-
-    /// [`section_with`] with the config of the samples.
-    pub(crate) fn section<'a, S: Render>(
-        cx: &'a mut TestAppContext,
-        slug: &str,
-        name: &str,
-    ) -> (&'a mut VisualTestContext, Entity<S>) {
-        section_with(cx, slug, name, |_| {})
-    }
-}
-
+/// The tests that read the inner state of the section (the count of the scans, the frames of
+/// new rows, the rows that a frame built, the scroll handle): the tests through the window
+/// are in `tests/screens/settings_storage_games_highlights.rs`.
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::GameScan;
     use fn8_types::config::GameOverride;
     use fn8_view::format::clip_length;
     use gpui::{Entity, TestAppContext, VisualTestContext};
 
-    use super::{GamesSection, normalize, own_text, test_app};
+    use super::{GameScan, GamesSection, own_text};
     use crate::screens::settings::Section as _;
+    use crate::screens::settings::test_app::section_with;
 
-    /// The text and the detail of the snackbar.
-    fn snack(section: &Entity<GamesSection>, cx: &mut VisualTestContext) -> Option<String> {
-        section.read_with(cx, |section, cx| {
-            section.model.read(cx).snack(cx).map(|snack| {
-                format!(
-                    "{} {}",
-                    snack.text,
-                    snack.detail.clone().unwrap_or_default()
-                )
-            })
-        })
-    }
-
-    /// The folders of the config.
-    fn folders(section: &Entity<GamesSection>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
-        section.read_with(cx, |section, cx| {
-            section.games(cx).expect("a config").folders
-        })
+    /// The section Games of the sample app.
+    fn games(cx: &mut TestAppContext) -> (&mut VisualTestContext, Entity<GamesSection>) {
+        let (cx, _, section) = section_with::<GamesSection>(cx, "games", "Games", |_| {});
+        (cx, section)
     }
 
     #[gpui::test]
-    fn a_folder_that_cannot_hold_games_is_refused(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
-        let before = folders(&section, cx);
-        cx.update(|window, cx| {
-            section.update(cx, |section, cx| {
-                section.folder_picked(PathBuf::from(r"C:\Windows"), false, window, cx)
-            })
-        });
-        cx.run_until_parked();
-        assert_eq!(snack(&section, cx).as_deref(), Some("Not a game folder "));
-        assert_eq!(folders(&section, cx), before);
-    }
-
-    #[gpui::test]
-    fn a_folder_in_the_list_gets_the_focus(cx: &mut TestAppContext) {
-        let (cx, section) =
-            test_app::section_with::<GamesSection>(cx, "games", "Games", |config| {
-                config.games.folders = vec![PathBuf::from(r"D:\Games")];
-            });
-        cx.update(|window, cx| {
-            section.update(cx, |section, cx| {
-                section.folder_picked(PathBuf::from(r"d:\games\"), true, window, cx)
-            })
-        });
-        cx.run_until_parked();
-        let focused = cx.update(|window, cx| {
-            section.read(cx).folder_focus[&normalize(r"D:\Games")].is_focused(window)
-        });
-        assert!(focused, "the cross of the folder has the focus");
-        assert_eq!(folders(&section, cx), vec![PathBuf::from(r"D:\Games")]);
-        assert_eq!(snack(&section, cx), None);
-    }
-
-    #[gpui::test]
-    fn a_new_folder_is_added_with_the_count_of_its_games(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+    fn a_new_folder_frames_its_new_games(cx: &mut TestAppContext) {
+        let (cx, section) = games(cx);
         // The scan after the add finds 1 game in the new folder.
         let mut after = sample_scan(&section, cx);
         let mut game = after.games[0].clone();
@@ -2367,8 +1917,6 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        assert_eq!(snack(&section, cx).as_deref(), Some("Folder added 1 game"));
-        assert!(folders(&section, cx).contains(&PathBuf::from(r"E:\Itch")));
         let framed = section.read_with(cx, |section, _| section.new_keys.clone());
         assert!(
             framed.contains(r"game:folder:e:\itch\celeste 64"),
@@ -2380,7 +1928,7 @@ mod tests {
     /// open no menu, and a scan of an older read changes nothing.
     #[gpui::test]
     fn the_replies_after_a_leave_change_nothing(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+        let (cx, section) = games(cx);
         cx.update(|window, cx| {
             section.update(cx, |section, cx| {
                 section.open_add_menu(window, cx);
@@ -2390,7 +1938,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(
-            section.read_with(cx, |section, _| section.menu.is_none()),
+            section.read_with(cx, |section, cx| !section.add_menu.is_open(cx)),
             "the menu of the first visit opened"
         );
         cx.update(|_, cx| {
@@ -2439,7 +1987,7 @@ mod tests {
     /// key or pointer event after the change (GPUI clamps the offset and notifies nobody).
     #[gpui::test]
     fn the_index_after_a_shrink_builds_its_rows(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+        let (cx, section) = games(cx);
         cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
         let many = many_games(&sample_scan(&section, cx), 60);
         cx.update(|_, cx| {
@@ -2465,7 +2013,7 @@ mod tests {
     /// The index after a maximize builds the rows that now fit, with no key or pointer event.
     #[gpui::test]
     fn the_index_after_a_resize_builds_the_rows_that_fit(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<GamesSection>(cx, "games", "Games");
+        let (cx, section) = games(cx);
         cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
         let many = many_games(&sample_scan(&section, cx), 200);
         cx.update(|_, cx| {

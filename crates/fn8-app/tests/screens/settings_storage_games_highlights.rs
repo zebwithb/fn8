@@ -366,7 +366,7 @@ fn the_arrows_move_in_the_index_and_shift_f10_opens_more(cx: &mut TestAppContext
 #[gpui::test]
 fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     let (_, model, _, cx) = section(cx, "games", None, |_| {});
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     click(cx, "game-game:folder:d:\\games\\celeste-more-menu-item-0");
     assert_eq!(count(cx, "Group", "Settings of Celeste"), 1);
     assert_eq!(
@@ -397,7 +397,7 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     assert_eq!(focused_name(cx).as_deref(), Some("Record Counter-Strike 2"));
     assert!(texts(cx).contains(&"CUSTOM".to_owned()), "{:?}", texts(cx));
     // `Reset` takes each row back to `Default`.
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     keys(cx, "enter");
     click(cx, "game-panel-reset");
     assert!(
@@ -425,7 +425,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
         model.read_with(cx, |model, cx| model.buffer_restarts(cx))
     };
     // The microphone of the recorded game (the mock records Valorant): no restart.
-    click(cx, "game-game:riot:valorant.live-more");
+    click(cx, "game-game:riot:valorant.live-more-button");
     keys(cx, "enter");
     click(cx, "game-microphone-segment-1");
     assert_eq!(
@@ -436,7 +436,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
     assert!(!tree(cx).contains("Buffer restarts"));
     // The profile of a game that does not record: no restart.
     keys(cx, "escape");
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     keys(cx, "enter");
     click(cx, "game-profile-segment-2");
     assert_eq!(
@@ -446,7 +446,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
     assert!(!restarts(&model, cx), "another game restarts no buffer");
     // The profile of the recorded game: `Buffer restarts`.
     keys(cx, "escape");
-    click(cx, "game-game:riot:valorant.live-more");
+    click(cx, "game-game:riot:valorant.live-more-button");
     keys(cx, "enter");
     click(cx, "game-profile-segment-2");
     assert_eq!(
@@ -518,7 +518,7 @@ fn the_keys_of_games_act_also_from_the_section_list_and_not_in_another_section(
     keys(cx, "a");
     assert_eq!(count(cx, "Menu", "Add game"), 1, "A from the section list");
     keys(cx, "escape");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(tree(cx).contains("\"Shift+F10\""), "the Keys list of Games");
     keys(cx, "escape");
     click(cx, "section-storage");
@@ -704,9 +704,9 @@ fn a_second_click_on_add_game_closes_its_menu(cx: &mut TestAppContext) {
         "the second click closes it"
     );
     // The same for `More`.
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     assert_eq!(count(cx, "Menu", "More for Celeste"), 1);
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     assert_eq!(count(cx, "Menu", "More for Celeste"), 0);
 }
 
@@ -743,7 +743,7 @@ fn more_then_a_scroll_then_a_opens_add_game(cx: &mut TestAppContext) {
     let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
         config.games.allow.clear();
     });
-    click(cx, "game-game:steam:1-more");
+    click(cx, "game-game:steam:1-more-button");
     assert_eq!(count(cx, "Menu", "More for Game 001"), 1);
     let at = common::center(cx, "game-row-8");
     cx.simulate_event(ScrollEvent {
@@ -810,7 +810,7 @@ fn no_key_of_the_lists_acts_behind_the_keys_list(cx: &mut TestAppContext) {
     // 2 clicks: the switch of the row has the focus, and the program is on again.
     click(cx, "game-entry:osu!.exe-switch");
     click(cx, "game-entry:osu!.exe-switch");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
     keys(cx, "delete shift-f10 down");
     assert_eq!(config(&model, cx).games.allow, vec!["osu!.exe".to_owned()]);
@@ -827,7 +827,7 @@ fn no_arrow_of_the_highlights_list_acts_behind_the_keys_list(cx: &mut TestAppCon
     click(cx, "highlight-Overwatch 2-switch");
     let first = focused_name(cx);
     assert_eq!(first.as_deref(), Some("Highlights in Overwatch 2"));
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
     keys(cx, "up");
     assert_eq!(focused_name(cx), first);

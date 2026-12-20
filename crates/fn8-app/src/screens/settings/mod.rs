@@ -385,6 +385,28 @@ impl KeyRowsState {
         cx.notify();
     }
 
+    /// Set the notice of the row `role` (`notices[role] = ..` of `Settings.svelte`: `Same key`,
+    /// `Game key`, `Key not permitted`), or clear it (`None`: a good pick, `Off`). A test that
+    /// runs goes on.
+    pub fn set_notice(&mut self, role: KeyRole, notice: Option<KeyNotice>, cx: &mut Context<Self>) {
+        let changed = match notice {
+            Some(notice) => self.notices.insert(role, notice.clone()).as_ref() != Some(&notice),
+            None => self.notices.remove(&role).is_some(),
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// A recorder starts to listen: the notice of each key row goes (`listen` of
+    /// `Settings.svelte`).
+    pub fn clear_notices(&mut self, cx: &mut Context<Self>) {
+        if !self.notices.is_empty() {
+            self.notices.clear();
+            cx.notify();
+        }
+    }
+
     /// The user left Settings: the notices go.
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.visit += 1;
@@ -427,25 +449,25 @@ impl Screen for SettingsView {
             .try_global::<SectionList>()
             .map_or(SECTIONS, |sections| sections.0);
         let observe = AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify());
-        let path = model.read(cx).call(cx, |app| app.backend().config_path());
+        // The version of the installed app (`version.json`, `Settings.svelte` line 1297: `fn8
+        // {info?.version}`) is the data item of the status bar; the config file is the detail of
+        // `Settings not saved`.
+        let info = model.read(cx).call(cx, |app| app.app_info());
         cx.spawn(async move |this, cx| {
-            if let Some(path) = path.await {
-                this.update(cx, |view, cx| {
-                    view.config_path = Some(path.display().to_string().into());
-                    cx.notify();
-                })
-                .ok();
-            }
+            let info = info.await;
+            this.update(cx, |view, cx| {
+                view.config_path = info
+                    .config_path
+                    .map(|path| path.display().to_string().into());
+                view.model.update(cx, |model, cx| {
+                    let version = format!("fn8 {}", info.version);
+                    model.set_screen_data(ScreenId::Settings, Some(version.into()), cx);
+                });
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
-        // The version is the data item of the status bar.
-        model.update(cx, |model, cx| {
-            model.set_screen_data(
-                ScreenId::Settings,
-                Some(format!("fn8 {}", env!("CARGO_PKG_VERSION")).into()),
-                cx,
-            );
-        });
         Self {
             model,
             app,

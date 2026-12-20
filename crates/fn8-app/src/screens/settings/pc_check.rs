@@ -1,8 +1,9 @@
 //! Settings > PC check (`Settings.svelte`, `current === "PC check"`; `design/v2/spec.md`
-//! section 21.4): the row `Last run` with `Run`, the info bar of a failed run, the row `Found`
-//! with the count of each level, and the list of the findings, the worst first.
+//! section 21.4): the row `Last run` with `Run`, the row `Found` with the count of each level,
+//! and the list of the findings, the worst first. A run cannot fail (`AppState::pc_check`
+//! gives a check), so the info bar `PC check failed` of the spec never shows.
 //!
-//! The model holds the check (`PartKind::Pc`): `Run` and `Retry` call
+//! The model holds the check (`PartKind::Pc`): `Run` calls
 //! `AppModel::run_pc_check`, which is a real call of the PC (`Not in demo` in the demo). The
 //! button of a finding opens Settings > Save on the change of the key, or a page of the
 //! Windows settings through the gate.
@@ -10,8 +11,7 @@
 use fn8_ui::PcCheck;
 use fn8_view::logs::press_time;
 use fn8_view::pc_check::{
-    FindingAction, LEVELS, LevelMeta, LevelStyle, TIP_FOUND, TIP_LAST_RUN, TITLE_RUN,
-    count_findings,
+    FindingAction, LEVELS, TIP_FOUND, TIP_LAST_RUN, TITLE_RUN, count_findings,
 };
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -19,10 +19,9 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 
-use super::app::spaced_bar;
 use super::{Section, row};
-use crate::kit::findings::Findings;
-use crate::kit::{Button, Help, Icon, InfoBar, Mark, MarkKind, data, text, tip_view};
+use crate::kit::findings::{Findings, mark_kind};
+use crate::kit::{Button, Help, Mark, MarkKind, data, text, tip_view};
 use crate::model::{AppModel, PartKind, RealCall, local_now};
 use crate::shell::{AppView, Route};
 use crate::theme::{size, theme};
@@ -49,17 +48,6 @@ impl RunState {
             (Some(_), true) => RunState::Running,
             (Some(_), false) => RunState::Idle,
         }
-    }
-}
-
-/// The kit mark of a level (`LevelMeta::style`).
-// CCR 7: `kit::findings` makes its private `mark_kind` public; until then this copy of its 3
-// lines.
-fn mark_kind(meta: &LevelMeta) -> MarkKind {
-    match meta.style {
-        LevelStyle::Inverse => MarkKind::Error,
-        LevelStyle::Mid => MarkKind::Warning,
-        LevelStyle::Plain => MarkKind::Info,
     }
 }
 
@@ -136,24 +124,14 @@ impl PcCheckSection {
                 let id = SharedString::from(format!("pc-level-{}", meta.attr));
                 let title = SharedString::from(meta.title);
                 let kind = mark_kind(meta);
+                // A level with no finding: an empty frame with a gray symbol, and no node (the
+                // count and the word next to it say it: `.pc-level[data-count="0"] .mark`).
                 let mark = if count > 0 {
-                    Mark::new(format!("{id}-mark"), kind)
-                        .label(meta.word)
-                        .into_any_element()
+                    Mark::new(format!("{id}-mark"), kind).label(meta.word)
                 } else {
-                    // CCR 6: the kit mark gets the look of a level with no finding
-                    // (`.pc-level[data-count="0"] .mark`: an empty frame, a gray symbol);
-                    // until then this frame.
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(20.0))
-                        .border(px(size::LINE))
-                        .border_color(c.stroke_control)
-                        .child(Icon::new(kind.parts().0, c.text_tertiary).size(12.0))
-                        .into_any_element()
+                    Mark::new(format!("{id}-mark"), kind)
+                        .empty(true)
+                        .decorative()
                 };
                 div()
                     .id(id.clone())
@@ -227,15 +205,13 @@ impl Render for PcCheckSection {
         let (now, offset) = local_now();
 
         let m = self.model.clone();
-        // Not disabled during a run: the focus stays on the button (spec section 21.4 rule 3).
-        // CCR 2: the kit button gets `busy` (`aria-busy`, the look of a selected item, no
-        // click) and a least width; until then `pressed` gives the look, the handler ignores
-        // the click, and a box of 80 px holds the button.
+        // Not disabled during a run: the focus stays on the button, and the busy button takes
+        // no click (spec section 21.4 rule 3); the time at its left does not move.
         let button = Button::new("pc-run", if busy { "Running" } else { "Run" })
             .aria("Run PC check")
             .title(TITLE_RUN)
-            .block()
-            .when(busy, |button| button.pressed(true))
+            .busy(busy)
+            .min_width(px(RUN_WIDTH))
             .on_click(move |_, _, cx| run(&m, cx));
         let last_run = div()
             .flex()
@@ -248,21 +224,7 @@ impl Render for PcCheckSection {
                         .child(data("pc-last-run", press_time(check.at_ms, now, offset))),
                 )
             })
-            .child(div().flex().w(px(RUN_WIDTH)).child(button));
-
-        let m = self.model.clone();
-        // `Retry` calls the run as `Settings.svelte` does (`runPcCheck`, not the guard of
-        // `Run`): `AppModel::run_pc_check` runs nothing while a run runs.
-        let failed = pc.error.clone().map(|error| {
-            spaced_bar(
-                "pc-failed-box".into(),
-                InfoBar::new("pc-failed", MarkKind::Error, "PC check failed")
-                    .tip(error)
-                    .action(Button::new("pc-retry", "Retry").on_click(move |_, _, cx| {
-                        m.update(cx, |model, cx| model.run_pc_check(cx));
-                    })),
-            )
-        });
+            .child(button);
 
         let list = match pc.check.as_ref() {
             None => empty_line(MarkKind::Wait, "Checking", cx),
@@ -285,7 +247,6 @@ impl Render for PcCheckSection {
             .flex()
             .flex_col()
             .child(row("last-run", "Last run", TIP_LAST_RUN, last_run, cx))
-            .children(failed)
             .child(
                 div()
                     .flex()

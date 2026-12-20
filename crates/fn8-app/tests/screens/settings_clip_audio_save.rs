@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use fn8_app::kit::key_recorder::{key_vk, mods_of, mouse_button_vk, reserved_key_name};
 use fn8_app::model::{AppModel, Startup};
-use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
+use fn8_app::screens::settings::{
+    ClipSection, KeyRowsState, SaveSection, SectionOrder, SettingsView,
+};
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_types::budget::Resolution;
 use fn8_types::config::{
@@ -165,17 +167,35 @@ fn send_status(cx: &mut VisualTestContext, model: &Entity<AppModel>, status: Sta
     cx.run_until_parked();
 }
 
-/// The section Save of the Settings of `view` (Settings built it).
-fn save_section(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<SaveSection> {
+/// The section `name` of the Settings of `view` as `S`, once Settings built it.
+fn section_of<S: 'static>(
+    cx: &mut VisualTestContext,
+    view: &Entity<AppView>,
+    name: &str,
+) -> Option<Entity<S>> {
     view.read_with(cx, |view, cx| {
         view.screen_view(ScreenId::Settings)
             .cloned()
             .and_then(|settings| settings.downcast::<SettingsView>().ok())
-            .and_then(|settings| settings.read(cx).section_of("Save").cloned())
+            .and_then(|settings| settings.read(cx).section_of(name).cloned())
     })
-    .expect("the section Save")
-    .downcast::<SaveSection>()
-    .expect("a SaveSection")
+    .and_then(|section| section.downcast::<S>().ok())
+}
+
+/// The section Save of the Settings of `view` (Settings built it).
+fn save_section(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<SaveSection> {
+    section_of(cx, view, "Save").expect("the section Save")
+}
+
+/// The state of the key rows of the Settings of `view`.
+fn key_rows(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<KeyRowsState> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .map(|settings| settings.read(cx).key_rows().clone())
+    })
+    .expect("Settings")
 }
 
 /// The screen of the route of `view`.
@@ -184,8 +204,12 @@ fn screen(cx: &mut VisualTestContext, view: &Entity<AppView>) -> ScreenId {
 }
 
 /// The count of the predictions of the output format that Clip and Save started.
-fn predictions(cx: &mut VisualTestContext) -> u64 {
-    cx.update(|_, cx| SaveSection::predictions(cx))
+fn predictions(cx: &mut VisualTestContext, view: &Entity<AppView>) -> u64 {
+    let clip = section_of::<ClipSection>(cx, view, "Clip")
+        .map_or(0, |clip| clip.read_with(cx, |clip, _| clip.predictions()));
+    let save = section_of::<SaveSection>(cx, view, "Save")
+        .map_or(0, |save| save.read_with(cx, |save, _| save.predictions()));
+    clip + save
 }
 
 // ---------- Clip ----------
@@ -667,7 +691,7 @@ fn the_recorder_hears_a_chord_ends_on_esc_and_takes_each_key(cx: &mut TestAppCon
     // on. Ctrl+1 is the new key, and the window stays on Settings. Q is a key, with its
     // warning.
     click(cx, "save-key-change");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     let popups = cx.update(|_, cx| model.read(cx).popups(cx));
     assert!(!popups.keys, "? opened the Keys list");
     assert!(shows(cx, "Cancel"), "still listening");
@@ -960,10 +984,10 @@ fn save_predicts_again_after_a_new_profile(cx: &mut TestAppContext) {
     let (_, _, view, cx) = open(cx, mock_with(|c| c.hotkey.long_vk = 0x78), "save");
     go(cx, &view, Route::settings(Some("clip")));
     click(cx, "profile-segment-2");
-    let before = predictions(cx);
+    let before = predictions(cx, &view);
     go(cx, &view, Route::settings(Some("save")));
     assert_eq!(
-        predictions(cx) - before,
+        predictions(cx, &view) - before,
         1,
         "Save predicts the memory of the long key for the new profile"
     );
@@ -1019,18 +1043,16 @@ fn the_mic_meter_asks_only_while_the_window_is_visible(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn one_key_test_runs_at_a_time_across_save_and_audio(cx: &mut TestAppContext) {
-    let (_, model, view, cx) = open(cx, mock_with(|c| c.audio.push_to_talk_vk = 0x56), "save");
+    let (_, _, view, cx) = open(cx, mock_with(|c| c.audio.push_to_talk_vk = 0x56), "save");
     let save = save_section(cx, &view);
+    let rows = key_rows(cx, &view);
     go(cx, &view, Route::settings(Some("audio")));
     let at = center(cx, "talk-test");
     // The test of the save key runs, and the user clicks `Test` of push to talk before it
     // ends (1 update: the test of the mock has not ended).
     cx.update(|window, cx| {
         save.update(cx, |s, cx| s.test_key(KeyRole::Save, window, cx));
-        assert_eq!(
-            SaveSection::key_rows(&model, cx).testing,
-            Some(KeyRole::Save)
-        );
+        assert_eq!(rows.read(cx).testing(), Some(KeyRole::Save));
         for input in [
             PlatformInput::MouseDown(MouseDownEvent {
                 button: MouseButton::Left,
@@ -1051,12 +1073,14 @@ fn one_key_test_runs_at_a_time_across_save_and_audio(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(!shows(cx, "V works"), "a second key test ran");
-    let rows = cx.update(|_, cx| SaveSection::key_rows(&model, cx));
-    assert_eq!(rows.testing, None);
-    assert_eq!(
-        rows.notices.get(&KeyRole::Save).map(|n| n.title.clone()),
-        Some("F8 works".to_owned())
-    );
+    let (testing, notice) = rows.read_with(cx, |rows, _| {
+        (
+            rows.testing(),
+            rows.notice(KeyRole::Save).map(|n| n.title.clone()),
+        )
+    });
+    assert_eq!(testing, None);
+    assert_eq!(notice, Some("F8 works".to_owned()));
     // After the test, `Test` of push to talk works.
     click(cx, "talk-test");
     assert!(shows(cx, "V works"));
@@ -1140,7 +1164,7 @@ fn hidden_sections_start_no_prediction(cx: &mut TestAppContext) {
     let (_, model, view, cx) = open(cx, MockBackend::new(), "clip");
     go(cx, &view, Route::settings(Some("save")));
     go(cx, &view, Route::Library);
-    let before = predictions(cx);
+    let before = predictions(cx, &view);
     for step in 0..10u32 {
         let mut status = fn8_ui::backend::sample_status();
         status.encoder = format!("h264_nvenc {}x900 60 fps 4.94 Mbps", 1600 + 2 * step);
@@ -1152,10 +1176,14 @@ fn hidden_sections_start_no_prediction(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     }
-    assert_eq!(predictions(cx) - before, 0, "a hidden section predicted");
+    assert_eq!(
+        predictions(cx, &view) - before,
+        0,
+        "a hidden section predicted"
+    );
     go(cx, &view, Route::settings(Some("clip")));
     assert_eq!(
-        predictions(cx) - before,
+        predictions(cx, &view) - before,
         1,
         "the open of Clip predicts once"
     );
@@ -1291,7 +1319,7 @@ fn question_mark_and_q_act_again_after_the_listening_ends(cx: &mut TestAppContex
     keys(cx, "q");
     click(cx, "save-key-change");
     keys(cx, "escape");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(
         cx.update(|_, cx| model.read(cx).popups(cx)).keys,
         "? opens the Keys list"

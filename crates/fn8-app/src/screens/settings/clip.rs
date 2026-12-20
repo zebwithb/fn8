@@ -16,11 +16,11 @@ use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_ui::types::{ExportPrediction, ExportPredictionRequest, ExportTarget, GpuInfo};
 use fn8_view::budget::has_av1;
+use fn8_view::clip::{LENGTHS, PROFILES};
 use fn8_view::format::{clip_length, format as output_format, limit_mb, mbps};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{RowHelp, Section, row, row_with};
@@ -33,24 +33,6 @@ use crate::model::{AppModel, PartKind};
 use crate::shell::AppView;
 use crate::theme::{font, size, theme};
 
-/// The profiles (WP-E1): the value, the label and the tooltip of each segment.
-pub const PROFILES: [(EncodeProfile, &str, &str); 3] = [
-    (
-        EncodeProfile::Fluid,
-        "Fluid",
-        "AV1 at 60 fps, and long clips get a smaller picture.",
-    ),
-    (
-        EncodeProfile::Sharp,
-        "Sharp",
-        "AV1 with the largest picture, and long clips drop to 30 fps.",
-    ),
-    (
-        EncodeProfile::Classic,
-        "Classic",
-        "H.264 plays on every phone and PC.",
-    ),
-];
 /// The rows of `Resolution` (spec section 15.5).
 pub const RESOLUTIONS: [(Resolution, &str); 5] = [
     (Resolution::Auto, "Auto"),
@@ -59,8 +41,6 @@ pub const RESOLUTIONS: [(Resolution, &str); 5] = [
     (Resolution::P1440, "1440p"),
     (Resolution::P2160, "4K"),
 ];
-/// The choices of `Length` in seconds.
-pub const LENGTHS: [u32; 9] = [15, 30, 45, 60, 90, 120, 180, 240, 300];
 /// The choices of `Max FPS` with Advanced on.
 pub const FRAME_RATES: [u32; 5] = [30, 60, 120, 144, 240];
 /// The choices of `Audio bitrate` in kbps.
@@ -135,14 +115,20 @@ pub fn recorded(config: &Config, status: Option<&Status>, screen: (u32, u32)) ->
     let Some(status) = status else {
         return screen;
     };
-    let recording = matches!(
-        status.state,
-        RecorderState::Buffering | RecorderState::Saving
-    );
+    let recording = is_recording(status);
     match encoder_size(&status.encoder) {
         Some((width, height)) if recording && height < fixed.min(screen.1) => (width, height),
         _ => screen,
     }
+}
+
+/// The recorder fills its buffer (`Buffering` or `Saving`): the encoder line tells the size of
+/// the picture that it records.
+pub fn is_recording(status: &Status) -> bool {
+    matches!(
+        status.state,
+        RecorderState::Buffering | RecorderState::Saving
+    )
 }
 
 /// The first `<width>x<height> ` of an encoder line (`/(\d+)x(\d+) /`).
@@ -207,26 +193,12 @@ pub fn prediction_request(config: &Config, source: (u32, u32)) -> ExportPredicti
     }
 }
 
-// CCR 3: the tests cannot reach `ClipSection`; they read this count through `SaveSection`.
-/// The count of the predictions that Clip and Save started in this app: a hidden section starts
-/// none ([`super::SaveSection::predictions`]).
-#[derive(Default)]
-struct Predictions(u64);
-
-impl Global for Predictions {}
-
-/// The count of the predictions that Clip and Save started in this app.
-pub fn predictions(cx: &App) -> u64 {
-    cx.try_global::<Predictions>().map_or(0, |count| count.0)
-}
-
 /// The prediction of `request` on the background executor; `None` when it fails.
 pub fn predict(
     model: &Entity<AppModel>,
     request: ExportPredictionRequest,
     cx: &mut App,
 ) -> Task<Option<ExportPrediction>> {
-    cx.default_global::<Predictions>().0 += 1;
     // The backend reads the profile and the encode settings from the config file: the newest
     // config of the window is written first, or a change of `Profile` predicts for the old one.
     let flush = model.read(cx).config_flush();
@@ -244,12 +216,20 @@ pub fn asked(config: &Config, status: Option<&Status>, screen: (u32, u32)) -> As
     (request, config.clip.profile, encoder)
 }
 
-/// The values of the status that the section Clip shows: the state, the encoder line and the
-/// error (`Encoder`, `No AV1`, the output format). Another change draws nothing.
-type ClipStatus = Option<(RecorderState, String, Option<String>)>;
+/// The values of the status that the section Clip shows: whether it records (the output
+/// format), whether it is in an error, the encoder line and the error (`Encoder`, `No AV1`).
+/// Another change draws nothing: a save (`Buffering`, `Saving`, `Buffering`) changes none.
+type ClipStatus = Option<(bool, bool, String, Option<String>)>;
 
 fn clip_status(status: Option<&Status>) -> ClipStatus {
-    status.map(|s| (s.state, s.encoder.clone(), s.error.clone()))
+    status.map(|s| {
+        (
+            is_recording(s),
+            s.state == RecorderState::Error,
+            s.encoder.clone(),
+            s.error.clone(),
+        )
+    })
 }
 
 /// The status of the recorder, `None` while it is not read or the recorder does not run.
@@ -423,6 +403,8 @@ pub struct ClipSection {
     limit: Entity<NumberField>,
     bitrate: Entity<NumberField>,
     floor: Entity<NumberField>,
+    /// The count of the predictions that the section started (a test reads it).
+    predictions: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -440,6 +422,12 @@ fn limit_max(advanced: bool) -> f64 {
 pub type Asked = (ExportPredictionRequest, EncodeProfile, String);
 
 impl ClipSection {
+    /// The count of the predictions of the output format that the section started: a section
+    /// that does not show starts none (a test reads it).
+    pub fn predictions(&self) -> u64 {
+        self.predictions
+    }
+
     /// The spec of the field `Limit in MB`: whole MB from 1 to 50, or to 10,000 with Advanced.
     fn limit_spec(advanced: bool) -> NumberSpec {
         NumberSpec::new("Limit in MB", "MB")
@@ -493,6 +481,7 @@ impl ClipSection {
             return;
         }
         self.asked = Some(asked.clone());
+        self.predictions += 1;
         let task = predict(&self.model, asked.0.clone(), cx);
         cx.spawn(async move |this, cx| {
             let output = task.await;
@@ -544,7 +533,7 @@ fn restarting(model: &Entity<AppModel>, cx: &mut App, change: impl FnOnce(&mut C
 impl Section for ClipSection {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -604,12 +593,6 @@ impl Section for ClipSection {
                 this.sync(window, cx);
                 cx.notify();
             }),
-            super::save::on_leave_settings(&app, cx, |this: &mut Self, cx| {
-                if this.custom_limit {
-                    this.custom_limit = false;
-                    cx.notify();
-                }
-            }),
             cx.subscribe(&limit, |this, _, NumberFieldEvent::Changed(mb), cx| {
                 let bytes = (*mb).round() as u64 * 1_000_000;
                 this.write(cx, move |c| c.clip.limit_bytes = bytes);
@@ -623,7 +606,7 @@ impl Section for ClipSection {
                 this.write(cx, move |c| c.advanced.min_bits_per_pixel = Some(bpp));
             }),
         ];
-        let mut section = Self {
+        Self {
             model,
             custom_limit: false,
             gpus: None,
@@ -636,10 +619,9 @@ impl Section for ClipSection {
             limit,
             bitrate,
             floor,
+            predictions: 0,
             _subscriptions: subscriptions,
-        };
-        section.sync(window, cx);
-        section
+        }
     }
 
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -656,6 +638,14 @@ impl Section for ClipSection {
                 .is_some_and(|c| c.advanced.enabled);
             self.sync(window, cx);
             self.read_gpus(cx);
+            cx.notify();
+        }
+    }
+
+    fn left(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // `customLimit` lives in `Settings.svelte`: a leave of Settings clears it.
+        if self.custom_limit {
+            self.custom_limit = false;
             cx.notify();
         }
     }
