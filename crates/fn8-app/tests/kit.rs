@@ -2091,3 +2091,1114 @@ fn a_segment_has_a_help_glyph_that_is_its_own_tab_stop(cx: &mut TestAppContext) 
     keys(cx, "tab");
     assert_eq!(focused_name(cx).as_deref(), Some("Help: Sharp"));
 }
+
+// ---------- WP-GP17: the kit round after the screens ----------
+
+/// The controls and the options that the screen packages built as local solutions (each
+/// `// CCR` mark of a screen) and that WP-GP17 put into the kit.
+mod kit_round {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use fn8_app::icons::IconName;
+    use fn8_app::kit::bars::{METER_HEIGHT, METER_WIDTH, Meter};
+    use fn8_app::kit::findings::mark_kind;
+    use fn8_app::kit::{
+        BUSY_DESCRIPTION, Button, ButtonSize, COMPACT_HEIGHT, GridHandle, GridSection, Help,
+        IconButton, InfoBar, InputLook, Mark, MarkKind, MenuButton, MenuHandle, MenuItem,
+        PanelTabs, ScrollArea, Segment, Segmented, Select, Slider, TextInput, ThumbCache,
+        VirtualGrid,
+    };
+    use fn8_view::pc_check::LEVELS;
+    use gpui::{
+        AppContext as _, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+        MouseDownEvent, ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div,
+        px,
+    };
+    use serde_json::Value;
+
+    use gpui::Focusable as _;
+
+    use super::common::{self, calls, click, focused_name, keys, open, tree};
+
+    /// The nodes of the accessibility tree.
+    fn nodes(cx: &mut VisualTestContext) -> Vec<Value> {
+        let tree: Value = serde_json::from_str(&tree(cx)).expect("JSON");
+        tree["nodes"]
+            .as_object()
+            .map(|nodes| nodes.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The 1 node with `role` and `label`.
+    fn node(cx: &mut VisualTestContext, role: &str, label: &str) -> Value {
+        let found: Vec<Value> = nodes(cx)
+            .into_iter()
+            .filter(|node| {
+                node["aria"]["role"].as_str() == Some(role)
+                    && node["aria"]["label"].as_str() == Some(label)
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "1 {role} named {label}: {found:?}");
+        found[0].clone()
+    }
+
+    /// Draw the window again and let the tasks run.
+    fn redraw(cx: &mut VisualTestContext) {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+
+    /// The width and the height of the element `selector` in px.
+    fn size_of(cx: &mut VisualTestContext, selector: &'static str) -> (f32, f32) {
+        cx.run_until_parked();
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("no element {selector}"));
+        (f32::from(bounds.size.width), f32::from(bounds.size.height))
+    }
+
+    // ---------- 1. Button and IconButton ----------
+
+    #[gpui::test]
+    fn a_busy_button_keeps_its_focus_and_its_width_and_takes_no_click(cx: &mut TestAppContext) {
+        let count = Rc::new(Cell::new(0));
+        let busy = Rc::new(Cell::new(false));
+        let (clicks, running) = (Rc::clone(&count), Rc::clone(&busy));
+        let cx = open(cx, move |_, _| {
+            let clicks = Rc::clone(&clicks);
+            let busy = running.get();
+            div()
+                .flex()
+                .child(
+                    Button::new("pc-run", if busy { "Running" } else { "Run" })
+                        .aria("Run PC check")
+                        .busy(busy)
+                        .min_width(px(80.0))
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "pc-run").0,
+            80.0,
+            "the least width holds the short word"
+        );
+        keys(cx, "tab enter");
+        assert_eq!(count.get(), 1, "an idle button runs");
+        busy.set(true);
+        redraw(cx);
+        keys(cx, "enter space");
+        click(cx, "pc-run");
+        assert_eq!(count.get(), 1, "a busy button takes no click and no key");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Run PC check"),
+            "a busy button keeps its focus"
+        );
+        assert!(size_of(cx, "pc-run").0 >= 80.0);
+        let button = node(cx, "Button", "Run PC check");
+        assert_eq!(
+            button["aria"]["description"].as_str(),
+            Some(BUSY_DESCRIPTION),
+            "a screen reader hears the busy state: {button}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_state_button_fills_its_row_keeps_its_focus_and_takes_no_click(cx: &mut TestAppContext) {
+        let count = Rc::new(Cell::new(0));
+        let clicks = Rc::clone(&count);
+        let cx = open(cx, move |_, _| {
+            let clicks = Rc::clone(&clicks);
+            div()
+                .w(px(320.0))
+                .flex()
+                .child(
+                    Button::new("save", "42%")
+                        .size(ButtonSize::Large)
+                        .state()
+                        .icon(IconName::Play)
+                        .aria("Save: running, 42%")
+                        .extra(Meter::new("save-meter", "Save progress", 42))
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "save"),
+            (320.0, 36.0),
+            "a state fills its row at its size"
+        );
+        click(cx, "save");
+        keys(cx, "tab");
+        assert_eq!(focused_name(cx).as_deref(), Some("Save: running, 42%"));
+        keys(cx, "enter space");
+        assert_eq!(count.get(), 0, "a state takes no click and no key");
+    }
+
+    #[gpui::test]
+    fn compact_buttons_are_24_px_high_and_keep_their_hint(cx: &mut TestAppContext) {
+        let cx = open(cx, move |_, _| {
+            div()
+                .flex()
+                .items_start()
+                .child(Button::new("card-copy", "Copy").compact().hint("Ctrl+C"))
+                .child(
+                    Button::new("job-folder", "Folder")
+                        .size(ButtonSize::Small)
+                        .compact(),
+                )
+                .child(IconButton::new("job-cancel", IconName::Cross, "Cancel").compact())
+                .child(Button::new("plain", "Copy"))
+                .into_any_element()
+        });
+        assert_eq!(size_of(cx, "card-copy").1, COMPACT_HEIGHT);
+        assert_eq!(size_of(cx, "job-folder").1, COMPACT_HEIGHT);
+        assert_eq!(
+            size_of(cx, "job-cancel"),
+            (COMPACT_HEIGHT, COMPACT_HEIGHT),
+            "a compact icon button is 24 x 24 px"
+        );
+        assert_eq!(size_of(cx, "plain").1, 28.0, "the normal button stays");
+        assert!(tree(cx).contains("Ctrl+C"), "the hint stays");
+    }
+
+    #[gpui::test]
+    fn a_heading_button_is_data_at_most_60_percent_wide_and_runs_with_its_keys(
+        cx: &mut TestAppContext,
+    ) {
+        const TITLE: &str = "Ace on Ascent with a long title that does not fit in its row";
+        let count = Rc::new(Cell::new(0));
+        let clicks = Rc::clone(&count);
+        let cx = open(cx, move |_, _| {
+            let clicks = Rc::clone(&clicks);
+            div()
+                .w(px(500.0))
+                .flex()
+                .child(
+                    Button::new("editor-title", TITLE)
+                        .heading()
+                        .aria("Rename Ace")
+                        .title("Rename (F2)")
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .into_any_element()
+        });
+        assert!(
+            size_of(cx, "editor-title").0 <= 300.5,
+            "at most 60 % of a row of 500 px"
+        );
+        click(cx, "editor-title");
+        keys(cx, "tab");
+        assert_eq!(focused_name(cx).as_deref(), Some("Rename Ace"));
+        keys(cx, "enter space");
+        assert_eq!(count.get(), 3, "a click, Enter and Space run it");
+        let title = nodes(cx)
+            .into_iter()
+            .find(|node| node["aria"]["value"].as_str() == Some(TITLE))
+            .expect("the title");
+        assert_eq!(
+            title["aria"]["role_description"].as_str(),
+            Some(fn8_app::kit::DATA_ROLE),
+            "the title is data: the check of the words skips it"
+        );
+    }
+
+    // ---------- 2. Mark and the findings ----------
+
+    #[gpui::test]
+    fn a_mark_can_be_decorative_large_empty_or_dim(cx: &mut TestAppContext) {
+        let cx = open(cx, move |_, _| {
+            div()
+                .flex()
+                .items_start()
+                .child(
+                    Mark::new("level-none", MarkKind::Error)
+                        .empty(true)
+                        .decorative(),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "large".into())
+                        .child(Mark::new("size-mark", MarkKind::Ok).large()),
+                )
+                .child(Mark::new("job-mark", MarkKind::Cancelled).dim(true))
+                .into_any_element()
+        });
+        assert_eq!(
+            common::count_nodes(cx, "Image", Some("Error")),
+            0,
+            "a decorative mark has no node"
+        );
+        assert_eq!(common::count_nodes(cx, "Image", Some("Cancelled")), 1);
+        assert_eq!(size_of(cx, "large"), (28.0, 28.0), "a large mark is 28 px");
+        let kinds: Vec<MarkKind> = LEVELS.iter().map(mark_kind).collect();
+        assert_eq!(
+            kinds,
+            vec![MarkKind::Error, MarkKind::Warning, MarkKind::Info],
+            "the kit gives the mark of each level"
+        );
+    }
+
+    // ---------- 3. MenuButton ----------
+
+    /// The calls of a menu: the items that ran and each close (`true`: after an item).
+    type MenuLog = (common::Calls<&'static str>, common::Calls<bool>);
+
+    /// A `More` menu with the items `Rename` and `Hide` that tracks `handle`, after a button
+    /// `Before`.
+    fn tracked_menu<'a>(
+        cx: &'a mut TestAppContext,
+        handle: &MenuHandle,
+    ) -> (MenuLog, &'a mut VisualTestContext) {
+        let runs = calls::<&'static str>();
+        let closes = calls::<bool>();
+        let (run_log, close_log, handle) = (Rc::clone(&runs), Rc::clone(&closes), handle.clone());
+        let cx = open(cx, move |_, _| {
+            let (rename, hide) = (Rc::clone(&run_log), Rc::clone(&run_log));
+            let close_log = Rc::clone(&close_log);
+            div()
+                .flex()
+                .gap(px(8.0))
+                .child(Button::new("before", "Before"))
+                .child(
+                    MenuButton::new(
+                        "speaker",
+                        "More",
+                        vec![
+                            Some(MenuItem::new("Rename", move |_, _| {
+                                rename.borrow_mut().push("rename")
+                            })),
+                            Some(MenuItem::new("Hide", move |_, _| {
+                                hide.borrow_mut().push("hide")
+                            })),
+                        ],
+                    )
+                    .menu_name("Speaker 2: Mira")
+                    .track(&handle)
+                    .on_close(move |ran, _, _| close_log.borrow_mut().push(ran)),
+                )
+                .into_any_element()
+        });
+        cx.run_until_parked();
+        ((runs, closes), cx)
+    }
+
+    /// Open the menu of `handle` from code, as a key of a screen does.
+    fn open_from_code(cx: &mut VisualTestContext, handle: &MenuHandle) {
+        let handle = handle.clone();
+        cx.update(|window, cx| handle.open(window, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_menu_handle_opens_the_menu_from_code_and_the_menu_tells_each_close(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = cx.update(MenuHandle::new);
+        let ((runs, closes), cx) = tracked_menu(cx, &handle);
+        let is_open = |cx: &mut VisualTestContext| cx.update(|_, cx| handle.is_open(cx));
+        open_from_code(cx, &handle);
+        assert!(is_open(cx), "the handle opened the menu");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Speaker 2: Mira"),
+            "the menu has the focus"
+        );
+        keys(cx, "down enter");
+        assert_eq!(*runs.borrow(), vec!["hide"]);
+        assert_eq!(*closes.borrow(), vec![true], "an item ran");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("More"),
+            "back on the opener"
+        );
+        open_from_code(cx, &handle);
+        keys(cx, "escape");
+        open_from_code(cx, &handle);
+        keys(cx, "tab");
+        assert_eq!(*closes.borrow(), vec![true, false, false], "Esc and Tab");
+        open_from_code(cx, &handle);
+        click(cx, "before");
+        assert_eq!(
+            *closes.borrow(),
+            vec![true, false, false, false],
+            "a press outside"
+        );
+        assert!(!is_open(cx));
+        open_from_code(cx, &handle);
+        let code = handle.clone();
+        cx.update(|window, cx| code.close(window, cx));
+        cx.run_until_parked();
+        assert!(!is_open(cx), "a close from code");
+        assert_eq!(closes.borrow().len(), 4, "a close from code calls nothing");
+        // The opener: a click opens and closes the menu.
+        click(cx, "speaker-button");
+        assert!(is_open(cx));
+        click(cx, "speaker-button");
+        assert!(!is_open(cx));
+        assert!(
+            !*closes.borrow().last().expect("a close"),
+            "a click on the opener"
+        );
+    }
+
+    /// A view that draws a menu of a handle of the screen.
+    struct MenuHost {
+        handle: MenuHandle,
+    }
+
+    impl gpui::Render for MenuHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            MenuButton::new(
+                "cached",
+                "More",
+                vec![Some(MenuItem::new("Rename", |_, _| {}))],
+            )
+            .track(&self.handle)
+        }
+    }
+
+    /// A screen is a cached view: a menu that code opens draws in it with no notify of the
+    /// screen (the handle is no keyed state of the view).
+    #[gpui::test]
+    fn a_menu_opened_from_code_draws_in_a_cached_view(cx: &mut TestAppContext) {
+        let handle = cx.update(MenuHandle::new);
+        let host = cx.new(|_| MenuHost {
+            handle: handle.clone(),
+        });
+        let cx = open(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(
+                    gpui::AnyView::from(host.clone())
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                .into_any_element()
+        });
+        cx.run_until_parked();
+        open_from_code(cx, &handle);
+        assert!(
+            cx.debug_bounds("cached-menu-item-0").is_some(),
+            "the cached view drew the open menu"
+        );
+        let code = handle.clone();
+        cx.update(|window, cx| code.close(window, cx));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("cached-menu-item-0").is_none(),
+            "and drew it closed"
+        );
+    }
+
+    /// The speaker menu of the editor (`screens/editor/subtitles.rs`) with the wrapper
+    /// `OpenMenu`: the screen holds the open state as a generation; `Merge into` opens it again.
+    struct OpenHost {
+        generation: u64,
+        open: bool,
+        merging: bool,
+    }
+
+    impl gpui::Render for OpenHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let (merge, toggle) = (cx.entity(), cx.entity());
+            let items = if self.merging {
+                vec![Some(MenuItem::new("Speaker 1", |_, _| {}))]
+            } else {
+                vec![
+                    Some(MenuItem::new("Rename", |_, _| {})),
+                    None,
+                    Some(MenuItem::new("Merge into", move |_, cx| {
+                        merge.update(cx, |host, cx| {
+                            host.merging = true;
+                            host.generation += 1;
+                            cx.notify();
+                        });
+                    })),
+                ]
+            };
+            fn8_app::kit::wheel::OpenMenu::new(
+                "speaker-more",
+                "More",
+                if self.merging {
+                    "Merge into"
+                } else {
+                    "Speaker 2: Mira"
+                },
+                items,
+                self.open.then_some(self.generation),
+                move |opening, _, cx| {
+                    toggle.update(cx, |host, cx| {
+                        host.open = opening;
+                        if opening {
+                            host.generation += 1;
+                        } else {
+                            host.merging = false;
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_open_menu_wrapper_opens_its_second_menu_with_the_focus(cx: &mut TestAppContext) {
+        let host = cx.new(|_| OpenHost {
+            generation: 0,
+            open: false,
+            merging: false,
+        });
+        let cx = open(cx, move |_, _| div().child(host.clone()).into_any_element());
+        click(cx, "speaker-more-button");
+        assert_eq!(focused_name(cx).as_deref(), Some("Speaker 2: Mira"));
+        keys(cx, "end enter");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Merge into"),
+            "the second menu has the focus"
+        );
+        keys(cx, "escape");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("More"),
+            "back on the opener"
+        );
+    }
+
+    #[gpui::test]
+    fn a_menu_opened_from_code_with_motion_on_takes_a_click_after_its_shutter(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = cx.update(MenuHandle::new);
+        let ((runs, closes), cx) = tracked_menu(cx, &handle);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        open_from_code(cx, &handle);
+        // The shutter of 130 ms: the test advances the clock before it clicks an item.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        redraw(cx);
+        click(cx, "speaker-menu-item-0");
+        assert_eq!(*runs.borrow(), vec!["rename"]);
+        assert_eq!(*closes.borrow(), vec![true]);
+    }
+
+    #[gpui::test]
+    fn an_item_that_opens_the_menu_again_shows_the_new_items_and_no_close(cx: &mut TestAppContext) {
+        let handle = cx.update(MenuHandle::new);
+        let merging = Rc::new(Cell::new(false));
+        let closes = calls::<bool>();
+        let merged = calls::<&'static str>();
+        let (menu, close_log, merge_log, merge) = (
+            handle.clone(),
+            Rc::clone(&closes),
+            Rc::clone(&merged),
+            Rc::clone(&merging),
+        );
+        let cx = open(cx, move |_, _| {
+            let close_log = Rc::clone(&close_log);
+            let items = if merge.get() {
+                let (one, three) = (Rc::clone(&merge_log), Rc::clone(&merge_log));
+                vec![
+                    Some(MenuItem::new("Speaker 1", move |_, _| {
+                        one.borrow_mut().push("1")
+                    })),
+                    Some(MenuItem::new("Speaker 3", move |_, _| {
+                        three.borrow_mut().push("3")
+                    })),
+                ]
+            } else {
+                let (reopen, flag) = (menu.clone(), Rc::clone(&merge));
+                vec![
+                    Some(MenuItem::new("Rename", |_, _| {})),
+                    Some(MenuItem::new("Hide", |_, _| {})),
+                    None,
+                    Some(MenuItem::new("Merge into", move |window, cx| {
+                        flag.set(true);
+                        reopen.open(window, cx);
+                    })),
+                ]
+            };
+            MenuButton::new("speaker-more", "More", items)
+                .menu_name(if merge.get() {
+                    "Merge into"
+                } else {
+                    "Speaker 2: Mira"
+                })
+                .end()
+                .track(&menu)
+                .on_close(move |ran, _, _| close_log.borrow_mut().push(ran))
+                .into_any_element()
+        });
+        click(cx, "speaker-more-button");
+        assert_eq!(common::count_nodes(cx, "Menu", Some("Speaker 2: Mira")), 1);
+        click(cx, "speaker-more-menu-item-3");
+        assert_eq!(
+            common::count_nodes(cx, "Menu", Some("Merge into")),
+            1,
+            "the new menu in its place"
+        );
+        assert!(
+            closes.borrow().is_empty(),
+            "an item that opens again closes nothing"
+        );
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Merge into"),
+            "the new menu has the focus"
+        );
+        keys(cx, "down enter");
+        assert_eq!(*merged.borrow(), vec!["3"]);
+        assert_eq!(*closes.borrow(), vec![true]);
+    }
+
+    #[gpui::test]
+    fn a_word_button_opens_a_menu_after_the_screen_read_its_items(cx: &mut TestAppContext) {
+        let handle = cx.update(MenuHandle::new);
+        let asked = Rc::new(Cell::new(0));
+        let runs = calls::<&'static str>();
+        let (menu, ask, run_log) = (handle.clone(), Rc::clone(&asked), Rc::clone(&runs));
+        let cx = open(cx, move |_, _| {
+            let (ask, run_log) = (Rc::clone(&ask), Rc::clone(&run_log));
+            div()
+                .flex()
+                .child(
+                    MenuButton::new(
+                        "add",
+                        "Add game",
+                        vec![Some(
+                            MenuItem::new("Valorant.exe", move |_, _| {
+                                run_log.borrow_mut().push("valorant")
+                            })
+                            .detail("Riot Games")
+                            .title("C:/Games/Riot Games/Valorant.exe"),
+                        )],
+                    )
+                    .word(
+                        Button::new("add-game", "Add game")
+                            .icon(IconName::Plus)
+                            .hint("A"),
+                    )
+                    .track(&menu)
+                    .open_with(move |_, _| ask.set(ask.get() + 1)),
+                )
+                .child(
+                    MenuButton::new("card-more", "More", Vec::new())
+                        .cell()
+                        .tab_stop(false),
+                )
+                .child(Button::new("after", "After"))
+                .into_any_element()
+        });
+        click(cx, "add-game");
+        assert_eq!(asked.get(), 1, "the screen reads the items first");
+        assert!(!cx.update(|_, cx| handle.is_open(cx)), "no menu yet");
+        open_from_code(cx, &handle);
+        let opener = node(cx, "Button", "Add game");
+        assert_eq!(opener["aria"]["expanded"].as_bool(), Some(true), "{opener}");
+        click(cx, "add-menu-item-0");
+        assert_eq!(*runs.borrow(), vec!["valorant"]);
+        assert_eq!(focused_name(cx).as_deref(), Some("Add game"));
+        keys(cx, "tab");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("After"),
+            "the cell opener with no Tab stop is skipped"
+        );
+        assert_eq!(
+            size_of(cx, "card-more-button"),
+            (22.0, 22.0),
+            "the cell look is 22 px"
+        );
+    }
+
+    // ---------- 4. Segmented ----------
+
+    #[gpui::test]
+    fn a_block_segmented_control_fills_its_row_with_equal_cells(cx: &mut TestAppContext) {
+        let value = Rc::new(Cell::new(0u8));
+        let shown = Rc::clone(&value);
+        let cx = open(cx, move |_, _| {
+            let set = Rc::clone(&shown);
+            div()
+                .w(px(300.0))
+                .flex()
+                .flex_col()
+                .child(
+                    Segmented::new(
+                        "size-mode",
+                        "Size",
+                        vec![
+                            Segment::new(0u8, "Limit"),
+                            Segment::new(1u8, "Bitrate"),
+                            Segment::new(2u8, "Quality"),
+                        ],
+                        Some(shown.get()),
+                    )
+                    .block()
+                    .on_change(move |mode, _, _| set.set(*mode)),
+                )
+                .into_any_element()
+        });
+        let widths: Vec<f32> = [
+            "size-mode-segment-0",
+            "size-mode-segment-1",
+            "size-mode-segment-2",
+        ]
+        .into_iter()
+        .map(|cell| size_of(cx, cell).0)
+        .collect();
+        let total: f32 = widths.iter().sum();
+        assert!(
+            (total - 302.0).abs() < 1.5,
+            "the cells fill 300 px with their overlap of 1 px: {widths:?}"
+        );
+        assert!(
+            widths.iter().all(|w| (w - widths[0]).abs() < 1.0),
+            "equal cells: {widths:?}"
+        );
+        keys(cx, "tab right");
+        assert_eq!(value.get(), 1, "the arrows still change the value");
+    }
+
+    // ---------- 5. The text input ----------
+
+    #[gpui::test]
+    fn a_heading_and_a_caption_input_have_their_size_and_take_the_kit_actions(
+        cx: &mut TestAppContext,
+    ) {
+        let (heading, caption) = cx.update(|cx| {
+            let heading = cx.new(|cx| {
+                let mut input = TextInput::new("Clip title", cx);
+                input.set_text("Ace on Ascent", cx);
+                input.set_look(InputLook::Heading, cx);
+                input
+            });
+            let caption = cx.new(|cx| {
+                let mut input = TextInput::new("Color as a hex value", cx);
+                input.set_text("#FF0080", cx);
+                input.set_look(InputLook::Caption, cx);
+                input
+            });
+            (heading, caption)
+        });
+        let (row_heading, row_caption) = (heading.clone(), caption.clone());
+        let cx = open(cx, move |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .debug_selector(|| "heading-row".into())
+                        .w(px(500.0))
+                        .flex()
+                        .child(row_heading.clone()),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "hex".into())
+                        .w(px(64.0))
+                        .child(row_caption.clone()),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "heading-row").1,
+            28.0,
+            "a heading input is 28 px"
+        );
+        assert_eq!(size_of(cx, "hex").1, 28.0, "a caption input is 28 px");
+        let focus = heading.read_with(cx, |input, cx| input.focus_handle(cx));
+        cx.update(|window, cx| window.focus(&focus, cx));
+        keys(cx, "end");
+        cx.dispatch_action(fn8_app::kit::Backspace);
+        cx.run_until_parked();
+        assert_eq!(
+            heading.read_with(cx, |input, _| input.text().to_string()),
+            "Ace on Ascen",
+            "kit::Backspace is the action of the input"
+        );
+        let _ = caption;
+    }
+
+    #[gpui::test]
+    fn a_heading_input_takes_60_percent_of_its_row(cx: &mut TestAppContext) {
+        let heading = cx.update(|cx| {
+            cx.new(|cx| {
+                let mut input = TextInput::new("Clip title", cx);
+                input.set_look(InputLook::Heading, cx);
+                input
+            })
+        });
+        let cx = open(cx, move |_, _| {
+            div()
+                .w(px(500.0))
+                .flex()
+                .child(heading.clone())
+                .child(div().debug_selector(|| "rest".into()).flex_1().h(px(10.0)))
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "rest").0,
+            200.0,
+            "the input takes 300 of 500 px"
+        );
+    }
+
+    // ---------- 6. Focus handles from outside, the inert help glyph ----------
+
+    #[gpui::test]
+    fn a_select_takes_its_focus_from_the_screen_and_gets_it_back_after_its_menu(
+        cx: &mut TestAppContext,
+    ) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let handle = focus.clone();
+        let cx = open(cx, move |_, _| {
+            Select::new(
+                "length",
+                "Length",
+                vec![(30u32, "30 s".into()), (60, "1 min".into())],
+                30,
+            )
+            .with_focus(handle.clone())
+            .into_any_element()
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Length"),
+            "the screen focuses it"
+        );
+        keys(cx, "down");
+        assert_eq!(common::count_nodes(cx, "Menu", Some("Length")), 1);
+        keys(cx, "escape");
+        assert!(
+            cx.update(|window, _| focus.is_focused(window)),
+            "the menu gives the focus back to the handle of the screen"
+        );
+    }
+
+    #[gpui::test]
+    fn an_inert_help_glyph_has_no_tab_stop_and_no_tip(cx: &mut TestAppContext) {
+        let cx = open(cx, move |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    Help::new("waiting-help", "Waiting", "The export waits for the game.")
+                        .inert(true),
+                )
+                .child(
+                    InfoBar::new("queue-waiting", MarkKind::Info, "Waiting")
+                        .tip("The export waits for the game.")
+                        .inert(true),
+                )
+                .child(Button::new("after", "After"))
+                .into_any_element()
+        });
+        keys(cx, "tab");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("After"),
+            "Tab skips both glyphs"
+        );
+        let glyph = common::center(cx, "waiting-help");
+        cx.simulate_mouse_move(glyph, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            common::count_nodes(cx, "Tooltip", None),
+            0,
+            "no tip on hover"
+        );
+        assert_eq!(common::count_nodes(cx, "Button", Some("Help: Waiting")), 0);
+    }
+
+    // ---------- 7. Panel tabs ----------
+
+    #[gpui::test]
+    fn panel_tabs_choose_with_a_click_enter_and_space_and_leave_the_arrows_to_the_screen(
+        cx: &mut TestAppContext,
+    ) {
+        let chosen = calls::<u8>();
+        let arrows = calls::<String>();
+        let selected = Rc::new(Cell::new(0u8));
+        let (log, screen_keys, value) =
+            (Rc::clone(&chosen), Rc::clone(&arrows), Rc::clone(&selected));
+        let cx = open(cx, move |_, _| {
+            let (log, value_set, screen_keys) =
+                (Rc::clone(&log), Rc::clone(&value), Rc::clone(&screen_keys));
+            div()
+                .id("screen")
+                .w(px(320.0))
+                .on_key_down(move |event, _, _| {
+                    screen_keys.borrow_mut().push(event.keystroke.key.clone());
+                })
+                .child(
+                    PanelTabs::new(
+                        "panel-tabs",
+                        "Panel",
+                        vec![
+                            (0u8, "Export".into(), "Export (U)".into()),
+                            (1u8, "Subtitles".into(), "Subtitles (U)".into()),
+                        ],
+                        value.get(),
+                    )
+                    .on_select(move |tab, _, _| {
+                        log.borrow_mut().push(*tab);
+                        value_set.set(*tab);
+                    }),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "panel-tabs-tab-0").1,
+            27.0,
+            "28 px with the line below"
+        );
+        assert_eq!(common::count_nodes(cx, "TabList", Some("Panel")), 1);
+        keys(cx, "tab");
+        assert_eq!(focused_name(cx).as_deref(), Some("Export"));
+        keys(cx, "tab");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Subtitles"),
+            "each tab is a Tab stop"
+        );
+        keys(cx, "enter");
+        keys(cx, "right left");
+        assert_eq!(*chosen.borrow(), vec![1], "Enter chose; the arrows did not");
+        let screen = arrows.borrow();
+        assert!(
+            screen.iter().any(|key| key == "right") && screen.iter().any(|key| key == "left"),
+            "Left and Right reach the screen: {screen:?}"
+        );
+        drop(screen);
+        keys(cx, "shift-tab space");
+        click(cx, "panel-tabs-tab-1");
+        assert_eq!(*chosen.borrow(), vec![1, 0, 1], "Space and a click choose");
+        let tab = node(cx, "Tab", "Subtitles");
+        assert_eq!(tab["aria"]["selected"].as_bool(), Some(true), "{tab}");
+    }
+
+    // ---------- 8. The gain slider ----------
+
+    #[gpui::test]
+    fn a_gain_slider_steps_in_db_and_a_double_click_sets_0_db(cx: &mut TestAppContext) {
+        let value = Rc::new(Cell::new(-6i8));
+        let shown = Rc::clone(&value);
+        let cx = open(cx, move |_, _| {
+            let set = Rc::clone(&shown);
+            div()
+                .w(px(200.0))
+                .flex()
+                .child(
+                    Slider::gain("lane-gain-1", "Game volume", shown.get())
+                        .on_gain(move |db, _, _| set.set(*db)),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            size_of(cx, "lane-gain-1"),
+            (200.0, 20.0),
+            "it fills its row"
+        );
+        // The screen draws the new value after each change (a commit of the edits).
+        let step = |cx: &mut VisualTestContext, key: &str| {
+            keys(cx, key);
+            redraw(cx);
+        };
+        step(cx, "tab");
+        step(cx, "right");
+        assert_eq!(value.get(), -5);
+        step(cx, "pageup");
+        assert_eq!(value.get(), 1, "Page Up: 6 dB");
+        step(cx, "end");
+        assert_eq!(value.get(), 12);
+        step(cx, "home");
+        assert_eq!(value.get(), -24);
+        let slider = node(cx, "Slider", "Game volume");
+        assert_eq!(slider["aria"]["min_numeric_value"].as_f64(), Some(-24.0));
+        assert_eq!(slider["aria"]["max_numeric_value"].as_f64(), Some(12.0));
+        let at = common::center(cx, "lane-gain-1");
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(value.get(), 0, "a double click sets 0 dB");
+    }
+
+    // ---------- 9. The scroll area with a bar only while it scrolls ----------
+
+    #[gpui::test]
+    fn a_scroll_area_shows_its_bar_only_while_its_content_scrolls(cx: &mut TestAppContext) {
+        let height = Rc::new(Cell::new(100.0f32));
+        let drawn = Rc::new(Cell::new(0usize));
+        let (content, count) = (Rc::clone(&height), Rc::clone(&drawn));
+        let cx = open(cx, move |_, _| {
+            count.set(count.get() + 1);
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div().w(px(300.0)).h(px(200.0)).flex().flex_col().child(
+                        ScrollArea::new("export-scroll")
+                            .bar_when_scrolls("Export")
+                            .child(
+                                div()
+                                    .debug_selector(|| "content".into())
+                                    .flex()
+                                    .flex_col()
+                                    .h(px(content.get()))
+                                    .child(Button::new("inside", "Inside")),
+                            ),
+                    ),
+                )
+                .child(Button::new("after", "After"))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        assert_eq!(
+            size_of(cx, "content").0,
+            300.0,
+            "no bar: the content is 300 px wide"
+        );
+        keys(cx, "tab");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Inside"),
+            "no Tab stop on the area"
+        );
+        // The content grows over its box: the area draws again once, with its bar.
+        height.set(400.0);
+        let before = drawn.get();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(
+            drawn.get(),
+            before + 2,
+            "the refresh, then 1 draw for the bar"
+        );
+        assert_eq!(size_of(cx, "content").0, 290.0, "the bar takes 10 px");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Inside"),
+            "the control inside keeps its state (1 element path)"
+        );
+        keys(cx, "shift-tab");
+        assert_eq!(
+            focused_name(cx).as_deref(),
+            Some("Export"),
+            "the area is a Tab stop with its name while it scrolls"
+        );
+        // Idle: no frame in 10 s.
+        let idle = drawn.get();
+        for _ in 0..10 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        assert_eq!(drawn.get(), idle, "0 draws in 10 s with no input");
+        // The content fits again: the bar goes.
+        height.set(100.0);
+        redraw(cx);
+        assert_eq!(size_of(cx, "content").0, 300.0);
+    }
+
+    // ---------- 10. The page scroll of the grid ----------
+
+    #[gpui::test]
+    fn a_grid_scrolls_by_a_page(cx: &mut TestAppContext) {
+        let model = common::model(cx, std::sync::Arc::new(fn8_ui::MockBackend::new()));
+        let cache = cx.update(|cx| ThumbCache::new(24, &model, cx));
+        let grid = GridHandle::new();
+        let drawn: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let (handle, cards) = (grid.clone(), Rc::clone(&drawn));
+        let cx = open(cx, move |_, _| {
+            let cards = Rc::clone(&cards);
+            div()
+                .w(px(1000.0))
+                .h(px(600.0))
+                .flex()
+                .child(
+                    VirtualGrid::new(
+                        "grid",
+                        vec![GridSection::plain(200)],
+                        cache.clone(),
+                        move |index, _, _| {
+                            cards.borrow_mut().push(index);
+                            div().size_full().into_any_element()
+                        },
+                    )
+                    .card_extra(40.0)
+                    .track(&handle),
+                )
+                .into_any_element()
+        });
+        let first_drawn = |cx: &mut VisualTestContext| {
+            drawn.borrow_mut().clear();
+            redraw(cx);
+            drawn.borrow().iter().copied().min().unwrap_or(0)
+        };
+        assert_eq!(first_drawn(cx), 0);
+        assert!(
+            !grid.scroll_page(false),
+            "at the top, Page Up does not move"
+        );
+        assert!(grid.scroll_page(true), "Page Down moves");
+        let after_page = first_drawn(cx);
+        assert!(
+            after_page > 0,
+            "the first cards left the view: {after_page}"
+        );
+        assert!(grid.scroll_page(false));
+        assert_eq!(first_drawn(cx), 0, "Page Up goes back to the top");
+        while grid.scroll_page(true) {
+            redraw(cx);
+        }
+        assert!(
+            !grid.scroll_page(true),
+            "at the end, Page Down does not move"
+        );
+        assert!(first_drawn(cx) > after_page);
+    }
+
+    // ---------- 11. The meter ----------
+
+    #[gpui::test]
+    fn a_meter_is_a_progress_bar_of_56_by_8_px(cx: &mut TestAppContext) {
+        let cx = open(cx, move |_, _| {
+            div()
+                .flex()
+                .items_start()
+                .child(div().debug_selector(|| "meter".into()).child(Meter::new(
+                    "queue-meter",
+                    "Export progress",
+                    42u32,
+                )))
+                .into_any_element()
+        });
+        assert_eq!(size_of(cx, "meter"), (METER_WIDTH, METER_HEIGHT));
+        let meter = node(cx, "ProgressIndicator", "Export progress");
+        assert_eq!(
+            meter["aria"]["numeric_value"].as_f64(),
+            Some(42.0),
+            "{meter}"
+        );
+        assert_eq!(meter["aria"]["max_numeric_value"].as_f64(), Some(100.0));
+    }
+}

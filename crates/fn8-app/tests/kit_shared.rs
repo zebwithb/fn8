@@ -1344,27 +1344,67 @@ fn the_kit_tab_with_the_shared_groups_ends_idle(cx: &mut TestAppContext) {
     assert_eq!(drawn(cx), idle, "0 frames in 10 s with no input");
 }
 
+/// The live samples of the kit round WP-GP17 in the gallery react with motion on and end
+/// idle: the busy `Export` for 2 s, the menu whose item `Merge into` opens it again.
+#[gpui::test]
+fn the_samples_of_the_kit_round_react_and_end_idle(cx: &mut TestAppContext) {
+    let (_, gallery, cx) = kit(cx);
+    reveal(cx, &gallery, "k17-export");
+    click(cx, "k17-export");
+    let busy = node(cx, "Button", "Export logs");
+    assert_eq!(
+        busy["aria"]["description"].as_str(),
+        Some(fn8_app::kit::BUSY_DESCRIPTION),
+        "{busy}"
+    );
+    wait(cx, 2_100);
+    let idle = node(cx, "Button", "Export logs");
+    assert!(
+        idle["aria"]["description"].is_null(),
+        "busy for 2 s: {idle}"
+    );
+    reveal(cx, &gallery, "k17-speaker-more-button");
+    click(cx, "k17-speaker-more-button");
+    // The shutter of the menu: an item takes a click after it.
+    wait(cx, 300);
+    click(cx, "k17-speaker-more-menu-item-3");
+    wait(cx, 300);
+    assert_eq!(
+        find(cx, "Menu", Some("Merge into")).len(),
+        1,
+        "the new items"
+    );
+    keys(cx, "escape");
+    wait(cx, 300);
+    assert_eq!(find(cx, "Menu", None).len(), 0, "the menu closed");
+    wait(cx, 9_000);
+    assert_eq!(frames_asked(cx), 0, "an idle Kit tab asks for no frame");
+}
+
 /// The GPU pictures scroll up from the end of the gallery by [`SHARED_GROUPS_MAX`] at most:
-/// the shared groups and the grid after them must fit.
+/// the shared groups, the groups of the kit round WP-GP17 and the grid after them must fit.
 #[gpui::test]
 fn the_shared_groups_fit_in_the_pictures_of_the_gpu_run(cx: &mut TestAppContext) {
     let (_, gallery, cx) = kit(cx);
-    reveal(cx, &gallery, "k-step");
-    let first = cx.debug_bounds("k-step").expect("the first shared group");
-    let scroll = gallery.read_with(cx, |gallery, _| gallery.scroll().clone());
-    let content_bottom = scroll.bounds().origin.y
-        + scroll.offset().y
-        + scroll.max_offset().y
-        + scroll.bounds().size.height;
-    let from_end = f32::from(content_bottom - first.origin.y);
-    assert!(
-        from_end < SHARED_GROUPS_MAX,
-        "the shared groups start {from_end} px above the end"
-    );
+    for first in ["k-step", "k17-export"] {
+        reveal(cx, &gallery, first);
+        let bounds = cx.debug_bounds(first).expect("the first sample of a group");
+        let scroll = gallery.read_with(cx, |gallery, _| gallery.scroll().clone());
+        let content_bottom = scroll.bounds().origin.y
+            + scroll.offset().y
+            + scroll.max_offset().y
+            + scroll.bounds().size.height;
+        let from_end = f32::from(content_bottom - bounds.origin.y);
+        assert!(
+            from_end < SHARED_GROUPS_MAX,
+            "{first} is {from_end} px above the end"
+        );
+    }
 }
 
-/// The distance from the end of the gallery that the GPU pictures cover.
-const SHARED_GROUPS_MAX: f32 = 3_000.0;
+/// The distance from the end of the gallery that the GPU pictures cover: the shared groups
+/// of WP-GP0K and the groups of the kit round WP-GP17.
+const SHARED_GROUPS_MAX: f32 = 6_500.0;
 
 // ---------- The GPU: pictures and the idle window (hidden windows, `--ignored`) ----------
 
