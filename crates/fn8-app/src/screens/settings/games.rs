@@ -1727,11 +1727,13 @@ impl GamesSection {
             self.asked_height = false;
         }
         // A new size of the window (a maximize): the list gets its new height in this frame,
-        // so the next frame builds the rows that now fit.
+        // so the index draws again after it and builds the rows that now fit. A notify in a
+        // draw is lost, so it comes after this frame (the pattern of `kit/scroll.rs`).
         let viewport = window.viewport_size();
         if viewport != self.viewport {
             self.viewport = viewport;
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            let view = cx.entity_id();
+            cx.defer(move |cx| cx.notify(view));
         }
         let (first, last) = self.window_of(total);
         // A `More` menu is drawn in its row: a row that left the view closes it, so `Add game`
