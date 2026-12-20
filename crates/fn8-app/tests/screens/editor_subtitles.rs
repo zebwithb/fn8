@@ -515,9 +515,11 @@ fn start_gives_the_lines_of_the_stored_transcript(cx: &mut TestAppContext) {
         .expect("the transcript");
     common::click(app.cx, "sub-start");
     assert_eq!(
-        edits(app.cx, &state)
-            .subtitles
-            .map(|s| s.lines.iter().map(SubtitleLine::text).collect::<Vec<_>>()),
+        edits(app.cx, &state).subtitles.map(|s| s
+            .lines
+            .iter()
+            .map(SubtitleLine::text)
+            .collect::<Vec<_>>()),
         Some(sample().lines.iter().map(SubtitleLine::text).collect()),
         "the reply gives the lines"
     );
@@ -531,7 +533,8 @@ fn cancel_of_the_tab_cancels_the_job_of_the_clip(cx: &mut TestAppContext) {
     real_size(app.cx);
     let (model, state) = (app.model.clone(), app.state.clone());
     // A game records and `Wait for game` is on: the job of the queue waits.
-    app.mock.set_subtitle_model(ModelState::Ready { disk_bytes: 1 });
+    app.mock
+        .set_subtitle_model(ModelState::Ready { disk_bytes: 1 });
     app.cx.update(|_, cx| {
         model.update(cx, |m, cx| {
             m.update_config(|c| c.ui.wait_for_game = true, cx);
@@ -950,8 +953,16 @@ fn a_store_that_comes_while_a_job_writes_its_lines_waits(cx: &mut TestAppContext
         "the lines of the job"
     );
     assert_eq!(shown.start_ms, 1_000, "the edit of the user stays");
-    let stored = app.mock.clip_edits(&path).expect("the read").expect("stored");
-    assert_eq!(stored.subtitles.as_ref(), Some(&lines), "stored after the hold");
+    let stored = app
+        .mock
+        .clip_edits(&path)
+        .expect("the read")
+        .expect("stored");
+    assert_eq!(
+        stored.subtitles.as_ref(),
+        Some(&lines),
+        "stored after the hold"
+    );
     assert_eq!(stored.start_ms, 1_000);
     assert!(
         state.read_with(app.cx, |s, _| s.transcript().is_some()),
@@ -1076,8 +1087,13 @@ fn undo_of_a_split_of_the_last_line_shows_the_lines_of_after_the_undo(cx: &mut T
         state.update(cx, |state, cx| {
             let mut next = state.edits().cloned().expect("the edits");
             if let Some(s) = next.subtitles.as_mut() {
-                s.lines
-                    .push(line(10_000, 12_000, &["go", "go", "now"], VoiceTrack::Mic, 1));
+                s.lines.push(line(
+                    10_000,
+                    12_000,
+                    &["go", "go", "now"],
+                    VoiceTrack::Mic,
+                    1,
+                ));
             }
             state.commit(Some(next), None, cx);
             state.select(Selection::Line(5), cx);
@@ -1119,7 +1135,11 @@ fn a_click_selects_a_double_click_types_and_a_drag_moves(cx: &mut TestAppContext
     assert_eq!(selection(app.cx, &state), Selection::Line(1));
     // The arrow keys move the position in steps of 1%.
     common::keys(app.cx, "left");
-    assert_eq!(position(app.cx, &state), (0.5, 0.92), "snapped to the center");
+    assert_eq!(
+        position(app.cx, &state),
+        (0.5, 0.92),
+        "snapped to the center"
+    );
     common::keys(app.cx, "up");
     assert_eq!(position(app.cx, &state), (0.5, 0.91));
     // A drag with the button down moves both slots with the pointer.
@@ -1190,7 +1210,11 @@ fn a_move_with_the_button_up_ends_the_drag_of_the_block(cx: &mut TestAppContext)
             modifiers: Modifiers::none(),
         });
     }
-    assert_eq!(position(app.cx, &state), before, "the pointer moves nothing");
+    assert_eq!(
+        position(app.cx, &state),
+        before,
+        "the pointer moves nothing"
+    );
 }
 
 #[gpui::test]
@@ -1209,9 +1233,7 @@ fn space_and_enter_on_the_block_act_as_in_the_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_typing_of_a_line_changes_its_words_splits_at_the_caret_and_ends(
-    cx: &mut TestAppContext,
-) {
+fn the_typing_of_a_line_changes_its_words_splits_at_the_caret_and_ends(cx: &mut TestAppContext) {
     let app = subtitled(cx);
     let state = app.state.clone();
     app.cx.update(|_, cx| {
@@ -1231,7 +1253,10 @@ fn the_typing_of_a_line_changes_its_words_splits_at_the_caret_and_ends(
     assert_eq!(words(app.cx, &state, 1), "he is");
     assert_eq!(words(app.cx, &state, 2), "low push now");
     assert_eq!(selection(app.cx, &state), Selection::Line(2));
-    assert!(state.read_with(app.cx, |s, _| s.editing()), "the typing goes on");
+    assert!(
+        state.read_with(app.cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
     app.cx.simulate_input("!");
     assert_eq!(words(app.cx, &state, 2), "low push now!");
     // Enter ends the typing; a typed line with no words goes away at Esc.
@@ -1279,7 +1304,10 @@ fn backspace_at_the_start_joins_the_line_before_of_its_speaker(cx: &mut TestAppC
     assert_eq!(words(app.cx, &state, 1), "he is low push rotate B");
     assert_eq!(line_count(app.cx, &state), 4);
     assert_eq!(selection(app.cx, &state), Selection::Line(1));
-    assert!(state.read_with(app.cx, |s, _| s.editing()), "the typing goes on");
+    assert!(
+        state.read_with(app.cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
     app.cx.simulate_input("x");
     assert_eq!(words(app.cx, &state, 1), "he is low push rotate Bx");
 }
@@ -1343,7 +1371,10 @@ fn split_with_the_mouse_keeps_the_typing_and_splits_at_the_caret(cx: &mut TestAp
     });
     assert_eq!(words(app.cx, &state, 1), "he is");
     assert_eq!(words(app.cx, &state, 2), "low push");
-    assert!(state.read_with(app.cx, |s, _| s.editing()), "the typing goes on");
+    assert!(
+        state.read_with(app.cx, |s, _| s.editing()),
+        "the typing goes on"
+    );
     app.cx.simulate_input("x");
     assert_eq!(words(app.cx, &state, 2), "low pushx");
 }
@@ -1613,9 +1644,14 @@ fn a_download_that_ends_after_another_clip_opened_starts_nothing(cx: &mut TestAp
     assert!(stored_lines(&app, &path).is_none(), "still downloading");
     // Clip B opens, then the download ends.
     app.cx.update(|window, cx| {
-        navigate(cx, window, &view, Route::Editor {
-            path: other.clone(),
-        })
+        navigate(
+            cx,
+            window,
+            &view,
+            Route::Editor {
+                path: other.clone(),
+            },
+        )
     });
     app.cx.run_until_parked();
     set_model(app.cx, &model, ModelState::Ready { disk_bytes: 1 });
@@ -1673,7 +1709,10 @@ fn a_download_that_ends_after_the_leave_starts_nothing(cx: &mut TestAppContext) 
         .update(|window, cx| navigate(cx, window, &view, Route::Library));
     app.cx.run_until_parked();
     set_model(app.cx, &model, ModelState::Ready { disk_bytes: 1 });
-    assert!(stored_lines(&app, &path).is_none(), "no job after the leave");
+    assert!(
+        stored_lines(&app, &path).is_none(),
+        "no job after the leave"
+    );
 }
 
 #[gpui::test]
@@ -1734,12 +1773,20 @@ fn a_late_reply_of_start_changes_nothing_of_the_next_clip(cx: &mut TestAppContex
     // `Start` on clip A, and Page Down opens clip B before the reply.
     app.cx.update(|window, cx| {
         part.update(cx, |part, cx| part.start(cx));
-        navigate(cx, window, &view, Route::Editor {
-            path: other.clone(),
-        });
+        navigate(
+            cx,
+            window,
+            &view,
+            Route::Editor {
+                path: other.clone(),
+            },
+        );
     });
     app.cx.run_until_parked();
-    assert_eq!(state.read_with(app.cx, |s, _| s.path().cloned()), Some(other));
+    assert_eq!(
+        state.read_with(app.cx, |s, _| s.path().cloned()),
+        Some(other)
+    );
     assert!(
         edits(app.cx, &state).subtitles.is_none(),
         "the lines of clip A are not in clip B"
@@ -1793,12 +1840,20 @@ fn a_late_job_reply_changes_nothing_of_the_next_clip(cx: &mut TestAppContext) {
             state.set_card(card, cx);
             state.set_loaded(&other, None, cx);
         });
-        navigate(cx, window, &view, Route::Editor {
-            path: other.clone(),
-        });
+        navigate(
+            cx,
+            window,
+            &view,
+            Route::Editor {
+                path: other.clone(),
+            },
+        );
     });
     app.cx.run_until_parked();
-    assert_eq!(state.read_with(app.cx, |s, _| s.path().cloned()), Some(other));
+    assert_eq!(
+        state.read_with(app.cx, |s, _| s.path().cloned()),
+        Some(other)
+    );
     assert!(
         edits(app.cx, &state).subtitles.is_none(),
         "the lines of clip A are not in clip B"
@@ -1973,9 +2028,7 @@ fn the_wheel_opens_at_the_right_edge_of_its_button_and_takes_a_click(cx: &mut Te
 }
 
 #[gpui::test]
-fn the_wheel_sets_a_color_and_the_quads_have_no_hue_outside_their_areas(
-    cx: &mut TestAppContext,
-) {
+fn the_wheel_sets_a_color_and_the_quads_have_no_hue_outside_their_areas(cx: &mut TestAppContext) {
     common::init(cx);
     cx.update(fn8_app::kit::record_picture_areas);
     let app = subtitled(cx);

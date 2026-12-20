@@ -747,7 +747,11 @@ impl SubtitlesPart {
         let Some(typing) = self.typing.as_mut() else {
             return;
         };
-        let typed = typing.draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        let typed = typing
+            .draft
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         if typed.is_empty() || typed == words {
             return;
         }
@@ -1656,16 +1660,19 @@ impl SubtitlesPart {
                 ),
             ),
         ];
-        let rows = rows.into_iter().enumerate().map(|(index, (name, control))| {
-            div()
-                .id(("sub-style-row", index))
-                .flex()
-                .items_center()
-                .gap(px(size::SPACE_2))
-                .min_h(px(size::CONTROL_HEIGHT))
-                .child(name.debug_selector(move || format!("sub-style-name-{index}")))
-                .child(control.debug_selector(move || format!("sub-style-control-{index}")))
-        });
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, control))| {
+                div()
+                    .id(("sub-style-row", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(size::SPACE_2))
+                    .min_h(px(size::CONTROL_HEIGHT))
+                    .child(name.debug_selector(move || format!("sub-style-name-{index}")))
+                    .child(control.debug_selector(move || format!("sub-style-control-{index}")))
+            });
         div()
             .id("sub-style")
             .debug_selector(|| "sub-style".to_owned())
