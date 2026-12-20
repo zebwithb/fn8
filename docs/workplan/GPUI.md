@@ -33,6 +33,7 @@ The installed app stays the Tauri app until the cutover. Other work packages sti
 1. Phase 0, the base (5 packages, in parallel): WP-GP0 (theme, kit, shell, state, pictures with no window), WP-GP1 (player), WP-GP2 (backend with no web view), WP-GP3 and WP-GP4 (view logic).
 2. The gate: the owner sees pictures and numbers of the base and opens the window 1 time. The screens start only after the owner's yes.
 3. Phase 1, the screens (in parallel, the list comes from the result of phase 0): Library, Editor (several packages), Settings (several packages), First run, the export queue, the checks of the look on each screen and state.
+   After WP-GP6 (the editor layout) is merged: WP-GP15, the fullscreen player (`F11`) and the wide player (`W`). These 2 are new features that the owner asked for on 2026-12-20; each other package of the move only ports.
 4. Phase 2, the cutover: the installer, the updater and the tray start the GPUI app as `fn8-ui.exe`; `ui/`, Tauri and the Bun checks go; the docs and the licenses change.
 
 ## 4. Rules for every package of the move
