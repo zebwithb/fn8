@@ -541,12 +541,16 @@ impl EditorView {
         if !open {
             return;
         }
-        let model = self.model.clone();
         self.state.update(cx, |state, cx| {
             state.set_card(card, cx);
             match edits {
                 Ok(edits) => state.set_loaded(path, edits, cx),
-                Err(error) => model.update(cx, |model, cx| model.fail(&error, cx)),
+                // Stored edits that do not read (a record of a newer build, a damaged one):
+                // the clip opens with new edits, as in `Editor.svelte`.
+                Err(error) => {
+                    tracing::warn!("cannot read the stored edits: {error}");
+                    state.set_loaded(path, None, cx);
+                }
             }
             match transcript {
                 Ok(transcript) => state.set_transcript(transcript, cx),

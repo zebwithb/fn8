@@ -1059,13 +1059,14 @@ fn keyboard_navigation_row_shortcuts_and_shell_keys(cx: &mut TestAppContext) {
             .is_some_and(|n| n.starts_with("Second"))
     );
 
-    // Shell key `?` still works from a focused row: opens Keys list and closes queue.
-    keys(cx, "shift-/");
+    // Shell key `?` still works from a focused row: opens Keys list and closes queue. Windows
+    // gives Shift+/ as the key `?` with no Shift.
+    keys(cx, "?");
     assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
     assert!(model.read_with(cx, |m, cx| m.popups(cx).keys));
 
     // Reopen queue, click outside above the status bar -> closes queue.
-    keys(cx, "q");
+    keys(cx, "shift-q");
     assert!(model.read_with(cx, |m, cx| m.popups(cx).queue));
     cx.simulate_click(gpui::point(px(40.0), px(80.0)), gpui::Modifiers::none());
     cx.run_until_parked();

@@ -430,7 +430,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-1", GoLibrary, free),
         KeyBinding::new("ctrl-,", GoSettings, free),
         KeyBinding::new("shift-/", ToggleKeys, plain),
+        // Windows gives Shift+/ as the key `?` with no Shift.
+        KeyBinding::new("?", ToggleKeys, plain),
         KeyBinding::new("q", ToggleQueue, plain),
+        KeyBinding::new("shift-q", ToggleQueue, plain),
         KeyBinding::new("escape", CloseKeys, free),
     ]);
     for entry in SCREENS {

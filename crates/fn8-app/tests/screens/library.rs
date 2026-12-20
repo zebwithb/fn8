@@ -798,6 +798,32 @@ fn del_deletes_and_ctrl_z_brings_the_clip_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn undo_of_the_snackbar_brings_the_clip_back_also_from_another_screen(cx: &mut TestAppContext) {
+    let (mock, model, view, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    focus(cx, &library, &clips[0].path);
+    common::keys(cx, "delete");
+    assert_eq!(mock_clips(&mock).len(), clips.len() - 1, "the clip went");
+    // The user leaves the Library inside the 8 s of the snackbar: the shell shows the
+    // snackbar on each screen, and its button still restores the clip.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.navigate(Route::settings(None), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(snack(cx, &model).as_deref(), Some("Deleted"));
+    let undo = model
+        .read_with(cx, |model, cx| {
+            model.snack(cx).and_then(|snack| snack.action.clone())
+        })
+        .expect("the Undo button");
+    cx.update(|window, cx| (undo.run)(window, cx));
+    cx.run_until_parked();
+    assert_eq!(mock_clips(&mock).len(), clips.len(), "Undo brought it back");
+}
+
+#[gpui::test]
 fn f_favorites_the_focused_card_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
     let (mock, model, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
     let clips = mock_clips(&mock);

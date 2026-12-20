@@ -209,7 +209,13 @@ impl LibraryView {
                 if deleted.is_empty() {
                     return;
                 }
-                this.last_deleted = deleted;
+                // Ctrl+Z works while the Library shows. The button of the snackbar shows on
+                // each screen, so it carries its own paths.
+                this.last_deleted = if this.shown_now {
+                    deleted.clone()
+                } else {
+                    Vec::new()
+                };
                 this.update_library(|library| library.focus_path = next.clone(), cx);
                 this.refresh(Vec::new(), None, window, cx);
                 let view = cx.weak_entity();
@@ -218,8 +224,11 @@ impl LibraryView {
                 let mut action = SnackAction::new(
                     "Undo",
                     Rc::new(move |window, cx| {
-                        view.update(cx, |this, cx| this.undo_delete(window, cx))
-                            .ok();
+                        view.update(cx, |this, cx| {
+                            this.last_deleted.clear();
+                            this.undo_deleted(deleted.clone(), window, cx);
+                        })
+                        .ok();
                     }),
                 );
                 action.hint = Some("Ctrl+Z".into());
@@ -248,9 +257,14 @@ impl LibraryView {
             .map(|clip| clip.path.clone())
     }
 
-    /// `Undo` of `Deleted`, Ctrl+Z: the clips come back.
+    /// Ctrl+Z after `Deleted`: the clips come back.
     pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let back = std::mem::take(&mut self.last_deleted);
+        self.undo_deleted(back, window, cx);
+    }
+
+    /// The clips `back` come back from the Recycle Bin (`Undo` of `Deleted`).
+    fn undo_deleted(&mut self, back: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.model.read(cx).call(cx, move |app| {
             back.iter()
                 .map(|path| app.undo_delete(path).map(|_| ()))
@@ -608,7 +622,11 @@ impl LibraryView {
                     return;
                 }
                 let count = kept.len();
-                this.last_kept = kept;
+                this.last_kept = if this.shown_now {
+                    kept.clone()
+                } else {
+                    Vec::new()
+                };
                 let view = cx.weak_entity();
                 let mut snack = Snack::new(Some(IconName::Check), "Kept");
                 snack.detail = (count > 1).then(|| SharedString::from(format!("{count} clips")));
@@ -616,7 +634,11 @@ impl LibraryView {
                 let mut action = SnackAction::new(
                     "Undo",
                     Rc::new(move |window, cx| {
-                        view.update(cx, |this, cx| this.unkeep(window, cx)).ok();
+                        view.update(cx, |this, cx| {
+                            this.last_kept.clear();
+                            this.unkeep_clips(kept.clone(), window, cx);
+                        })
+                        .ok();
                     }),
                 );
                 action.hint = Some("Ctrl+Z".into());
@@ -630,9 +652,14 @@ impl LibraryView {
         .detach();
     }
 
-    /// `Undo` of `Keep`: the clips are in the list Highlights again, at their old places.
+    /// Ctrl+Z after `Kept`: the clips are in the list Highlights again, at their old places.
     pub fn unkeep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let back = std::mem::take(&mut self.last_kept);
+        self.unkeep_clips(back, window, cx);
+    }
+
+    /// The clips `back` go back to the list Highlights (`Undo` of `Kept`).
+    fn unkeep_clips(&mut self, back: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.model.read(cx).call(cx, move |app| {
             back.iter()
                 .map(|path| app.unkeep_clip(path).map(|_| ()))

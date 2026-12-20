@@ -21,8 +21,8 @@ use fn8_view::motion::MotionToken;
 use gpui::{
     Animation, AnimationExt as _, App, Bounds, Div, ElementId, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, fill, point, px,
-    relative, size as area,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, fill, point,
+    prelude::FluentBuilder as _, px, relative, size as area,
 };
 
 use super::motion::{duration, motion_on, running};
@@ -175,12 +175,13 @@ pub const METER_HEIGHT: f32 = 8.0;
 /// A small meter of 56 x 8 px (0 to 100 %): the fill in the text color on `--sunken` in a
 /// frame of `--stroke-control`, with no motion. The percent of a Save job in the main button
 /// of the export panel, of the jobs in the `Queue` button of the status bar. It is a progress
-/// bar for a screen reader, with its name and its value.
+/// bar for a screen reader, with its name and its value, unless it is [`Meter::decorative`].
 #[derive(IntoElement)]
 pub struct Meter {
     id: ElementId,
     name: SharedString,
     percent: f64,
+    decorative: bool,
 }
 
 impl Meter {
@@ -200,7 +201,15 @@ impl Meter {
             } else {
                 0.0
             },
+            decorative: false,
         }
+    }
+
+    /// No role, no name and no value (`aria-hidden` of both meters of the Svelte app): the
+    /// button around the meter says the percent in its own name.
+    pub fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self
     }
 }
 
@@ -209,11 +218,13 @@ impl RenderOnce for Meter {
         let c = theme(cx).colors;
         div()
             .id(self.id)
-            .role(Role::ProgressIndicator)
-            .aria_label(self.name)
-            .aria_numeric_value(self.percent.round())
-            .aria_min_numeric_value(0.0)
-            .aria_max_numeric_value(100.0)
+            .when(!self.decorative, |el| {
+                el.role(Role::ProgressIndicator)
+                    .aria_label(self.name)
+                    .aria_numeric_value(self.percent.round())
+                    .aria_min_numeric_value(0.0)
+                    .aria_max_numeric_value(100.0)
+            })
             .flex_none()
             .w(px(METER_WIDTH))
             .h(px(METER_HEIGHT))
