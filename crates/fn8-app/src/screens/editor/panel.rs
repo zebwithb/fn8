@@ -11,11 +11,17 @@
 //! to an older value. The prediction of the selected target and `alreadyFits` go to
 //! [`EditorState::versions`], where `Copy` of the header ([`super::save`]) reads them.
 //!
+//! The shell keeps the editor after the user leaves it. While the editor does not show
+//! ([`editor_shows`]), no observer, timer or prediction of the panel acts; a reply of a call
+//! that the user started on another clip (a raised count of the opens) changes nothing of the
+//! clip that shows now.
+//!
 //! The rules of the versions of a clip that the panel and `Copy` share are the free functions
 //! of this file: [`main_state`] (`saveState` of `Editor.svelte`), [`after_flush`] (each call
 //! after the stored edits, `flushEdits`), [`keep_now`], [`queue_save`] and [`copied_snack`].
-//! The texts and the rules come from `fn8_view` (`versions`, `format`, `edits`).
+//! The texts and the rules come from `fn8_view` (`versions`, `format`, `edits`, `budget`).
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,6 +36,7 @@ use fn8_ui::types::{
     ExportTarget, QueuedExport, has_edits,
 };
 use fn8_ui::{AppResult, AppState};
+use fn8_view::budget::snap_segments;
 use fn8_view::edits::{for_export, speed_parts, truncate_output};
 use fn8_view::exports::{ExportFollower, FollowUpdate};
 use fn8_view::format::{
@@ -39,9 +46,9 @@ use fn8_view::format::{
 use fn8_view::versions::{JobState, RenderKey, SaveFacts, SaveState, render_key, save_state};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Toggled, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Toggled, Window, canvas, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};
@@ -49,11 +56,11 @@ use crate::icons::IconName;
 use crate::kit::hatch::Hatch;
 use crate::kit::number::{NumberField, NumberFieldEvent, NumberSpec};
 use crate::kit::{
-    Button, ButtonKind, ButtonSize, Help, InfoBar, Look, Mark, MarkKind, Segment, Segmented,
-    Select, SizeBadge, Slider, StyleExt as _, Switch, data, text,
+    Button, ButtonKind, ButtonSize, Help, InfoBar, Look, Mark, MarkKind, ScrollArea, Segment,
+    Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, data, text,
 };
 use crate::model::{AppModel, PartKind, Snack, SnackAction, SnackBadge};
-use crate::shell::AppView;
+use crate::shell::{AppView, Route};
 use crate::theme::{font, motion, size, theme};
 
 /// A later prediction waits this long after the last change (`PREDICT_DELAY_MS`).
@@ -410,6 +417,12 @@ pub fn failure_snack(error: &str) -> Snack {
     Snack::new(Some(IconName::Cross), export_failure(error).title)
 }
 
+/// The editor shows (its route is open): the shell keeps the editor and its parts after the
+/// user leaves it, and a kept part does not act while another screen shows.
+pub fn editor_shows(app: &Entity<AppView>, cx: &App) -> bool {
+    matches!(app.read(cx).route(), Route::Editor { .. })
+}
+
 /// The clip is in the list Highlights (`isListed`).
 pub fn listed(state: &EditorState) -> bool {
     state
@@ -420,22 +433,39 @@ pub fn listed(state: &EditorState) -> bool {
 
 /// `Keep` (K, spec sections 20.5 and 20.7, `keepNow`): the clip moves to the list Clips, after
 /// the stored edits, and the state follows it to its new path ([`EditorState::moved`]). `true`
-/// for a clip that is not listed; `false` after a failure (the snackbar `Failed`).
-pub fn keep_now(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) -> Task<bool> {
+/// for a clip that is not listed and after the move of the clip that the state still has;
+/// `false` after a failure (the snackbar `Failed` while the editor shows) and when the state
+/// has another clip at the reply (the move of the file stays, the state of the other clip does
+/// not change).
+pub fn keep_now(
+    model: &Entity<AppModel>,
+    app: &Entity<AppView>,
+    state: &Entity<EditorState>,
+    cx: &mut App,
+) -> Task<bool> {
     let (true, Some(path)) = (listed(state.read(cx)), state.read(cx).path().cloned()) else {
         return Task::ready(true);
     };
     let from = path.clone();
     let keep = after_flush(model, state, cx, move |app| app.keep_clip(&path));
-    let (model, state) = (model.clone(), state.clone());
+    let (model, app, state) = (model.clone(), app.clone(), state.clone());
     cx.spawn(async move |cx| match keep.await {
-        Ok(kept) => {
-            cx.update(|cx| state.update(cx, |state, cx| state.moved(&from, kept, cx)));
-            true
-        }
+        Ok(kept) => cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                if state.path() != Some(&from) {
+                    return false;
+                }
+                state.moved(&from, kept, cx);
+                true
+            })
+        }),
         Err(error) => {
             tracing::warn!("{error}");
-            cx.update(|cx| show(&model, Snack::new(Some(IconName::Cross), "Failed"), cx));
+            cx.update(|cx| {
+                if editor_shows(&app, cx) {
+                    show(&model, Snack::new(Some(IconName::Cross), "Failed"), cx);
+                }
+            });
             false
         }
     })
@@ -443,7 +473,7 @@ pub fn keep_now(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut 
 
 /// Add a Save job of the edits and the target of the editor, after the stored edits
 /// (`queueSave`). `copy`: the job copies its result. Its ID, or `None` when the export cannot
-/// run. The editor keeps the key of the job.
+/// run. The editor keeps the key of the job while it still has the clip of the job.
 pub fn queue_save(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
@@ -455,13 +485,16 @@ pub fn queue_save(
         return Task::ready(Ok(None));
     };
     let key = render_key(Some(&request.edits), read.duration_ms(), request.target);
+    let path = request.clip_path.clone();
     let add = after_flush(model, state, cx, move |app| app.queue_export(request));
     let state = state.clone();
     cx.spawn(async move |cx| {
         let id = add.await?;
         cx.update(|cx| {
             state.update(cx, |state, cx| {
-                state.update_versions(|versions| drop(versions.job_keys.insert(id, key)), cx);
+                if state.path() == Some(&path) {
+                    state.update_versions(|versions| drop(versions.job_keys.insert(id, key)), cx);
+                }
             });
         });
         Ok(Some(id))
@@ -597,19 +630,10 @@ fn quick_cut_needs(edits: &ClipEdits, export: &ClipEdits) -> String {
 }
 
 /// The first start and the last end of a keyframe copy of `edits`: the kept ranges snapped to
-/// whole seconds (`snapSegments` with the 1 s keyframes of fn8 clips).
-// CCR 1: the rule is `fn8_export::snap_segments`; `fn8-app` has no dependency on `fn8-export`.
+/// the keyframes (`snapSegments` with the 1 s keyframes of fn8 clips, `quickCutTip`).
 fn snapped_range(edits: &ClipEdits, duration_ms: u32) -> Option<(u32, u32)> {
-    let kept = edits.kept_segments();
-    let first = kept.first()?;
-    let last = kept.last()?;
-    let start = first.start_ms / 1000 * 1000;
-    let end = last
-        .end_ms
-        .div_ceil(1000)
-        .saturating_mul(1000)
-        .min(duration_ms);
-    Some((start, end))
+    let snapped = snap_segments(&edits.kept_segments(), &[], duration_ms);
+    Some((snapped.first()?.start_ms, snapped.last()?.end_ms))
 }
 
 /// The tooltip of `Quick cut` (spec sections 6.6 and 16.7, `quickCutTip`).
@@ -641,6 +665,14 @@ fn whole(edits: &ClipEdits, duration_ms: u32) -> bool {
         [only] => only.start_ms == 0 && only.end_ms == duration_ms,
         _ => false,
     }
+}
+
+/// `Quick cut` is off: the whole clip, an edit that needs an encode, or edits that are not
+/// valid (`disabled` of the button, `Editor.svelte` line 2305).
+fn quick_off(state: &EditorState) -> bool {
+    state.edits().is_none_or(|edits| {
+        whole(edits, state.duration_ms()) || !for_export(edits).is_cuts_only() || !valid(state)
+    })
 }
 
 /// The tooltip of a size over the limit (spec section 6.5, `overTip`).
@@ -685,11 +717,17 @@ struct Notice {
     tip: String,
 }
 
+/// What the main button shows: its state and the percent of its job.
+type MainShown = Option<(SaveState, u32)>;
+
 /// The part of the editor for the tab `Export` of the right panel.
 pub struct PanelPart {
     model: Entity<AppModel>,
-    _app: Entity<AppView>,
+    app: Entity<AppView>,
     state: Entity<EditorState>,
+    /// The count of the opens of a clip: a reply of a call that started before the newest open
+    /// changes nothing of the clip that shows now.
+    opens: u64,
     /// The fields of the clip were set from its card and the config.
     ready: bool,
     custom: Custom,
@@ -706,16 +744,32 @@ pub struct PanelPart {
     predict: Option<Task<()>>,
     longest: Option<Task<()>>,
     smooth_available: bool,
+    /// A Save or a Save as new waits for its reply: a second key adds no second job.
+    saving: bool,
+    saving_new: bool,
+    /// The Save job of the last Ctrl+S before it is in the list of the queue.
+    save_job: Option<u64>,
     /// `Save as new` shows `Queued` for 2 s after a click (spec section 16.4 rule 4).
     new_shown: bool,
     new_timer: Option<Task<()>>,
     quick_cut: FocusHandle,
+    /// The pointer and the keyboard focus on `Quick cut`: the timeline shows its range while
+    /// either is on and `Quick cut` is on.
     quick_cut_hover: bool,
-    /// The job of `Quick cut` whose end the panel shows.
-    quick_job: Option<ExportFollower>,
+    quick_cut_focus: bool,
+    /// The jobs of `Quick cut` whose end the panel shows, also after another clip opened.
+    quick_jobs: Vec<ExportFollower>,
     /// The done Save jobs of the clip that the panel took.
     seen_done: HashSet<u64>,
     advanced: Option<bool>,
+    /// The info bar `Game running` would show: the panel draws again only when it changes.
+    game_running: bool,
+    /// What the main button showed at the last draw: a step of another job draws nothing.
+    main_shown: MainShown,
+    /// The content of the panel is higher than its box: it scrolls, and the buttons stay.
+    scrolls: bool,
+    scroll: ScrollHandle,
+    draws: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -735,7 +789,7 @@ impl EditorPart for PanelPart {
             cx.subscribe(&state, |this, _, event, cx| this.on_state(event, cx)),
             AppModel::observe(&model, PartKind::Config, cx, |this, cx| this.on_config(cx)),
             AppModel::observe(&model, PartKind::Jobs, cx, |this, cx| this.on_jobs(cx)),
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Status, cx, |this, cx| this.on_status(cx)),
             cx.subscribe(&limit, |this, _, NumberFieldEvent::Changed(mb), cx| {
                 this.custom.mb = *mb;
                 this.custom_changed(cx);
@@ -745,10 +799,12 @@ impl EditorPart for PanelPart {
                 this.custom_changed(cx);
             }),
             cx.on_focus(&quick_cut, window, |this, _, cx| {
-                this.quick_cut_shown(true, cx)
+                this.quick_cut_focus = true;
+                this.sync_quick_cut(cx);
             }),
             cx.on_blur(&quick_cut, window, |this, _, cx| {
-                this.quick_cut_shown(false, cx)
+                this.quick_cut_focus = false;
+                this.sync_quick_cut(cx);
             }),
         ];
         let available = model.read(cx).call(cx, |app| app.smooth_available());
@@ -763,10 +819,12 @@ impl EditorPart for PanelPart {
             .ok();
         })
         .detach();
+        let game = game_running(&model, cx);
         let mut part = Self {
             model,
-            _app: app,
+            app,
             state,
+            opens: 0,
             ready: false,
             custom,
             limit,
@@ -780,16 +838,27 @@ impl EditorPart for PanelPart {
             predict: None,
             longest: None,
             smooth_available: true,
+            saving: false,
+            saving_new: false,
+            save_job: None,
             new_shown: false,
             new_timer: None,
             quick_cut,
             quick_cut_hover: false,
-            quick_job: None,
+            quick_cut_focus: false,
+            quick_jobs: Vec::new(),
             seen_done: HashSet::new(),
             advanced: None,
+            game_running: game,
+            main_shown: None,
+            scrolls: false,
+            scroll: ScrollHandle::new(),
+            draws: 0,
             _subscriptions: subscriptions,
         };
-        part.on_config(cx);
+        // `new` runs inside an update of the app view: only the field `Limit` follows the
+        // config here, with no read of the route.
+        part.sync_advanced(cx);
         part
     }
 }
@@ -812,6 +881,21 @@ impl PanelPart {
         self.found
             .by_kind
             .map(|prediction| prediction.map(|p| p.predicted_bytes))
+    }
+
+    /// The draws of the panel so far: a frame of the player draws none.
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
+    /// The content of the panel is higher than its box and scrolls; the buttons stay in view.
+    pub fn scrolls(&self) -> bool {
+        self.scrolls
+    }
+
+    /// The editor shows (see [`editor_shows`]).
+    fn shows(&self, cx: &App) -> bool {
+        editor_shows(&self.app, cx)
     }
 
     /// The selected target, once the clip is known.
@@ -887,8 +971,10 @@ impl PanelPart {
         cx.notify();
     }
 
-    /// A new clip opens: nothing of the last clip stays.
+    /// A new clip opens: nothing of the last clip stays. A job of `Quick cut` keeps its
+    /// snackbar; a reply of a call of the last clip changes nothing (`opens`).
     fn reset(&mut self, cx: &mut Context<Self>) {
+        self.opens += 1;
         self.ready = false;
         self.found = Found::default();
         self.run.fetch_add(1, Ordering::SeqCst);
@@ -896,12 +982,31 @@ impl PanelPart {
         self.predicted = false;
         self.predict = None;
         self.longest = None;
+        self.saving = false;
+        self.saving_new = false;
+        self.save_job = None;
         self.new_shown = false;
         self.new_timer = None;
-        self.quick_job = None;
         self.quick_cut_hover = false;
+        self.quick_cut_focus = false;
+        self.main_shown = None;
         self.seen_done.clear();
         cx.notify();
+    }
+
+    /// The maximum of `Limit` follows `Advanced` while the panel stays open, and the Custom
+    /// target with it.
+    fn sync_advanced(&mut self, cx: &mut Context<Self>) {
+        let advanced = self.advanced_on(cx);
+        if self.advanced == Some(advanced) {
+            return;
+        }
+        self.advanced = Some(advanced);
+        self.limit
+            .update(cx, |field, cx| field.set_spec(limit_spec(advanced), cx));
+        if self.kind(cx) == Some(Kind::Custom) {
+            self.set_kind(Kind::Custom, cx);
+        }
     }
 
     /// The card of the clip arrived: the fields of Custom start from the limit of the clip and
@@ -912,6 +1017,8 @@ impl PanelPart {
             return;
         };
         self.ready = true;
+        // The config may have changed while another screen showed.
+        self.sync_advanced(cx);
         let max = max_custom_mb(self.advanced_on(cx));
         let mut custom = Custom {
             mb: (clip.limit_bytes.unwrap_or(25_000_000) as f64 / 1_000_000.0).min(max),
@@ -989,17 +1096,27 @@ impl PanelPart {
             | EditorEvent::Moved { .. } => {}
             _ => return,
         }
+        // A change while another screen shows (a store at the leave, a late Keep): the next
+        // open reads the clip again and predicts then.
+        if !self.shows(cx) {
+            return;
+        }
         if !self.ready && self.state.read(cx).card().is_some() {
             self.start(cx);
         }
         if matches!(event, EditorEvent::Target) {
             self.publish(cx);
         }
+        // An edit can turn `Quick cut` off under a pointer that does not move.
+        self.sync_quick_cut(cx);
         self.ask(cx);
         cx.notify();
     }
 
     fn on_order(&mut self, order: EditorOrder, cx: &mut Context<Self>) {
+        if !self.shows(cx) {
+            return;
+        }
         match order {
             EditorOrder::Save => self.save(cx),
             EditorOrder::SaveAsNew => self.save_as_new(cx),
@@ -1012,25 +1129,62 @@ impl PanelPart {
         }
     }
 
+    /// A change of the config: nothing while another screen shows (a drag of a slider in
+    /// Settings starts no prediction); the next open reads the config.
     fn on_config(&mut self, cx: &mut Context<Self>) {
-        let advanced = self.advanced_on(cx);
-        if self.advanced != Some(advanced) {
-            self.advanced = Some(advanced);
-            // The maximum of `Limit` follows `Advanced` while the panel stays open.
-            self.limit
-                .update(cx, |field, cx| field.set_spec(limit_spec(advanced), cx));
-            if self.kind(cx) == Some(Kind::Custom) {
-                self.set_kind(Kind::Custom, cx);
-            }
+        if !self.shows(cx) {
+            return;
         }
+        self.sync_advanced(cx);
         self.ask(cx);
         cx.notify();
     }
 
+    /// A change of the status: the panel draws again only when `Game running` changes.
+    fn on_status(&mut self, cx: &mut Context<Self>) {
+        let game = game_running(&self.model, cx);
+        if self.game_running != game {
+            self.game_running = game;
+            cx.notify();
+        }
+    }
+
+    /// `Quick cut` tells the state that it has the pointer or the focus, while it is on.
+    fn sync_quick_cut(&mut self, cx: &mut Context<Self>) {
+        let shown =
+            (self.quick_cut_hover || self.quick_cut_focus) && !quick_off(self.state.read(cx));
+        self.state
+            .update(cx, |state, cx| state.set_quick_cut_shown(shown, cx));
+    }
+
     fn on_jobs(&mut self, cx: &mut Context<Self>) {
+        let jobs: Vec<QueuedExport> = self.model.read(cx).jobs(cx).to_vec();
+        // The jobs of `Quick cut` show their end also after another clip opened or after a
+        // leave (`quickCut` of `Editor.svelte` awaits its job, lines 1187 to 1209): the model
+        // shows no snackbar for a claimed job.
+        let mut ended = Vec::new();
+        self.quick_jobs
+            .retain_mut(|follower| match follower.apply_jobs(&jobs) {
+                Some(FollowUpdate::Progress { .. }) | None => true,
+                Some(update) => {
+                    ended.push(update);
+                    false
+                }
+            });
+        for update in ended {
+            self.quick_cut_update(update, cx);
+        }
+        if let Some(id) = self.save_job
+            && jobs.iter().any(|job| job.id == id)
+        {
+            self.save_job = None;
+            self.saving = false;
+        }
+        if !self.shows(cx) {
+            return;
+        }
         // A done Save of this clip is its new edited version: the card and the state of Save
         // follow it (`seenDone`).
-        let jobs: Vec<QueuedExport> = self.model.read(cx).jobs(cx).to_vec();
         let path = self.state.read(cx).path().cloned();
         if self.ready
             && let Some(path) = path
@@ -1053,12 +1207,16 @@ impl PanelPart {
                 });
             }
         }
-        if let Some(follower) = self.quick_job.as_mut()
-            && let Some(update) = follower.apply_jobs(&jobs)
-        {
-            self.quick_cut_update(update, cx);
+        // The panel shows the jobs only through the main button.
+        if self.main_shown != self.main_now(cx) {
+            cx.notify();
         }
-        cx.notify();
+    }
+
+    /// The state and the percent of the main button now.
+    fn main_now(&self, cx: &App) -> MainShown {
+        let main = main_state(self.state.read(cx), self.model.read(cx).jobs(cx))?;
+        Some((main.state, percent_of(main.save_job.as_ref())))
     }
 
     /// Write the prediction of the selected target and `alreadyFits` to the state.
@@ -1142,9 +1300,13 @@ impl PanelPart {
                 cx.background_executor().timer(PREDICT_DELAY).await;
             }
             let request = ask.clone();
-            let Ok(call) = this.update(cx, |this, cx| {
+            let Ok(Some(call)) = this.update(cx, |this, cx| {
+                // The user left during the wait: no call for a hidden editor.
+                if !this.shows(cx) {
+                    return None;
+                }
                 this.calls += 1;
-                this.model.read(cx).call(cx, move |app| {
+                Some(this.model.read(cx).call(cx, move |app| {
                     let custom = request.custom;
                     let mut by_kind = Vec::with_capacity(Kind::ALL.len());
                     for kind in Kind::ALL {
@@ -1174,7 +1336,7 @@ impl PanelPart {
                         None
                     };
                     AppResult::Ok((by_kind, copy))
-                })
+                }))
             }) else {
                 return;
             };
@@ -1192,7 +1354,7 @@ impl PanelPart {
         reply: AppResult<(Vec<ExportPrediction>, Option<ExportPrediction>)>,
         cx: &mut Context<Self>,
     ) {
-        if self.run.load(Ordering::SeqCst) != id {
+        if self.run.load(Ordering::SeqCst) != id || !self.shows(cx) {
             return;
         }
         let (by_kind, copy) = match reply {
@@ -1224,8 +1386,11 @@ impl PanelPart {
         let run = Arc::clone(&self.run);
         self.longest = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LONGEST_DELAY).await;
-            let Ok(call) = this.update(cx, |this, cx| {
-                this.model.read(cx).call(cx, move |app| {
+            let Ok(Some(call)) = this.update(cx, |this, cx| {
+                if !this.shows(cx) {
+                    return None;
+                }
+                Some(this.model.read(cx).call(cx, move |app| {
                     let target = selected.target;
                     let fits = if needs_fits {
                         let limit = limit.unwrap_or(u64::MAX);
@@ -1242,15 +1407,16 @@ impl PanelPart {
                         None
                     };
                     Some((fits, keeps_60))
-                })
+                }))
             }) else {
                 return;
             };
             let found = call.await;
             this.update(cx, |this, cx| {
-                if let (Some((fits, keeps_60)), true) =
-                    (found, this.run.load(Ordering::SeqCst) == id)
-                {
+                if let (Some((fits, keeps_60)), true) = (
+                    found,
+                    this.run.load(Ordering::SeqCst) == id && this.shows(cx),
+                ) {
                     this.found.fits_seconds = fits;
                     this.found.keeps60_seconds = keeps_60;
                     cx.notify();
@@ -1260,25 +1426,30 @@ impl PanelPart {
         }));
     }
 
-    fn quick_cut_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.set_quick_cut_shown(shown, cx));
-    }
-
     /// `Save` (Ctrl+S, spec section 16.4): a clip of the list Highlights is kept first; with
     /// no edit and a target that gives the clip as it is, it does what `Original` does; else 1
-    /// Save job with no copy.
+    /// Save job with no copy. A second Ctrl+S before the job is in the list adds nothing.
     fn save(&mut self, cx: &mut Context<Self>) {
         let jobs = self.model.read(cx).jobs(cx);
-        if main_state(self.state.read(cx), jobs).map(|main| main.state) != Some(SaveState::Save) {
+        if self.saving
+            || main_state(self.state.read(cx), jobs).map(|main| main.state) != Some(SaveState::Save)
+        {
             return;
         }
-        let keep = keep_now(&self.model, &self.state, cx);
+        self.saving = true;
+        let opens = self.opens;
+        let keep = keep_now(&self.model, &self.app, &self.state, cx);
         cx.spawn(async move |this, cx| {
-            if !keep.await {
-                return;
-            }
+            let kept = keep.await;
             let Ok(add) = this.update(cx, |this, cx| {
+                // Another clip opened during the Keep: nothing of it changes.
+                if this.opens != opens {
+                    return None;
+                }
+                if !kept {
+                    this.saving = false;
+                    return None;
+                }
                 let state = this.state.read(cx);
                 let edited = state
                     .edits()
@@ -1286,6 +1457,7 @@ impl PanelPart {
                 let as_is = state.target() == Some(&ExportTarget::Original)
                     || state.versions().already_fits;
                 if !edited && as_is {
+                    this.saving = false;
                     this.revert(cx);
                     return None;
                 }
@@ -1293,18 +1465,35 @@ impl PanelPart {
             }) else {
                 return;
             };
-            if let Some(add) = add
-                && let Err(error) = add.await
-            {
-                this.update(cx, |this, cx| show(&this.model, failure_snack(&error), cx))
-                    .ok();
-            }
+            let Some(add) = add else {
+                return;
+            };
+            let added = add.await;
+            this.update(cx, |this, cx| {
+                if this.opens != opens {
+                    return;
+                }
+                // The job is in the list after the next list of the queue: until then the
+                // state of Save does not know it, and the key waits.
+                let listed = |id| this.model.read(cx).jobs(cx).iter().any(|j| j.id == id);
+                match added {
+                    Ok(Some(id)) if !listed(id) => this.save_job = Some(id),
+                    Ok(_) => {}
+                    Err(error) => {
+                        if this.shows(cx) {
+                            show(&this.model, failure_snack(&error), cx);
+                        }
+                    }
+                }
+                this.saving = this.save_job.is_some();
+            })
+            .ok();
         })
         .detach();
     }
 
     /// `Save as new` (Ctrl+Shift+S): a job that makes a separate clip; the button shows
-    /// `Queued` for 2 s.
+    /// `Queued` for 2 s. A second key before the reply adds nothing.
     fn save_as_new(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let jobs = self.model.read(cx).jobs(cx);
@@ -1312,28 +1501,41 @@ impl PanelPart {
         let Some(request) = export_request(state, ExportOutput::SaveAsNew, false) else {
             return;
         };
-        if self.new_shown || nothing {
+        if self.saving_new || self.new_shown || nothing {
             return;
         }
+        self.saving_new = true;
+        let opens = self.opens;
         let add = after_flush(&self.model, &self.state, cx, move |app| {
             app.queue_export(request)
         });
         cx.spawn(async move |this, cx| {
             let added = add.await;
-            this.update(cx, |this, cx| match added {
-                Ok(_) => {
-                    this.new_shown = true;
-                    this.new_timer = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(motion::CONFIRM).await;
-                        this.update(cx, |this, cx| {
-                            this.new_shown = false;
-                            cx.notify();
-                        })
-                        .ok();
-                    }));
-                    cx.notify();
+            this.update(cx, |this, cx| {
+                // Another clip opened: its button does not show `Queued`.
+                if this.opens != opens {
+                    return;
                 }
-                Err(error) => show(&this.model, failure_snack(&error), cx),
+                this.saving_new = false;
+                match added {
+                    Ok(_) => {
+                        this.new_shown = true;
+                        this.new_timer = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(motion::CONFIRM).await;
+                            this.update(cx, |this, cx| {
+                                this.new_shown = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        }));
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        if this.shows(cx) {
+                            show(&this.model, failure_snack(&error), cx);
+                        }
+                    }
+                }
             })
             .ok();
         })
@@ -1341,7 +1543,8 @@ impl PanelPart {
     }
 
     /// `Original` (spec section 16.4 rule 5): the Save jobs of the clip stop, the edited
-    /// version goes, and the edits stay.
+    /// version goes, and the edits stay. A reply after another clip opened changes only the
+    /// list of the reverted clips, not the clip that shows.
     fn revert(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let (Some(path), true) = (
@@ -1350,6 +1553,7 @@ impl PanelPart {
         ) else {
             return;
         };
+        let opens = self.opens;
         let source = path.clone();
         let task = self
             .model
@@ -1358,10 +1562,14 @@ impl PanelPart {
         cx.spawn(async move |this, cx| {
             let back = task.await;
             this.update(cx, |this, cx| {
+                let shows = this.shows(cx);
                 let back = match back {
                     Ok(back) => back,
                     Err(_) => {
-                        return show(&this.model, Snack::new(Some(IconName::Cross), "Failed"), cx);
+                        if shows {
+                            show(&this.model, Snack::new(Some(IconName::Cross), "Failed"), cx);
+                        }
+                        return;
                     }
                 };
                 let mut snack = Snack::new(Some(IconName::Check), "Original");
@@ -1370,13 +1578,17 @@ impl PanelPart {
                     back.meta.limit_bytes,
                     false,
                 ));
-                this.state.update(cx, |state, cx| {
-                    state.update_card(back, cx);
-                    state.update_versions(|versions| versions.rendered = None, cx);
-                });
+                if this.opens == opens {
+                    this.state.update(cx, |state, cx| {
+                        state.update_card(back, cx);
+                        state.update_versions(|versions| versions.rendered = None, cx);
+                    });
+                }
                 this.model.update(cx, |model, cx| {
                     model.mark_reverted(&path, cx);
-                    model.show_snack(snack, cx);
+                    if shows {
+                        model.show_snack(snack, cx);
+                    }
                 });
             })
             .ok();
@@ -1419,20 +1631,25 @@ impl PanelPart {
                         .apply_jobs(&jobs)
                         .or_else(|| follower.set_id(id))
                         .or_else(|| follower.apply_initial_jobs(&jobs));
-                    this.quick_job = Some(follower);
-                    if let Some(update) = update {
-                        this.quick_cut_update(update, cx);
+                    match update {
+                        Some(FollowUpdate::Progress { .. }) | None => {
+                            this.quick_jobs.push(follower);
+                        }
+                        Some(update) => this.quick_cut_update(update, cx),
                     }
                 }
-                Err(error) => show(&this.model, failure_snack(&error), cx),
+                Err(error) => {
+                    if this.shows(cx) {
+                        show(&this.model, failure_snack(&error), cx);
+                    }
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    /// The job of `Quick cut` moved on: its end shows `Saved` with `New` and `Copy`, or the
-    /// title of its error.
+    /// A job of `Quick cut` ended: `Saved` with `New` and `Copy`, or the title of its error.
     fn quick_cut_update(&mut self, update: FollowUpdate, cx: &mut Context<Self>) {
         let snack = match update {
             FollowUpdate::Progress { .. } => return,
@@ -1460,7 +1677,6 @@ impl PanelPart {
             FollowUpdate::Failed { error } => failure_snack(&error),
             FollowUpdate::Cancelled => failure_snack("cancelled"),
         };
-        self.quick_job = None;
         show(&self.model, snack, cx);
     }
 
@@ -1519,15 +1735,7 @@ impl PanelPart {
                 ),
             });
         }
-        let game = self
-            .model
-            .read(cx)
-            .status(cx)
-            .flatten()
-            .is_some_and(|status| {
-                status.state == RecorderState::Buffering && status.game.is_some()
-            });
-        game.then(|| Notice {
+        game_running(&self.model, cx).then(|| Notice {
             kind: MarkKind::Warning,
             title: "Game running",
             tip: TIP_GAME_RUNNING.to_owned(),
@@ -1535,14 +1743,26 @@ impl PanelPart {
     }
 }
 
+/// The recorder buffers beside a game (the info bar `Game running`).
+fn game_running(model: &Entity<AppModel>, cx: &App) -> bool {
+    model
+        .read(cx)
+        .status(cx)
+        .flatten()
+        .is_some_and(|status| status.state == RecorderState::Buffering && status.game.is_some())
+}
+
 impl Render for PanelPart {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
+        // The root fills the fixed box of the slot (a cached view): the panel of the editor
+        // gives the padding.
         let root = div()
             .id("export-panel")
+            .debug_selector(|| "export-panel".into())
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .gap(px(size::SPACE_3));
         let state = self.state.read(cx);
         let (Some(clip), Some(edits), Some(kind)) = (
@@ -1550,11 +1770,13 @@ impl Render for PanelPart {
             state.edits().cloned(),
             state.target().map(Kind::of),
         ) else {
+            self.main_shown = None;
             return root;
         };
         let card_edited = state.card().is_some_and(|card| card.edited.is_some());
         let valid = valid(state);
         let duration_ms = state.duration_ms();
+        let quick_off = quick_off(state);
         let jobs = self.model.read(cx).jobs(cx);
         let main = main_state(state, jobs);
         let advanced = self.advanced_on(cx);
@@ -1565,9 +1787,19 @@ impl Render for PanelPart {
         let notice = self.notice(kind, limit, cx);
         let c = theme(cx).colors;
 
-        let mut panel = root.child(self.targets_list(kind, estimate, window, cx));
+        // The content above the buttons: it scrolls in a box that is lower than it, and the
+        // buttons stay in view below it.
+        let content_height = Rc::new(Cell::new(0.0f32));
+        let measured = Rc::clone(&content_height);
+        let mut content = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(size::SPACE_3))
+            .child(self.targets_list(kind, estimate, window, cx));
         if kind == Kind::Custom {
-            panel = panel.child(self.custom_fields(&clip, advanced, cx));
+            content = content.child(self.custom_fields(&clip, advanced, cx));
         }
         let smooth_tip = if self.smooth_available {
             TIP_SMOOTH
@@ -1576,7 +1808,7 @@ impl Render for PanelPart {
         };
         let s = self.state.clone();
         let smooth_edits = edits.clone();
-        panel = panel.child(
+        content = content.child(
             div()
                 .flex()
                 .flex_none()
@@ -1602,7 +1834,7 @@ impl Render for PanelPart {
                 ),
         );
         if let Some(prediction) = prediction {
-            panel = panel.child(self.size_meter(
+            content = content.child(self.size_meter(
                 &prediction,
                 limit,
                 kind,
@@ -1613,8 +1845,65 @@ impl Render for PanelPart {
             ));
         }
         if let Some(notice) = notice {
-            panel = panel.child(InfoBar::new("notice", notice.kind, notice.title).tip(notice.tip));
+            content =
+                content.child(InfoBar::new("notice", notice.kind, notice.title).tip(notice.tip));
         }
+        let content = content.child(
+            canvas(
+                move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        // CCR 4: the kit scroll area always shows its bar; the panel uses it only while its
+        // content is higher than its box, so a panel that fits keeps its full width.
+        let scrolls = self.scrolls;
+        let me = cx.entity().downgrade();
+        let upper = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .map(|el| {
+                if scrolls {
+                    el.child(
+                        ScrollArea::new("export-scroll")
+                            .track(&self.scroll)
+                            .child(content),
+                    )
+                } else {
+                    el.child(content)
+                }
+            })
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let need = content_height.get() > f32::from(bounds.size.height) + 0.5;
+                        if need != scrolls {
+                            let me = me.clone();
+                            window.defer(cx, move |_, cx| {
+                                me.update(cx, |panel, cx| {
+                                    if panel.scrolls != need {
+                                        panel.scrolls = need;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+
         let can_export = valid
             && prediction.is_some_and(|p| p.video_bitrate.is_some())
             && main
@@ -1622,6 +1911,9 @@ impl Render for PanelPart {
                 .is_some_and(|main| main.state != SaveState::Nothing);
         let main_state = main.as_ref().map_or(SaveState::Nothing, |main| main.state);
         let percent = percent_of(main.as_ref().and_then(|main| main.save_job.as_ref()));
+        self.main_shown = main.as_ref().map(|main| (main.state, percent));
+        // `.btn-state`: the symbol and the word at the left; a spacer before the meter.
+        // CCR 2: the kit has no state look (no hover, the default cursor, a 12 px symbol).
         let save_button = match main_state {
             SaveState::Save | SaveState::Nothing => Button::new("save", "Save")
                 .kind(ButtonKind::Primary)
@@ -1630,22 +1922,23 @@ impl Render for PanelPart {
                 .hint("Ctrl+S")
                 .disabled(!can_export)
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-            // CCR 2: `.btn-state` puts the symbol next to the word at the left of a block
-            // button; the kit `Button::block` spreads the symbol, the word and the meter.
             SaveState::Saved => Button::new("save", "Saved")
                 .size(ButtonSize::Large)
                 .block()
-                .icon(IconName::Check),
+                .icon(IconName::Check)
+                .extra(div().flex_1()),
             SaveState::Queued => Button::new("save", "Queued")
                 .size(ButtonSize::Large)
                 .block()
                 .icon(IconName::More)
-                .aria("Save: queued"),
+                .aria("Save: queued")
+                .extra(div().flex_1()),
             SaveState::Running => Button::new("save", format!("{percent}%"))
                 .size(ButtonSize::Large)
                 .block()
                 .icon(IconName::Play)
                 .aria(format!("Save: running, {percent}%"))
+                .extra(div().flex_1())
                 .extra(
                     div()
                         .w(px(56.0))
@@ -1656,7 +1949,7 @@ impl Render for PanelPart {
                         .child(
                             div()
                                 .h_full()
-                                .w(relative(percent as f32 / 100.0))
+                                .w(relative(percent.min(100) as f32 / 100.0))
                                 .bg(c.text),
                         ),
                 ),
@@ -1665,6 +1958,7 @@ impl Render for PanelPart {
             Button::new("save-as-new", "Queued")
                 .block()
                 .icon(IconName::Check)
+                .extra(div().flex_1())
         } else {
             Button::new("save-as-new", "Save as new")
                 .block()
@@ -1680,69 +1974,71 @@ impl Render for PanelPart {
         } else {
             TIP_ORIGINAL_NONE.to_owned()
         };
-        let quick_off = whole(&edits, duration_ms) || !for_export(&edits).is_cuts_only() || !valid;
         let quick_tip = quick_cut_tip(&edits, duration_ms, self.found.copy.as_ref());
         let row = || div().flex().items_center().gap(px(size::SPACE_2));
-        panel.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(size::SPACE_2))
-                .mt_auto()
-                .child(
-                    row().child(save_button).child(
-                        Help::new("help-save", "Save", save_tip(main_state))
-                            .end()
-                            .up(),
-                    ),
-                )
-                .child(
-                    row().child(new_button).child(
-                        Help::new("help-save-as-new", "Save as new", TIP_SAVE_AS_NEW)
-                            .end()
-                            .up(),
-                    ),
-                )
-                .child(
-                    row()
-                        .child(
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(size::SPACE_2))
+            .child(
+                row().child(save_button).child(
+                    Help::new("help-save", "Save", save_tip(main_state))
+                        .end()
+                        .up(),
+                ),
+            )
+            .child(
+                row().child(new_button).child(
+                    Help::new("help-save-as-new", "Save as new", TIP_SAVE_AS_NEW)
+                        .end()
+                        .up(),
+                ),
+            )
+            .child(
+                row()
+                    .child(
+                        // The 2 buttons are equal halves (spec section 16.4): each sits in an
+                        // area of the same style, so both take the same share of the row.
+                        div().flex().flex_1().min_w_0().child(
                             Button::new("original", "Original")
                                 .block()
                                 .disabled(!card_edited)
                                 .on_click(cx.listener(|this, _, _, cx| this.revert(cx))),
-                        )
-                        .child(
-                            Help::new("help-original", "Original", original_tip)
-                                .center()
-                                .up(),
-                        )
-                        .child(
-                            div()
-                                .id("quick-cut-area")
-                                .flex()
-                                .flex_1()
-                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                    let shown = *hovered && !quick_off;
-                                    if this.quick_cut_hover != shown {
-                                        this.quick_cut_hover = shown;
-                                        this.quick_cut_shown(shown, cx);
-                                    }
-                                }))
-                                .child(
-                                    Button::new("quick-cut", "Quick cut")
-                                        .block()
-                                        .disabled(quick_off)
-                                        .with_focus(self.quick_cut.clone())
-                                        .on_click(cx.listener(|this, _, _, cx| this.quick_cut(cx))),
-                                ),
-                        )
-                        .child(
-                            Help::new("help-quick-cut", "Quick cut", quick_tip)
-                                .end()
-                                .up(),
                         ),
-                ),
-        )
+                    )
+                    .child(
+                        Help::new("help-original", "Original", original_tip)
+                            .center()
+                            .up(),
+                    )
+                    .child(
+                        div()
+                            .id("quick-cut-area")
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if this.quick_cut_hover != *hovered {
+                                    this.quick_cut_hover = *hovered;
+                                    this.sync_quick_cut(cx);
+                                }
+                            }))
+                            .child(
+                                Button::new("quick-cut", "Quick cut")
+                                    .block()
+                                    .disabled(quick_off)
+                                    .with_focus(self.quick_cut.clone())
+                                    .on_click(cx.listener(|this, _, _, cx| this.quick_cut(cx))),
+                            ),
+                    )
+                    .child(
+                        Help::new("help-quick-cut", "Quick cut", quick_tip)
+                            .end()
+                            .up(),
+                    ),
+            );
+        root.child(upper).child(buttons)
     }
 }
 
@@ -1755,8 +2051,10 @@ fn label(id: &'static str, word: &str, cx: &App) -> impl IntoElement {
 }
 
 impl PanelPart {
-    /// The 4 targets (`.targets`, spec section 6.4): a radio group with 1 Tab stop; the arrows
-    /// move the selection, as the radio buttons of the browser do.
+    /// The 4 targets (`.targets`, spec section 6.4): a radio group with 1 Tab stop; Up and Down
+    /// move the selection, as the radio buttons of the browser do. Left, Right, Home, End, Page
+    /// Up and Page Down stay keys of the editor (`preventDefault` of `Editor.svelte` lines 1337
+    /// and 1343). The focus follows a target that a key 1 to 4 or `Fit` of a snackbar chose.
     fn targets_list(
         &self,
         kind: Kind,
@@ -1766,6 +2064,15 @@ impl PanelPart {
     ) -> gpui::Stateful<gpui::Div> {
         let c = theme(cx).colors;
         let selected = kind.index();
+        if self
+            .targets
+            .iter()
+            .enumerate()
+            .any(|(index, focus)| index != selected && focus.is_focused(window))
+        {
+            let target = self.targets[selected].clone();
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
         let rows: Vec<_> = Kind::ALL
             .into_iter()
             .enumerate()
@@ -1804,7 +2111,7 @@ impl PanelPart {
                     })
                     .aria_position_in_set(index + 1)
                     .aria_size_of_set(Kind::ALL.len())
-                    .key_context(crate::kit::CONTROL)
+                    .key_context(crate::kit::PRESS)
                     .track_focus(&focus.tab_stop(checked))
                     .flex()
                     .items_center()
@@ -1822,8 +2129,8 @@ impl PanelPart {
                     .on_key_down(cx.listener(
                         move |this, event: &gpui::KeyDownEvent, window, cx| {
                             let step: isize = match crate::kit::key(event) {
-                                Some("right" | "down") => 1,
-                                Some("left" | "up") => -1,
+                                Some("down") => 1,
+                                Some("up") => -1,
                                 Some("space") => 0,
                                 _ => return,
                             };
@@ -1924,6 +2231,8 @@ impl PanelPart {
             .border_t_0()
             .border_color(c.text);
         if advanced {
+            // CCR 3: `.custom-fields > .segmented` fills the row with 3 equal cells; the kit
+            // `Segmented` keeps its natural width.
             fields = fields.child(
                 Segmented::new(
                     "size-mode",

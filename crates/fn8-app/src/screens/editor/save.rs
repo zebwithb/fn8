@@ -10,6 +10,11 @@
 //! copy; while a Save of these edits waits or runs, no second job: the window copies the clip
 //! at its end. While the job of a copy waits or runs, the button shows it and does nothing, and
 //! the snackbar `Copy queued` has `Cancel`. The end of that job shows its snackbar here.
+//!
+//! The shell keeps the editor after the user leaves it: as the effect of `Editor.svelte` (lines
+//! 1150 to 1165) dies with its screen, no observer of this part acts while the editor does not
+//! show (no copy of a window at the end of a Save, no snackbar), and a reply of a call that
+//! started on another clip changes nothing of the clip that shows now.
 
 use std::rc::Rc;
 
@@ -21,8 +26,8 @@ use gpui::{
 };
 
 use super::panel::{
-    after_flush, copied, copied_snack, failure_snack, keep_now, listed, main_state, percent_of,
-    queue_save, show,
+    after_flush, copied, copied_snack, editor_shows, failure_snack, keep_now, listed, main_state,
+    percent_of, queue_save, show,
 };
 use super::state::CopyWait;
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};
@@ -41,16 +46,29 @@ pub fn copy_title(copies: Copies) -> &'static str {
     }
 }
 
+/// What the part shows: the button `Keep` or `Kept`, and the state of `Copy` (the job that it
+/// waits for with its percent, or what it gives).
+type Shown = (bool, bool, Option<(u64, Option<u32>)>, Copies);
+
 /// The part of the editor for `Keep` and `Copy` at the end of the header.
 pub struct SavePart {
     model: Entity<AppModel>,
-    _app: Entity<AppView>,
+    app: Entity<AppView>,
     state: Entity<EditorState>,
+    /// The count of the opens of a clip: a reply of a call that started before the newest open
+    /// changes nothing of the clip that shows now.
+    opens: u64,
     /// `Keep` moved the clip: the button shows `Kept` (spec section 20.7 rule 7).
     kept: bool,
+    /// A Keep or a Copy waits for its reply: a second key moves nothing and adds no job.
+    keeping: bool,
+    copying: bool,
     /// The job that Copy waits for was in the list of the queue once: a job that is gone
     /// after that ended (a job that the list does not have yet still waits).
     wait_seen: bool,
+    /// What the part showed at its last draw: a change of another value draws nothing.
+    shown: Option<Shown>,
+    draws: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,13 +83,17 @@ impl EditorPart for SavePart {
         let subscriptions = vec![
             cx.subscribe(&state, |this, state, event, cx| match event {
                 EditorEvent::Clip if state.read(cx).card().is_none() => {
+                    this.opens += 1;
                     this.kept = false;
+                    this.keeping = false;
+                    this.copying = false;
                     this.wait_seen = false;
+                    this.shown = None;
                     cx.notify();
                 }
                 EditorEvent::Moved { .. } => {
                     this.kept = true;
-                    cx.notify();
+                    this.refresh(cx);
                 }
                 EditorEvent::Order(EditorOrder::Copy) => this.copy_now(cx),
                 EditorEvent::Order(EditorOrder::Keep) => this.keep(cx),
@@ -80,23 +102,58 @@ impl EditorPart for SavePart {
                 | EditorEvent::Loaded
                 | EditorEvent::Edits
                 | EditorEvent::Target
-                | EditorEvent::Versions => cx.notify(),
+                | EditorEvent::Versions => this.refresh(cx),
                 _ => {}
             }),
             AppModel::observe(&model, PartKind::Jobs, cx, |this, cx| this.on_jobs(cx)),
         ];
         Self {
             model,
-            _app: app,
+            app,
             state,
+            opens: 0,
             kept: false,
+            keeping: false,
+            copying: false,
             wait_seen: false,
+            shown: None,
+            draws: 0,
             _subscriptions: subscriptions,
         }
     }
 }
 
 impl SavePart {
+    /// The draws of the part so far: a frame of the player draws none.
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
+    /// The editor shows (see [`editor_shows`]).
+    fn shows(&self, cx: &App) -> bool {
+        editor_shows(&self.app, cx)
+    }
+
+    /// What the part shows now.
+    fn shown_now(&self, cx: &App) -> Option<Shown> {
+        let state = self.state.read(cx);
+        state.clip()?;
+        let wait = self.copy_job(cx).map(|job| {
+            let running = matches!(job.state, ExportState::Running { .. });
+            (job.id, running.then(|| percent_of(Some(job))))
+        });
+        let copies = main_state(state, self.model.read(cx).jobs(cx))
+            .map_or(Copies::Original, |main| copies_for(main.state));
+        Some((self.kept, listed(state), wait, copies))
+    }
+
+    /// Draw again when what the part shows changed.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.shown != self.shown_now(cx) {
+            cx.notify();
+        }
+    }
+
     /// The Save job that Copy waits for, while it waits or runs (`copyJob`).
     fn copy_job<'a>(&self, cx: &'a App) -> Option<&'a QueuedExport> {
         let wait = self.state.read(cx).versions().copy_wait?;
@@ -106,11 +163,24 @@ impl SavePart {
         })
     }
 
-    /// `Keep` (K): only for a clip of the list Highlights.
+    /// `Keep` (K): only for a clip of the list Highlights, 1 move at a time.
     fn keep(&mut self, cx: &mut Context<Self>) {
-        if listed(self.state.read(cx)) {
-            keep_now(&self.model, &self.state, cx).detach();
+        if self.keeping || !self.shows(cx) || !listed(self.state.read(cx)) {
+            return;
         }
+        self.keeping = true;
+        let opens = self.opens;
+        let keep = keep_now(&self.model, &self.app, &self.state, cx);
+        cx.spawn(async move |this, cx| {
+            keep.await;
+            this.update(cx, |this, _| {
+                if this.opens == opens {
+                    this.keeping = false;
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Copy waits for the Save job `id` (spec section 16.5 rules 2 and 3, `waitForCopy`): the
@@ -140,16 +210,21 @@ impl SavePart {
                     .detach();
             }),
         ));
+        let shows = self.shows(cx);
         self.model.update(cx, |model, cx| {
             model.claim_job(id);
-            model.show_snack(snack, cx);
+            if shows {
+                model.show_snack(snack, cx);
+            }
         });
         self.on_jobs(cx);
     }
 
-    /// `Copy` of the header (Ctrl+C, `copyNow`).
+    /// `Copy` of the header (Ctrl+C, `copyNow`). A second Ctrl+C before the reply, or before
+    /// the job of the copy is in the list of the queue, adds nothing.
     fn copy_now(&mut self, cx: &mut Context<Self>) {
-        if self.copy_job(cx).is_some() {
+        let waits = self.state.read(cx).versions().copy_wait.is_some() && !self.wait_seen;
+        if self.copying || waits || self.copy_job(cx).is_some() || !self.shows(cx) {
             return;
         }
         let state = self.state.read(cx);
@@ -159,25 +234,36 @@ impl SavePart {
         let Some(main) = main_state(state, self.model.read(cx).jobs(cx)) else {
             return;
         };
+        let opens = self.opens;
         match (main.state, main.save_job) {
             (SaveState::Saved | SaveState::Nothing, _) => {
+                self.copying = true;
                 let path = source.path.clone();
                 let copy = after_flush(&self.model, &self.state, cx, move |app| {
                     app.copy_clip(&path, Some(target))
                 });
                 cx.spawn(async move |this, cx| {
                     let done = copy.await;
-                    this.update(cx, |this, cx| match done {
-                        Ok(ClipCopy::Queued { id }) => this.wait_for_copy(id, false, cx),
-                        Ok(ClipCopy::Copied { path }) => {
-                            let snack = if path == source.path {
-                                copied_snack(&this.state, source.bytes, source.limit_bytes)
-                            } else {
-                                copied()
-                            };
-                            show(&this.model, snack, cx);
+                    this.update(cx, |this, cx| {
+                        if this.opens != opens {
+                            return;
                         }
-                        Err(error) => show(&this.model, failure_snack(&error), cx),
+                        this.copying = false;
+                        match done {
+                            Ok(ClipCopy::Queued { id }) => this.wait_for_copy(id, false, cx),
+                            Ok(ClipCopy::Copied { path }) if this.shows(cx) => {
+                                let snack = if path == source.path {
+                                    copied_snack(&this.state, source.bytes, source.limit_bytes)
+                                } else {
+                                    copied()
+                                };
+                                show(&this.model, snack, cx);
+                            }
+                            Err(error) if this.shows(cx) => {
+                                show(&this.model, failure_snack(&error), cx);
+                            }
+                            _ => {}
+                        }
                     })
                     .ok();
                 })
@@ -187,13 +273,22 @@ impl SavePart {
                 self.wait_for_copy(job.id, true, cx);
             }
             _ => {
+                self.copying = true;
                 let add = queue_save(&self.model, &self.state, true, cx);
                 cx.spawn(async move |this, cx| {
                     let added = add.await;
-                    this.update(cx, |this, cx| match added {
-                        Ok(Some(id)) => this.wait_for_copy(id, false, cx),
-                        Ok(None) => {}
-                        Err(error) => show(&this.model, failure_snack(&error), cx),
+                    this.update(cx, |this, cx| {
+                        if this.opens != opens {
+                            return;
+                        }
+                        this.copying = false;
+                        match added {
+                            Ok(Some(id)) => this.wait_for_copy(id, false, cx),
+                            Err(error) if this.shows(cx) => {
+                                show(&this.model, failure_snack(&error), cx);
+                            }
+                            _ => {}
+                        }
                     })
                     .ok();
                 })
@@ -206,7 +301,12 @@ impl SavePart {
     /// its result. A job with no copy of its own gets its copy from this window. A failure or a
     /// cancel changes no clipboard.
     fn on_jobs(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
+        // A kept editor that does not show copies nothing and shows no snackbar (the effect of
+        // `Editor.svelte` dies with its screen); the next open starts again.
+        if !self.shows(cx) {
+            return;
+        }
+        self.refresh(cx);
         let Some(wait) = self.state.read(cx).versions().copy_wait else {
             return;
         };
@@ -277,6 +377,8 @@ impl SavePart {
 
 impl Render for SavePart {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
+        self.shown = self.shown_now(cx);
         let row = div()
             .id("editor-save")
             .flex()
