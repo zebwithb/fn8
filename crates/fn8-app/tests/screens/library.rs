@@ -2063,3 +2063,143 @@ fn gpu_library_pictures() {
     let failures = failures.lock().expect("the failures");
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// The CPU time of the draw of 1 wheel step over 500 clips, all selected (Ctrl+A), at 2560 x
+/// 1440 in a hidden window (`docs/workplan/WP-GP23.md` item 3): 30 steps down, then the
+/// median and the worst draw, printed. A hidden window only, under 60 s; after the run, read
+/// the System log for `nvlddmkm` events before any other GPU run.
+///
+/// `scripts/low.cmd cargo test -p fn8-app --test screens gpu_library_wheel -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn gpu_library_wheel_step_draw_time() {
+    let times = Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
+    let found = Arc::clone(&times);
+    gpui_platform::application()
+        .with_assets(fn8_app::icons::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            fn8_app::kit::init(cx);
+            fn8_app::shell::init(cx);
+            let names = cx.text_system().all_font_names();
+            fn8_app::theme::Theme::set_font(fn8_app::theme::pick_font(&names), cx);
+            cx.spawn(async move |cx| {
+                let result = wheel_steps(cx).await;
+                match result {
+                    Ok(steps) => found.lock().expect("the times").extend(steps),
+                    Err(error) => println!("the run failed: {error:#}"),
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    let mut times = times.lock().expect("the times").clone();
+    assert_eq!(times.len(), 30, "30 wheel steps drew");
+    times.sort_by(f64::total_cmp);
+    println!(
+        "wheel step at 2560 x 1440, 500 clips selected: median {:.2} ms, worst {:.2} ms",
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+}
+
+/// The 30 wheel steps of [`gpu_library_wheel_step_draw_time`]: the draw time of each, in ms.
+async fn wheel_steps(cx: &mut gpui::AsyncApp) -> gpui::Result<Vec<f64>> {
+    let (width, height) = (2560, 1440);
+    cx.update(|cx| fn8_app::theme::Theme::set(true, cx));
+    let mock = Arc::new(MockBackend::new());
+    let backend = Arc::clone(&mock);
+    let window: gpui::WindowHandle<AppView> = cx
+        .update(|cx| {
+            let model = cx.new(|cx| {
+                AppModel::new(
+                    fn8_app::model::quiet_app(backend),
+                    fn8_app::model::Startup::Quiet,
+                    cx,
+                )
+            });
+            cx.open_window(hidden(width, height), move |window, cx| {
+                cx.new(|cx| AppView::new(model, Route::Library, false, window, cx))
+            })
+        })
+        .await?;
+    fn8_app::shell::size_hidden_windows(width, height);
+    let any: gpui::AnyWindowHandle = window.into();
+    for _ in 0..100 {
+        let ready = window.update(cx, |view, _, cx| {
+            view.screen_view(ScreenId::Library)
+                .cloned()
+                .and_then(|view| view.downcast::<LibraryView>().ok())
+                .is_some_and(|library| library.read(cx).loaded())
+        })?;
+        if ready {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(30))
+            .await;
+    }
+    let library = window.update(cx, |view, _, _| {
+        view.screen_view(ScreenId::Library)
+            .cloned()
+            .and_then(|view| view.downcast::<LibraryView>().ok())
+            .expect("the library")
+    })?;
+    let base = mock_clips(&mock).remove(0);
+    let clips = many_clips(&base, 500);
+    let storage = mock.storage_usage().expect("the storage");
+    any.update(cx, |_, window, cx| {
+        library.update(cx, |library, cx| {
+            library.apply(
+                clips.clone(),
+                clips,
+                None,
+                storage,
+                ClipList::Clips,
+                Vec::new(),
+                window,
+                cx,
+            );
+            library.select_all(cx);
+        });
+    })?;
+    settled_picture(any, cx).await?;
+    // The pointer rests over the grid: the wheel moves the grid.
+    any.update(cx, |_, window, cx| {
+        let size = window.viewport_size();
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(size.width * 0.6, size.height * 0.6),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    })?;
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        let ms = any.update(cx, |_, window, cx| {
+            let size = window.viewport_size();
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(ScrollEvent {
+                    position: point(size.width * 0.6, size.height * 0.6),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    modifiers: Modifiers::none(),
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }),
+                cx,
+            );
+            let start = std::time::Instant::now();
+            window.draw(cx).clear(cx);
+            start.elapsed().as_secs_f64() * 1000.0
+        })?;
+        times.push(ms);
+        cx.background_executor()
+            .timer(Duration::from_millis(16))
+            .await;
+    }
+    any.update(cx, |_, window, _| window.remove_window())?;
+    Ok(times)
+}
