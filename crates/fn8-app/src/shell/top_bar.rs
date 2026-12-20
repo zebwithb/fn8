@@ -4,10 +4,10 @@
 //! only. The texts of the status come from `fn8_view::buffer`.
 
 use fn8_types::config::BufferMode;
-use fn8_view::buffer::{BufferView, MODES, buffer_view};
-use fn8_view::icon::Icon as ViewIcon;
+use fn8_view::buffer::{BufferState, BufferView, MODES, Source, buffer_view};
+use fn8_view::highlights::{StatusSign, StatusSignDetect, status_sign};
 use gpui::{
-    Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -29,21 +29,43 @@ pub fn modes() -> Vec<Segment<BufferMode>> {
         .collect()
 }
 
-/// The symbol of the app for a symbol of the view logic.
-fn icon(icon: ViewIcon) -> IconName {
-    match icon {
-        ViewIcon::StateOff => IconName::StateOff,
-        ViewIcon::StateAuto => IconName::StateAuto,
-        ViewIcon::StateBuffering => IconName::StateBuffering,
-        ViewIcon::StateSaving => IconName::StateSaving,
-        ViewIcon::StateError => IconName::StateError,
-        ViewIcon::Bang => IconName::Bang,
-        ViewIcon::Info => IconName::Info,
-    }
-}
-
 /// The text of a recorder that starts again (spec section 21.7 rule 8).
 const RESTARTING: &str = "fn8 starts the recorder again.";
+
+/// What the recorder status of the top bar shows: the bar draws again only when this changes
+/// (a status event or a change of the config that changes nothing here draws nothing).
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    /// The status and its cells (`None`: no status read yet).
+    view: Option<BufferView>,
+    /// The recorder starts again (`Restarting`).
+    restarts: bool,
+    /// The tag of the highlights while a game records (`statusSign` of `TopBar.svelte`).
+    sign: Option<StatusSign>,
+    /// The name of the game that records: it gets the ellipsis, the tag never does.
+    game: Option<String>,
+}
+
+impl Shown {
+    /// What the top bar shows for the status and the config of `model`.
+    fn of(model: &AppModel, cx: &App) -> Self {
+        let status = model.status(cx);
+        let view = status.map(|status| buffer_view(status, model.config(cx)));
+        let recording = status.flatten();
+        let game = view
+            .as_ref()
+            .filter(|view| {
+                view.source == Some(Source::Game) && view.state == Some(BufferState::Buffering)
+            })
+            .and_then(|_| recording.and_then(|status| status.game.clone()));
+        Self {
+            view,
+            restarts: model.recorder_restarts(cx),
+            sign: status_sign(recording),
+            game,
+        }
+    }
+}
 
 /// The top bar of the window.
 pub struct TopBar {
@@ -51,6 +73,9 @@ pub struct TopBar {
     app: WeakEntity<AppView>,
     active: ScreenId,
     demo: bool,
+    shown: Shown,
+    /// The count of the draws of the bar (the tests of its redraws).
+    draws: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,17 +87,34 @@ impl TopBar {
         demo: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
-            AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
-        ];
+        let subscriptions = [PartKind::Status, PartKind::Config]
+            .into_iter()
+            .map(|kind| AppModel::observe(&model, kind, cx, |this: &mut Self, cx| this.follow(cx)))
+            .collect();
+        let shown = Shown::of(model.read(cx), cx);
         Self {
             model,
             app,
             active: ScreenId::Library,
             demo,
+            shown,
+            draws: 0,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The status or the config changed: draw again only for a change that the bar shows.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let shown = Shown::of(self.model.read(cx), cx);
+        if shown != self.shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+
+    /// The count of the draws of the bar.
+    pub fn draws(&self) -> u32 {
+        self.draws
     }
 
     /// The screen of the selected tab.
@@ -150,21 +192,18 @@ impl TopBar {
         tabs
     }
 
-    fn status(
-        &self,
-        view: &BufferView,
-        restarts: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn status(&self, shown: &Shown, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let view = shown.view.as_ref()?;
         let c = theme(cx).colors;
         let absent = view.state.is_none();
-        let full: SharedString = if absent && restarts {
+        let restarting = absent && shown.restarts;
+        let full: SharedString = if restarting {
             RESTARTING.into()
         } else {
-            view.full.clone().into()
+            format!("{}{}", view.full, shown.sign.map_or("", |sign| sign.suffix)).into()
         };
         let model = self.model.clone();
-        div()
+        let status = div()
             .id("buffer-status")
             .role(Role::Status)
             .aria_label(full.clone())
@@ -176,40 +215,95 @@ impl TopBar {
             .whitespace_nowrap()
             .text_color(if view.error { c.text } else { c.text_secondary })
             .when(view.error, |el| el.font_weight(FontWeight::BOLD))
-            .tooltip(move |_, cx| crate::kit::tip_view(full.clone(), cx))
-            .map(|el| {
-                if absent && restarts {
-                    // The recorder restarts (the tray item Restart, an update): no Start.
-                    return el
-                        .child(Mark::new("status-wait", MarkKind::Wait))
-                        .child(text("status-text", "Restarting"));
-                }
-                let el = match view.icon {
-                    Some(name) => el.child(Icon::new(icon(name), c.text)),
-                    None => el.child(Mark::new("status-wait", MarkKind::Wait)),
-                };
-                el.when(view.desktop_tag, |el| {
-                    el.child(KindTag::new("status-desktop", "Desktop"))
-                })
-                .when(!view.text.is_empty(), |el| {
-                    el.child(if view.data {
-                        data("status-text", view.text.clone()).into_any_element()
-                    } else {
-                        text("status-text", view.text.clone()).into_any_element()
-                    })
-                })
-                .when(absent, |el| {
-                    el.child(Button::new("start", "Start").on_click(move |_, _, cx| {
-                        model.update(cx, |model, cx| model.launch_recorder(cx));
-                    }))
-                })
+            .tooltip(move |_, cx| crate::kit::tip_view(full.clone(), cx));
+        if restarting {
+            // The recorder restarts (the tray item Restart, an update): no Start.
+            return Some(
+                status
+                    .child(Mark::new("status-wait", MarkKind::Wait))
+                    .child(text("status-text", "Restarting"))
+                    .into_any_element(),
+            );
+        }
+        let status = match view.icon {
+            Some(name) => status.child(Icon::new(IconName::from(name), c.text)),
+            None => status.child(Mark::new("status-wait", MarkKind::Wait)),
+        };
+        let rest = shown
+            .game
+            .as_deref()
+            .and_then(|game| view.text.strip_prefix(game).map(|rest| (game, rest)));
+        let status = status
+            .when(view.desktop_tag, |el| {
+                el.child(KindTag::new("status-desktop", "Desktop"))
             })
-            .into_any_element()
+            .map(|el| match rest {
+                // `.status-text`: the name of the game gets "…" in a narrow top bar, and the
+                // rest of the data and the tag keep their width.
+                Some((game, rest)) => el.child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(data("status-game", game.to_owned())),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .child(data("status-text", rest.to_owned())),
+                        ),
+                ),
+                None if view.text.is_empty() => el,
+                None if view.data => el.child(data("status-text", view.text.clone())),
+                None => el.child(text("status-text", view.text.clone())),
+            })
+            .when(
+                shown
+                    .sign
+                    .is_some_and(|sign| sign.detect == StatusSignDetect::Lost),
+                |el| el.child(Mark::new("status-lost", MarkKind::Warning)),
+            )
+            .when_some(shown.sign, |el, sign| {
+                el.child(highlight_tag(sign.detect, cx))
+            })
+            .when(absent, |el| {
+                el.child(Button::new("start", "Start").on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| model.launch_recorder(cx));
+                }))
+            });
+        Some(status.into_any_element())
     }
+}
+
+/// The tag of the highlights at the end of the status (`.highlight-tag`, spec section 20.6):
+/// the look of `.kind-tag` in the text color.
+fn highlight_tag(detect: StatusSignDetect, cx: &App) -> gpui::AnyElement {
+    let c = theme(cx).colors;
+    let word = match detect {
+        StatusSignDetect::Watching => "HIGHLIGHTS",
+        StatusSignDetect::Lost => "NO DETECTION",
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(16.0))
+        .px(px(size::SPACE_1))
+        .border(px(size::LINE))
+        .border_color(c.stroke_control)
+        .text_color(c.text)
+        .type_style(font::CAPTION_STRONG)
+        .child(text("status-highlights", word))
+        .into_any_element()
 }
 
 impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         let c = theme(cx).colors;
         let brand = div()
             .flex()
@@ -243,18 +337,10 @@ impl Render for TopBar {
                     .child(text("topbar-title", "Setup")),
             );
         }
-        let (view, restarts) = {
-            let model = self.model.read(cx);
-            let config = model.config(cx);
-            let restarts = model.recorder_restarts(cx);
-            (
-                model.status(cx).map(|status| buffer_view(status, config)),
-                restarts,
-            )
-        };
         let tabs = self.tabs(window, cx);
-        let status = view.as_ref().map(|view| self.status(view, restarts, cx));
-        let mode = view.as_ref().and_then(|view| view.mode);
+        let shown = self.shown.clone();
+        let status = self.status(&shown, cx);
+        let mode = shown.view.as_ref().and_then(|view| view.mode);
         let mode_model = self.model.clone();
         bar.child(
             div()
