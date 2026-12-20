@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -121,7 +121,7 @@ impl PartialEq for CardProps {
 /// that it shows changes. The picture of its hover preview draws this view only.
 pub struct CardView {
     library: WeakEntity<LibraryView>,
-    path: PathBuf,
+    path: Rc<Path>,
     focus: FocusHandle,
     /// The menu of the card with the focus ring (Shift+F10).
     menu: MenuHandle,
@@ -136,7 +136,7 @@ impl CardView {
     /// The view of the card of `path` with `props`.
     fn new(
         library: &Entity<LibraryView>,
-        path: PathBuf,
+        path: Rc<Path>,
         focus: FocusHandle,
         menu: MenuHandle,
         failed_thumbs: Rc<RefCell<HashSet<PathBuf>>>,
@@ -173,11 +173,6 @@ impl CardView {
         Rc::clone(&self.props.clip)
     }
 
-    /// The card has the focus ring.
-    pub(super) fn ring(&self) -> bool {
-        self.props.ring
-    }
-
     /// A callback of the card on the Library.
     fn on(
         &self,
@@ -210,7 +205,7 @@ impl Render for CardView {
         let on_favorite = self
             .on(move |this, window, cx| this.favorite(vec![LibraryClip::clone(&c)], window, cx));
         let p = path.clone();
-        let on_copy = self.on(move |this, _, cx| this.copy(vec![p.clone()], cx));
+        let on_copy = self.on(move |this, _, cx| this.copy(vec![p.to_path_buf()], cx));
         let c = Rc::clone(clip);
         let on_keep =
             self.on(move |this, window, cx| this.keep(vec![LibraryClip::clone(&c)], window, cx));
@@ -238,9 +233,9 @@ impl Render for CardView {
         };
         let failed = {
             let failed = Rc::clone(&self.failed_thumbs);
-            let thumb = clip.thumb.clone();
+            let c = Rc::clone(clip);
             move || {
-                if let Some(thumb) = &thumb {
+                if let Some(thumb) = &c.thumb {
                     failed.borrow_mut().insert(thumb.clone());
                 }
             }
@@ -269,7 +264,10 @@ impl Render for CardView {
                 .as_ref()
                 .map(|player| video(player).cover().into_any_element()),
         )
-        .menu(LibraryView::menu_for(clip, &self.library))
+        .menu({
+            let (c, view) = (Rc::clone(clip), self.library.clone());
+            move || LibraryView::menu_for(&c, &view)
+        })
         .menu_handle(props.ring.then(|| self.menu.clone()))
         .on_menu_close(closed)
         .on_click(on_click)
@@ -1144,7 +1142,15 @@ impl LibraryView {
                         let focus = card_focus(&cards, &path, cx);
                         let (menu, failed) = (menu.clone(), Rc::clone(&failed));
                         let card = cx.new(|cx| {
-                            CardView::new(&library, path.clone(), focus, menu, failed, props, cx)
+                            CardView::new(
+                                &library,
+                                Rc::from(path.as_path()),
+                                focus,
+                                menu,
+                                failed,
+                                props,
+                                cx,
+                            )
                         });
                         views.borrow_mut().insert(path, card.clone());
                         card

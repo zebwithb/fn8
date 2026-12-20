@@ -57,6 +57,8 @@ pub type OnCardClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type OnCardHover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// The `...` menu of a card closed: `true` after an item ran.
 pub type OnCardMenuClose = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// The maker of the items of the `...` menu of a card.
+pub type CardMenu = Rc<dyn Fn() -> Vec<Option<MenuItem>>>;
 
 /// The Fit of a card in its foot (`fit` of `ClipCard.svelte`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,7 +250,7 @@ pub struct ClipCard {
     fit: Option<FitFoot>,
     rename: Option<Entity<TextInput>>,
     preview: Option<AnyElement>,
-    menu: Vec<Option<MenuItem>>,
+    menu: Option<CardMenu>,
     menu_handle: Option<MenuHandle>,
     on_menu_close: Option<OnCardMenuClose>,
     on_click: Option<OnCardClick>,
@@ -293,7 +295,7 @@ impl ClipCard {
             fit: None,
             rename: None,
             preview: None,
-            menu: Vec::new(),
+            menu: None,
             menu_handle: None,
             on_menu_close: None,
             on_click: None,
@@ -389,9 +391,11 @@ impl ClipCard {
         self
     }
 
-    /// The items of the `...` menu (`None`: a separator).
-    pub fn menu(mut self, items: Vec<Option<MenuItem>>) -> Self {
-        self.menu = items;
+    /// The items of the `...` menu (`None`: a separator), made by `items` only when the card
+    /// shows its `...` (on hover, on the focus card, with the focus in the card): a draw of
+    /// the other cards makes no item.
+    pub fn menu(mut self, items: impl Fn() -> Vec<Option<MenuItem>> + 'static) -> Self {
+        self.menu = Some(Rc::new(items));
         self
     }
 
@@ -656,14 +660,18 @@ impl ClipCard {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                MenuButton::new(child_id(&self.id, "more"), "More", self.menu.clone())
-                    .cell()
-                    .menu_name("Clip")
-                    .tab_stop(self.focus_card)
-                    .when_some(self.menu_handle.as_ref(), |menu, handle| menu.track(handle))
-                    .when_some(on_close, |menu, on_close| {
-                        menu.on_close(move |ran, window, cx| on_close(ran, window, cx))
-                    }),
+                MenuButton::new(
+                    child_id(&self.id, "more"),
+                    "More",
+                    self.menu.as_ref().map(|items| items()).unwrap_or_default(),
+                )
+                .cell()
+                .menu_name("Clip")
+                .tab_stop(self.focus_card)
+                .when_some(self.menu_handle.as_ref(), |menu, handle| menu.track(handle))
+                .when_some(on_close, |menu, on_close| {
+                    menu.on_close(move |ran, window, cx| on_close(ran, window, cx))
+                }),
             )
             .into_any_element()
     }
@@ -896,7 +904,8 @@ impl RenderOnce for ClipCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
         let label = card_label(&self.clip, self.mark, self.expiring);
-        let tip: SharedString = card_title(&self.clip).into();
+        // The tooltip text is made when the tooltip shows, not at each draw.
+        let tip_clip = Rc::clone(&self.clip);
         let press =
             window.use_keyed_state(child_id(&self.id, "press"), cx, |_, _| Press::default());
         let cells = self.cells(window, cx);
@@ -982,7 +991,7 @@ impl RenderOnce for ClipCard {
             .border_color(border)
             .bg(bg)
             .cursor_pointer()
-            .tooltip(move |_, cx| tip_view(tip.clone(), cx))
+            .tooltip(move |_, cx| tip_view(card_title(&tip_clip).into(), cx))
             .when_some(on_hover, |el, on_hover| {
                 el.on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
             })
