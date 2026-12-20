@@ -22,7 +22,8 @@ use gpui::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{Section, row};
+use super::clip::is_recording;
+use super::{RowHelp, Section, row, row_with};
 use crate::icons::IconName;
 use crate::kit::lost_bar::LostBar;
 use crate::kit::number::{NumberField, NumberFieldEvent, NumberSpec};
@@ -86,6 +87,20 @@ fn set_kind(config: &mut HighlightsConfig, kind: KindRow, on: bool) {
     }
 }
 
+/// The values of the status that the section Highlights shows: the detection state and its
+/// lost game (`highlights`), and the game that it records (the row of a game with no
+/// detector). Another change draws nothing: a press of push to talk, the free disk room, the
+/// last press.
+type HighlightsShown = Option<(fn8_types::highlight::HighlightsStatus, bool, Option<String>)>;
+
+fn highlights_status(model: &Entity<AppModel>, cx: &App) -> HighlightsShown {
+    model
+        .read(cx)
+        .status(cx)
+        .flatten()
+        .map(|s| (s.highlights.clone(), is_recording(s), s.game.clone()))
+}
+
 /// The section Highlights.
 pub struct HighlightsSection {
     model: Entity<AppModel>,
@@ -108,6 +123,8 @@ pub struct HighlightsSection {
     /// The count of the reads of the usage, and of the opens and the leaves: a reply of an
     /// older read changes nothing.
     reads: u64,
+    /// The values of the status that the section draws now.
+    shown_status: HighlightsShown,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -138,12 +155,19 @@ impl Section for HighlightsSection {
                 }
                 cx.notify();
             }),
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Status, cx, |this, cx| {
+                let now = highlights_status(&this.model, cx);
+                if this.shown && now != this.shown_status {
+                    this.shown_status = now;
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&cap, |this, _, event: &NumberFieldEvent, cx| {
                 let NumberFieldEvent::Changed(value) = event;
                 this.set_cap(*value, cx);
             }),
         ];
+        let shown_status = highlights_status(&model, cx);
         Self {
             model,
             games: Vec::new(),
@@ -156,6 +180,7 @@ impl Section for HighlightsSection {
             shown: false,
             opens: 0,
             reads: 0,
+            shown_status,
             _subscriptions: subscriptions,
         }
     }
@@ -169,6 +194,10 @@ impl Section for HighlightsSection {
             self.undo_cap = None;
             self.focus_name = None;
             return;
+        }
+        if self.shown_status != highlights_status(&self.model, cx) {
+            self.shown_status = highlights_status(&self.model, cx);
+            cx.notify();
         }
         // `onMount`: the games of the detectors and the size of the list, each time the
         // section opens.
@@ -246,24 +275,40 @@ impl HighlightsSection {
     }
 
     /// `Save highlights`: the first use gives the focus to the help of `Reads`, so its
-    /// tooltip opens 1 time.
+    /// tooltip opens 1 time, after a good write and while the section shows
+    /// (`if (!(await save(..)) || !on) return` of `setEnabled`).
     pub fn set_enabled(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut next) = self.config(cx) else {
             return;
         };
         next.enabled = on;
-        self.save(next, cx);
-        if on
-            && self
-                .model
-                .update(cx, |model, cx| model.first_time(INTRODUCED, cx))
-        {
-            let focus = self.reads_focus.clone();
-            window.defer(cx, move |window, cx| window.focus(&focus, cx));
-        }
+        let written = self.model.update(cx, |model, cx| {
+            model.update_config_task(|config| config.highlights = next, cx)
+        });
+        let open = self.opens;
+        cx.spawn_in(window, async move |this, cx| {
+            if !written.await || !on {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                if !this.shown || open != this.opens {
+                    return;
+                }
+                if this
+                    .model
+                    .update(cx, |model, cx| model.first_time(INTRODUCED, cx))
+                {
+                    window.focus(&this.reads_focus, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    /// The field `Cap in GB` took `value`: a new cap, with `Undo` while `Clips expire` shows.
+    /// The field `Cap in GB` took `value`: a new cap, with `Undo` while `Clips expire` shows
+    /// after a good write (`if (await save(..)) undoCap = before` of `setCap`); the usage is
+    /// read again after the write.
     pub fn set_cap(&mut self, value: f64, cx: &mut Context<Self>) {
         let Some(mut next) = self.config(cx) else {
             return;
@@ -277,9 +322,25 @@ impl HighlightsSection {
         }
         let before = next.cap_bytes;
         next.cap_bytes = gb as u64 * GB;
-        self.save(next, cx);
-        self.undo_cap = Some(before);
-        self.read_usage(cx);
+        let written = self.model.update(cx, |model, cx| {
+            model.update_config_task(|config| config.highlights = next, cx)
+        });
+        let open = self.opens;
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            this.update(cx, |this, cx| {
+                // A leave of the section ends its `Undo`: a late reply sets none.
+                if open != this.opens {
+                    return;
+                }
+                if written {
+                    this.undo_cap = Some(before);
+                }
+                this.read_usage(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// `Undo` of `Clips expire`: the cap before the last change.
@@ -361,33 +422,13 @@ impl HighlightsSection {
 
     /// The `Reads` row: its help glyph has a focus handle, so the first use opens its tip.
     fn render_reads(&self, cx: &App) -> gpui::AnyElement {
-        // CCR 8: `row_with` has no help glyph with a focus handle (`Help::with_focus`), so this
-        // row has the layout of `row` with its own glyph until `RowHelp` gets one.
-        let c = theme(cx).colors;
-        div()
-            .id("row-reads")
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(size::SPACE_6))
-            .min_h(px(44.0))
-            .py(px(6.0))
-            .border_b(px(size::LINE))
-            .border_color(c.stroke)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(size::SPACE_2))
-                    .child(text("row-reads-name", "Reads"))
-                    .child(
-                        Help::new("row-reads-help", "Reads", TIP_READS)
-                            .with_focus(self.reads_focus.clone()),
-                    ),
-            )
-            .child(text("reads-value", "Own recording only"))
-            .into_any_element()
+        row_with(
+            "reads",
+            "Reads",
+            RowHelp::Focus(TIP_READS, &self.reads_focus),
+            text("reads-value", "Own recording only"),
+            cx,
+        )
     }
 
     fn render_row(
@@ -652,17 +693,23 @@ impl Render for HighlightsSection {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{KeyDownEvent, Keystroke, TestAppContext};
+    use gpui::{Entity, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 
     use super::HighlightsSection;
     use crate::screens::settings::Section as _;
-    use crate::screens::settings::games::test_app;
+    use crate::screens::settings::test_app::section_with;
+
+    /// The section Highlights of the sample app.
+    fn highlights(cx: &mut TestAppContext) -> (&mut VisualTestContext, Entity<HighlightsSection>) {
+        let (cx, _, section) = section_with(cx, "highlights", "Highlights", |_| {});
+        (cx, section)
+    }
 
     /// Up or Down in a list with no game whose switch can take the focus takes the key and
     /// moves nothing: no panic.
     #[gpui::test]
     fn the_arrows_in_a_list_with_no_open_game_move_nothing(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        let (cx, section) = highlights(cx);
         let event = KeyDownEvent {
             keystroke: Keystroke::parse("down").expect("a key"),
             is_held: false,
@@ -682,7 +729,7 @@ mod tests {
     /// (the mock reads the cap from its config).
     #[gpui::test]
     fn the_usage_of_a_new_cap_reads_the_new_cap(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        let (cx, section) = highlights(cx);
         cx.update(|_, cx| {
             section.update(cx, |section, cx| {
                 section.set_cap(20.0, cx);
@@ -700,7 +747,7 @@ mod tests {
     /// leave ends `Undo` of `Clips expire`.
     #[gpui::test]
     fn the_replies_after_a_leave_change_nothing(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<HighlightsSection>(cx, "highlights", "Highlights");
+        let (cx, section) = highlights(cx);
         cx.update(|window, cx| {
             section.update(cx, |section, cx| {
                 section.games.clear();

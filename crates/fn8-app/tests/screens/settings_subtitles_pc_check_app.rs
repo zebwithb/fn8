@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use fn8_app::model::{AppModel, local_now};
+use fn8_app::model::{AppModel, PcState, UpdateState, local_now};
 use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_subtitles::{DownloadFailure, ModelState};
@@ -574,6 +574,17 @@ fn del_removes_the_voice_of_the_row_whose_cross_has_the_focus(cx: &mut TestAppCo
     );
 }
 
+/// Del on the only voice: the help glyph of `Voices` takes the focus, so Tab goes on from the
+/// section and not from the first Tab stop of the window.
+#[gpui::test]
+fn del_on_the_only_voice_gives_the_focus_to_the_help_of_voices(cx: &mut TestAppContext) {
+    let (mock, _, _, cx) = open(cx, with_voices(&["Mira"]), "subtitles");
+    click(cx, "voice-0");
+    keys(cx, "delete");
+    assert!(mock.voices().list().is_empty());
+    assert_eq!(focused_name(cx).as_deref(), Some("Help: Voices"));
+}
+
 #[gpui::test]
 fn remove_all_removes_each_voice_with_the_count(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex"]), "subtitles");
@@ -753,6 +764,73 @@ fn the_demo_shows_the_sample_check_and_run_shows_not_in_demo(cx: &mut TestAppCon
         snack(&model, cx),
         Some(("Not in demo".into(), Some("PC check".into())))
     );
+}
+
+/// The PC check with an older result while a run runs (the mockup
+/// `settings-pc-check-running`): the time of the older run, `Running` with its findings, and a
+/// click on `Running` starts nothing.
+#[gpui::test]
+fn a_run_with_an_older_result_shows_running_with_the_older_findings(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = open(cx, MockBackend::new(), "pc-check");
+    let older = three_levels();
+    let pc = PcState {
+        read: true,
+        check: Some(older.clone()),
+        running: true,
+        ..PcState::default()
+    };
+    cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_pc(pc, cx)));
+    cx.run_until_parked();
+    let shown = tree(cx);
+    assert!(shown.contains("\"Running\""));
+    assert!(!shown.contains("\"Checking\""), "an older result shows");
+    let (now, offset) = local_now();
+    let at = serde_json::to_string(&press_time(older.at_ms, now, offset)).expect("JSON");
+    assert!(shown.contains(&at), "the time of the older run {at}");
+    assert_eq!(
+        labels(cx, "List", "Findings", "ListItem").len(),
+        older.findings.len()
+    );
+    click(cx, "pc-run");
+    assert_eq!(snack(&model, cx), None, "a click on Running started a run");
+}
+
+/// The 2 states of the update bar of App: `Update ready` of a found update, then
+/// `Downloading` while `Install` downloads it.
+#[gpui::test]
+fn the_update_bar_shows_update_ready_and_downloading(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = open(cx, MockBackend::new(), "app");
+    assert!(!tree(cx).contains("\"Update ready\""));
+    let ready = UpdateState {
+        found: Some(sample_update()),
+        ..UpdateState::default()
+    };
+    cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_update(ready.clone(), cx)));
+    cx.run_until_parked();
+    assert!(tree(cx).contains("\"Update ready\""));
+    let downloading = UpdateState {
+        download: Some(fn8_view::update_check::DownloadState {
+            done_bytes: 12_400_000,
+            total_bytes: 31_800_000,
+        }),
+        ..ready
+    };
+    cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_update(downloading, cx)));
+    cx.run_until_parked();
+    let shown = tree(cx);
+    assert!(shown.contains("\"Downloading\""));
+    assert!(!shown.contains("\"Update ready\""));
+}
+
+/// A found update of the samples: a release on GitHub.
+fn sample_update() -> fn8_ui::UpdateInfo {
+    fn8_ui::UpdateInfo {
+        version: "0.2.0".into(),
+        sha: "abc1234".into(),
+        built_at: "2026-12-20T10:00:00Z".into(),
+        notes: vec!["Faster export".into()],
+        package: None,
+    }
 }
 
 #[gpui::test]
@@ -1012,6 +1090,10 @@ struct Shot {
     voice: Option<ModelState>,
     voices: &'static [&'static str],
     check: Option<PcCheck>,
+    /// A state of the PC check that only a sample setter reaches (WP-GP19).
+    pc: Option<PcState>,
+    /// A state of the update bar that only a sample setter reaches (WP-GP19).
+    update: Option<UpdateState>,
 }
 
 /// The states of the brief: Subtitles with each state of a model and with voices, PC check
@@ -1029,6 +1111,8 @@ fn shots() -> Vec<Shot> {
         voice: None,
         voices: &[],
         check: None,
+        pc: None,
+        update: None,
     };
     vec![
         Shot {
@@ -1077,7 +1161,34 @@ fn shots() -> Vec<Shot> {
             ..shot("pc-check-clear", "pc-check")
         },
         shot("pc-check-running", "pc-check"),
+        Shot {
+            pc: Some(PcState {
+                read: true,
+                check: Some(three_levels()),
+                running: true,
+                ..PcState::default()
+            }),
+            ..shot("pc-check-older-running", "pc-check")
+        },
         shot("app", "app"),
+        Shot {
+            update: Some(UpdateState {
+                found: Some(sample_update()),
+                ..UpdateState::default()
+            }),
+            ..shot("app-update-ready", "app")
+        },
+        Shot {
+            update: Some(UpdateState {
+                found: Some(sample_update()),
+                download: Some(fn8_view::update_check::DownloadState {
+                    done_bytes: 12_400_000,
+                    total_bytes: 31_800_000,
+                }),
+                ..UpdateState::default()
+            }),
+            ..shot("app-downloading", "app")
+        },
     ]
 }
 
@@ -1184,6 +1295,17 @@ async fn picture(
                 .update(cx, |model, cx| model.handle_event(event, cx));
         })?;
     }
+    let (pc, update) = (shot.pc.clone(), shot.update.clone());
+    window.update(cx, |view, _, cx| {
+        view.model().update(cx, |model, cx| {
+            if let Some(pc) = pc {
+                model.set_sample_pc(pc, cx);
+            }
+            if let Some(update) = update {
+                model.set_sample_update(update, cx);
+            }
+        });
+    })?;
     // The motion of a bar ends before the picture.
     cx.background_executor()
         .timer(Duration::from_millis(300))

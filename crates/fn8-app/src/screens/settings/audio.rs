@@ -26,11 +26,8 @@ use gpui::{
     SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 
-use super::save::{
-    KeyRows, TIP_LISTENING, key_info, key_rows, leave_key_rows, observe_key_rows,
-    on_leave_settings, pick_key, reserved_notice, start_key_test, update_key_rows, write_key,
-};
-use super::{Section, row};
+use super::save::{TIP_LISTENING, key_info, pick_key, reserved_notice, start_key_test, write_key};
+use super::{KeyRowsState, Section, row};
 use crate::kit::key_recorder::{KeyRecorder, KeyRecorderEvent};
 use crate::kit::level::MicLevel;
 use crate::kit::{Button, Mark, MarkKind, Segment, Segmented, Select, Switch};
@@ -228,6 +225,8 @@ pub struct AudioSection {
     devices: Option<Vec<InputDevice>>,
     talk: Entity<KeyRecorder>,
     mic: Entity<MicRow>,
+    /// The state of the key rows of Settings ([`Section::key_rows`], right after `new`).
+    rows: Option<Entity<KeyRowsState>>,
     /// The values of the status that the section draws now.
     shown_status: AudioStatus,
     _subscriptions: Vec<Subscription>,
@@ -288,10 +287,13 @@ impl AudioSection {
 
     fn recorder_event(&mut self, event: &KeyRecorderEvent, cx: &mut Context<Self>) {
         let role = KeyRole::Talk;
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
         match *event {
             // A start clears the notices of each key row (`listen` of `Settings.svelte`).
             KeyRecorderEvent::Listening(true) => {
-                update_key_rows(&self.model, cx, |rows| rows.notices.clear());
+                rows.update(cx, |rows, cx| rows.clear_notices(cx));
             }
             KeyRecorderEvent::Listening(false) => {}
             KeyRecorderEvent::Picked(chord) => {
@@ -299,14 +301,11 @@ impl AudioSection {
                     return;
                 };
                 let notice = pick_key(role, chord, &config);
-                update_key_rows(&self.model, cx, |rows| match &notice {
-                    Err(notice) | Ok(Some(notice)) => {
-                        rows.notices.insert(role, notice.clone());
-                    }
-                    Ok(None) => {
-                        rows.notices.remove(&role);
-                    }
-                });
+                let shown = match &notice {
+                    Err(notice) | Ok(Some(notice)) => Some(notice.clone()),
+                    Ok(None) => None,
+                };
+                rows.update(cx, |rows, cx| rows.set_notice(role, shown, cx));
                 if notice.is_ok() {
                     self.model.update(cx, |m, cx| {
                         m.update_config(|c| write_key(c, role, chord), cx)
@@ -314,8 +313,8 @@ impl AudioSection {
                 }
             }
             KeyRecorderEvent::Reserved(name) => {
-                update_key_rows(&self.model, cx, |rows| {
-                    rows.notices.insert(role, reserved_notice(name));
+                rows.update(cx, |rows, cx| {
+                    rows.set_notice(role, Some(reserved_notice(name)), cx);
                 });
             }
         }
@@ -325,26 +324,36 @@ impl AudioSection {
     /// `Test` of the row Push to talk: the recorder waits for the key-down of the key. Nothing
     /// while a key test of Save or Audio runs.
     fn test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.read(cx).config(cx).is_none() || key_rows(&self.model, cx).testing.is_some() {
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
+        if self.model.read(cx).config(cx).is_none() || rows.read(cx).testing().is_some() {
             return;
         }
         self.talk.update(cx, |r, cx| r.listen(false, window, cx));
-        start_key_test(&self.model, KeyRole::Talk, Some(self.talk.clone()), cx);
+        start_key_test(
+            &self.model,
+            &rows,
+            KeyRole::Talk,
+            Some(self.talk.clone()),
+            cx,
+        );
         cx.notify();
     }
 
-    fn talk_row(
-        &self,
-        config: &Config,
-        rows_state: &KeyRows,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn talk_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let audio = &config.audio;
         let talk_on = audio.push_to_talk_vk != 0;
         let microphone = audio.microphone;
         let listening = self.talk.read(cx).is_listening();
         let status = self.model.read(cx).status(cx).flatten().is_some();
-        let testing = rows_state.testing.is_some();
+        let (testing, notice) = self.rows.as_ref().map_or((false, None), |rows| {
+            let rows = rows.read(cx);
+            (
+                rows.testing().is_some(),
+                rows.notice(KeyRole::Talk).cloned(),
+            )
+        });
         let mut control = div()
             .flex()
             .items_center()
@@ -352,13 +361,18 @@ impl AudioSection {
             .child(self.talk.clone());
         if !listening {
             if talk_on {
+                let rows = self.rows.clone();
                 let model = self.model.clone();
                 control = control.child(
                     Button::new("talk-off", "Off")
                         .aria("Push to talk off")
                         .disabled(!microphone)
                         .on_click(move |_, _, cx| {
-                            update_key_rows(&model, cx, |rows| rows.notices.remove(&KeyRole::Talk));
+                            if let Some(rows) = &rows {
+                                rows.update(cx, |rows, cx| {
+                                    rows.set_notice(KeyRole::Talk, None, cx)
+                                });
+                            }
                             model.update(cx, |m, cx| {
                                 m.update_config(
                                     |c| write_key(c, KeyRole::Talk, KeyChord::default()),
@@ -386,14 +400,9 @@ impl AudioSection {
             TIP_TALK_MIC_OFF
         };
         let this = cx.entity();
-        let info = key_info(
-            KeyRole::Talk,
-            rows_state.notices.get(&KeyRole::Talk),
-            None,
-            move |window, cx| {
-                this.update(cx, |this, cx| this.test(window, cx));
-            },
-        );
+        let info = key_info(KeyRole::Talk, notice.as_ref(), None, move |window, cx| {
+            this.update(cx, |this, cx| this.test(window, cx));
+        });
         let mut rows = vec![row("push-to-talk", "Push to talk", tip, control, cx)];
         rows.extend(info);
         rows
@@ -403,7 +412,7 @@ impl AudioSection {
 impl Section for AudioSection {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -439,10 +448,6 @@ impl Section for AudioSection {
                 this.sync(window, cx);
                 cx.notify();
             }),
-            observe_key_rows(cx),
-            on_leave_settings(&app, cx, |this: &mut Self, cx| {
-                leave_key_rows(&this.model, cx);
-            }),
             cx.subscribe(&talk, |this, _, event, cx| this.recorder_event(event, cx)),
         ];
         let shown_status = audio_status(&model, cx);
@@ -452,11 +457,18 @@ impl Section for AudioSection {
             devices: None,
             talk,
             mic,
+            rows: None,
             shown_status,
             _subscriptions: subscriptions,
         };
         section.sync(window, cx);
         section
+    }
+
+    fn key_rows(&mut self, rows: Entity<KeyRowsState>, cx: &mut Context<Self>) {
+        self._subscriptions
+            .push(cx.observe(&rows, |_, _, cx| cx.notify()));
+        self.rows = Some(rows);
     }
 
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -591,8 +603,7 @@ impl Render for AudioSection {
             cx,
         ));
 
-        let key_rows = key_rows(&self.model, cx);
-        rows.extend(self.talk_row(&config, &key_rows, cx));
+        rows.extend(self.talk_row(&config, cx));
 
         let audio_off = audio.source == AudioSource::Off && !audio.microphone;
         let model = self.model.clone();

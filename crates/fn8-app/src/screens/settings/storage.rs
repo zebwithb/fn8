@@ -266,13 +266,13 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::StorageSection;
-    use crate::screens::settings::games::test_app;
+    use crate::screens::settings::test_app::section_with;
 
     /// A reply of the storage usage that arrives after the picker gave a folder keeps that
     /// folder (a kept section: the reply of the first open is late).
     #[gpui::test]
     fn a_late_usage_keeps_the_chosen_folder(cx: &mut TestAppContext) {
-        let (cx, section) = test_app::section::<StorageSection>(cx, "storage", "Storage");
+        let (cx, _, section) = section_with::<StorageSection>(cx, "storage", "Storage", |_| {});
         cx.update(|_, cx| {
             section.update(cx, |section, cx| {
                 section.folder_chosen(PathBuf::from(r"D:\Clips"), cx);

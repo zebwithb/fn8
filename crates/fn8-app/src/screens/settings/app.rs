@@ -18,12 +18,12 @@ use fn8_view::logs::{
 };
 use fn8_view::update_check::{CheckState, check_button};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
-use super::{Section, row};
+use super::{Section, row, spaced_bar};
 use crate::icons::IconName;
 use crate::kit::update_bar::UpdateBar;
 use crate::kit::{
@@ -58,10 +58,17 @@ pub const TITLE_EXPORT: &str = "Zip the logs to Downloads and copy the zip";
 /// The width of `Export` and `Exporting` (`.log-export`): the path does not move.
 pub const EXPORT_WIDTH: f32 = 96.0;
 
-/// An info bar or the update bar between 2 rows of a section: 8 px above and below
-/// (`.settings-group > .infobar` of `components.css`). `id` is its debug selector.
-pub(super) fn spaced_bar(id: String, bar: impl IntoElement) -> Div {
-    div().debug_selector(|| id).my(px(size::SPACE_2)).child(bar)
+/// The values of the status that the section App shows: whether the recorder runs and its last
+/// press of the save key (`Last F8`). Another change draws nothing: a press of push to talk,
+/// the free disk room, a save of the buffer.
+type AppStatus = Option<Option<fn8_types::ipc::KeyPress>>;
+
+fn app_status(model: &Entity<AppModel>, cx: &App) -> AppStatus {
+    model
+        .read(cx)
+        .status(cx)
+        .flatten()
+        .map(|status| status.last_press.clone())
 }
 
 /// The section App.
@@ -74,6 +81,8 @@ pub struct AppSection {
     log_folder: Option<PathBuf>,
     /// `Export` and `Retry` of the row `Logs`: one export at a time.
     exporter: LogExporter,
+    /// The values of the status that the section draws now.
+    shown_status: AppStatus,
     _observe: [Subscription; 3],
 }
 
@@ -86,7 +95,13 @@ impl Section for AppSection {
     ) -> Self {
         let observe = [
             AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
-            AppModel::observe(&model, PartKind::Status, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Status, cx, |this, cx| {
+                let now = app_status(&this.model, cx);
+                if now != this.shown_status {
+                    this.shown_status = now;
+                    cx.notify();
+                }
+            }),
             AppModel::observe(&model, PartKind::Update, cx, |_, cx| cx.notify()),
         ];
         let info = model.read(cx).call(cx, |app| app.app_info());
@@ -105,11 +120,13 @@ impl Section for AppSection {
             .ok();
         })
         .detach();
+        let shown_status = app_status(&model, cx);
         Self {
             model,
             info: None,
             log_folder: None,
             exporter: LogExporter::new(),
+            shown_status,
             _observe: observe,
         }
     }
@@ -289,15 +306,13 @@ impl AppSection {
             .disabled(self.log_folder.is_none())
             .on_click(move |_, _, cx| this.update(cx, |section, cx| section.open_logs(cx)));
         let this = cx.entity();
-        // Not disabled while the export runs: the focus stays on the button (spec section
-        // 19.4 rule 4).
-        // CCR 2: the kit button gets `busy` and a least width; until then `pressed` gives the
-        // look, the exporter ignores the click, and a box of 96 px holds the button.
+        // Not disabled while the export runs: the focus stays on the button, and the busy
+        // button takes no click (spec section 19.4 rule 4); the path does not move.
         let export = Button::new("logs-export", if running { "Exporting" } else { "Export" })
             .aria("Export logs")
             .title(TITLE_EXPORT)
-            .block()
-            .when(running, |button| button.pressed(true))
+            .busy(running)
+            .min_width(px(EXPORT_WIDTH))
             .on_click(move |_, _, cx| this.update(cx, |section, cx| section.export(cx)));
         let control = div()
             .flex()
@@ -306,7 +321,7 @@ impl AppSection {
             .min_w_0()
             .children(path)
             .child(open)
-            .child(div().flex().flex_none().w(px(EXPORT_WIDTH)).child(export));
+            .child(export);
         let mut rows = vec![
             div()
                 .flex()
@@ -319,7 +334,7 @@ impl AppSection {
             let this = cx.entity();
             rows.push(
                 spaced_bar(
-                    "logs-failed-box".into(),
+                    "logs-failed-box",
                     crate::kit::InfoBar::new("logs-failed", MarkKind::Error, failure.title)
                         .tip(failure.tip)
                         .action(
@@ -525,7 +540,7 @@ impl Render for AppSection {
             let cancel = self.model.clone();
             rows.push(
                 spaced_bar(
-                    "update-box".into(),
+                    "update-box",
                     UpdateBar::new(
                         "update",
                         &update,

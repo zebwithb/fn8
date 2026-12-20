@@ -22,8 +22,7 @@ use gpui::{
     Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::app::spaced_bar;
-use super::{Section, row};
+use super::{Section, row, spaced_bar};
 use crate::icons::IconName;
 use crate::kit::bars::ProgressBar;
 use crate::kit::{
@@ -103,6 +102,12 @@ pub struct SubtitlesSection {
     rows: Vec<FocusHandle>,
     /// The row of the list with the keyboard focus.
     active: usize,
+    /// The count of the calls that give the list `Voices` (a read, a remove, an `Undo`): only
+    /// the reply of the newest call sets the list, so an older list never puts a removed voice
+    /// back.
+    voice_reads: u64,
+    /// The help glyph of `Voices`: it takes the focus when Del removed the last voice.
+    voices_help: FocusHandle,
     _observe: [Subscription; 2],
 }
 
@@ -121,6 +126,8 @@ impl Section for SubtitlesSection {
             voices: Vec::new(),
             rows: Vec::new(),
             active: 0,
+            voice_reads: 0,
+            voices_help: cx.focus_handle(),
             _observe: [config, models],
         }
     }
@@ -316,17 +323,30 @@ impl SubtitlesSection {
         .detach();
     }
 
+    /// The next call that gives the list `Voices`: its reply sets the list only while no newer
+    /// call started.
+    fn next_voice_read(&mut self) -> u64 {
+        self.voice_reads += 1;
+        self.voice_reads
+    }
+
     /// Read the list `Voices` (`read` of `VoicesSection.svelte`).
     fn read_voices(&mut self, cx: &mut Context<Self>) {
+        let read = self.next_voice_read();
         let task = self.model.read(cx).call(cx, |app| app.list_voices());
         cx.spawn(async move |this, cx| {
             let voices = task.await;
-            this.update(cx, |this, cx| this.set_voices(voices, cx)).ok();
+            this.update(cx, |this, cx| this.set_voices(read, voices, cx))
+                .ok();
         })
         .detach();
     }
 
-    fn set_voices(&mut self, voices: Vec<VoiceInfo>, cx: &mut Context<Self>) {
+    /// The list of the call `read`; the list of an older call changes nothing.
+    fn set_voices(&mut self, read: u64, voices: Vec<VoiceInfo>, cx: &mut Context<Self>) {
+        if read != self.voice_reads {
+            return;
+        }
         self.active = self.active.min(voices.len().saturating_sub(1));
         // A row keeps its focus handle by its place, so the focus stays in the list after Del.
         self.rows.truncate(voices.len());
@@ -344,15 +364,17 @@ impl SubtitlesSection {
     fn remove_voice(&mut self, voice: &VoiceInfo, window: &mut Window, cx: &mut Context<Self>) {
         let id = voice.id.clone();
         let name = voice.name.clone();
+        let read = self.next_voice_read();
         let task = self.model.read(cx).call(cx, move |app| {
             app.remove_voice(id).map(|_| app.list_voices())
         });
-        self.voices_changed(task, "Voice removed", Some(name), window, cx);
+        self.voices_changed(read, task, "Voice removed", Some(name), window, cx);
     }
 
     /// `Remove all`: each voice, also the voice of the owner. The snackbar `Voices removed` has
     /// the count and `Undo` for 8 s.
     fn remove_all_voices(&mut self, cx: &mut Context<Self>) {
+        let read = self.next_voice_read();
         let task = self.model.read(cx).call(cx, |app| {
             app.remove_all_voices()
                 .map(|count| (count, app.list_voices()))
@@ -361,7 +383,7 @@ impl SubtitlesSection {
             let result = task.await;
             this.update(cx, |this, cx| match result {
                 Ok((count, voices)) => {
-                    this.set_voices(voices, cx);
+                    this.set_voices(read, voices, cx);
                     this.undo_snack("Voices removed", count.to_string(), cx);
                 }
                 Err(error) => this.failed(&error, cx),
@@ -374,6 +396,7 @@ impl SubtitlesSection {
     /// The list after a remove of `task`, then the snackbar `text` with `detail` and `Undo`.
     fn voices_changed(
         &mut self,
+        read: u64,
         task: gpui::Task<Result<Vec<VoiceInfo>, String>>,
         text: &'static str,
         detail: Option<String>,
@@ -384,7 +407,7 @@ impl SubtitlesSection {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(voices) => {
-                    this.set_voices_in_focus(voices, window, cx);
+                    this.set_voices_in_focus(read, voices, window, cx);
                     this.undo_snack(text, detail.unwrap_or_default(), cx);
                 }
                 Err(error) => this.failed(&error, cx),
@@ -395,10 +418,12 @@ impl SubtitlesSection {
     }
 
     /// [`Self::set_voices`] after a remove. When the focus was in a row that is gone (the last
-    /// row), the new last row takes it: the focus stays in the list. A reply that comes while
-    /// the focus is elsewhere (another section, another screen) moves no focus.
+    /// row), the new last row takes it: the focus stays in the list; with no row left, the help
+    /// glyph of `Voices` takes it. A reply that comes while the focus is elsewhere (another
+    /// section, another screen) moves no focus.
     fn set_voices_in_focus(
         &mut self,
+        read: u64,
         voices: Vec<VoiceInfo>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -407,13 +432,16 @@ impl SubtitlesSection {
             .rows
             .iter()
             .position(|row| row.contains_focused(window, cx));
-        self.set_voices(voices, cx);
-        if let Some(index) = focused
-            && index >= self.rows.len()
-            && let Some(last) = self.rows.last()
-        {
-            self.active = self.rows.len() - 1;
-            window.focus(last, cx);
+        self.set_voices(read, voices, cx);
+        if !focused.is_some_and(|index| index >= self.rows.len()) {
+            return;
+        }
+        match self.rows.last() {
+            Some(last) => {
+                self.active = self.rows.len() - 1;
+                window.focus(last, cx);
+            }
+            None => window.focus(&self.voices_help, cx),
         }
     }
 
@@ -439,13 +467,14 @@ impl SubtitlesSection {
 
     /// `Undo` of the last remove of voices.
     fn undo_voices(&mut self, cx: &mut Context<Self>) {
+        let read = self.next_voice_read();
         let task = self.model.read(cx).call(cx, |app| {
             app.undo_remove_voices().map(|_| app.list_voices())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(voices) => this.set_voices(voices, cx),
+                Ok(voices) => this.set_voices(read, voices, cx),
                 Err(error) => tracing::warn!("{error}"),
             })
             .ok();
@@ -619,7 +648,10 @@ impl SubtitlesSection {
                     .items_center()
                     .gap(px(size::SPACE_2))
                     .child(text("voices-name", "Voices"))
-                    .child(Help::new("voices-help", "Voices", TIP_VOICES))
+                    .child(
+                        Help::new("voices-help", "Voices", TIP_VOICES)
+                            .with_focus(self.voices_help.clone()),
+                    )
                     .child(
                         div()
                             .text_color(c.text_secondary)
@@ -882,5 +914,30 @@ mod tests {
         cx.run_until_parked();
         assert!(ctrl_z(&section, cx), "Undo");
         assert!(!ctrl_z(&section, cx), "nothing more to undo");
+    }
+
+    /// The list of an older call that ends after a newer one (a read of the open that ends
+    /// after a remove) puts no removed voice back (AREA review, part A2).
+    #[gpui::test]
+    fn an_older_list_of_voices_puts_no_removed_voice_back(cx: &mut TestAppContext) {
+        let (section, cx) = section(cx);
+        let mira = VoiceInfo {
+            id: "v1".into(),
+            name: "Mira".into(),
+            color: "#808080".into(),
+            own: false,
+            clips: 3,
+            last_unix_ms: 0,
+        };
+        let shown = cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                let read = section.next_voice_read();
+                let remove = section.next_voice_read();
+                section.set_voices(remove, Vec::new(), cx);
+                section.set_voices(read, vec![mira], cx);
+                section.voices.len()
+            })
+        });
+        assert_eq!(shown, 0, "the older list put the voice back");
     }
 }

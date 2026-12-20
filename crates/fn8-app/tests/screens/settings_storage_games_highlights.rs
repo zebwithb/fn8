@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fn8_app::model::AppModel;
+use fn8_app::screens::settings::{GamesSection, SettingsView};
 use fn8_app::shell::{AppView, Route};
 use fn8_types::config::{Config, GameOverride};
 use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
@@ -119,6 +120,13 @@ fn send_status(model: &Entity<AppModel>, cx: &mut VisualTestContext, status: Sta
 /// Open `route` in the window `view`.
 fn go(cx: &mut VisualTestContext, view: &Entity<AppView>, route: Route) {
     cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(route, window, cx)));
+    cx.run_until_parked();
+}
+
+/// Let the motion of a menu end: its shutter (150 ms) and the next frame.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
 
@@ -366,7 +374,9 @@ fn the_arrows_move_in_the_index_and_shift_f10_opens_more(cx: &mut TestAppContext
 #[gpui::test]
 fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     let (_, model, _, cx) = section(cx, "games", None, |_| {});
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
+    // The shutter of the menu ends before a click on its item (`GPUI-KIT.md`, Motion).
+    settle(cx);
     click(cx, "game-game:folder:d:\\games\\celeste-more-menu-item-0");
     assert_eq!(count(cx, "Group", "Settings of Celeste"), 1);
     assert_eq!(
@@ -397,7 +407,7 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     assert_eq!(focused_name(cx).as_deref(), Some("Record Counter-Strike 2"));
     assert!(texts(cx).contains(&"CUSTOM".to_owned()), "{:?}", texts(cx));
     // `Reset` takes each row back to `Default`.
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     keys(cx, "enter");
     click(cx, "game-panel-reset");
     assert!(
@@ -425,7 +435,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
         model.read_with(cx, |model, cx| model.buffer_restarts(cx))
     };
     // The microphone of the recorded game (the mock records Valorant): no restart.
-    click(cx, "game-game:riot:valorant.live-more");
+    click(cx, "game-game:riot:valorant.live-more-button");
     keys(cx, "enter");
     click(cx, "game-microphone-segment-1");
     assert_eq!(
@@ -436,7 +446,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
     assert!(!tree(cx).contains("Buffer restarts"));
     // The profile of a game that does not record: no restart.
     keys(cx, "escape");
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     keys(cx, "enter");
     click(cx, "game-profile-segment-2");
     assert_eq!(
@@ -446,7 +456,7 @@ fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_n
     assert!(!restarts(&model, cx), "another game restarts no buffer");
     // The profile of the recorded game: `Buffer restarts`.
     keys(cx, "escape");
-    click(cx, "game-game:riot:valorant.live-more");
+    click(cx, "game-game:riot:valorant.live-more-button");
     keys(cx, "enter");
     click(cx, "game-profile-segment-2");
     assert_eq!(
@@ -518,7 +528,7 @@ fn the_keys_of_games_act_also_from_the_section_list_and_not_in_another_section(
     keys(cx, "a");
     assert_eq!(count(cx, "Menu", "Add game"), 1, "A from the section list");
     keys(cx, "escape");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(tree(cx).contains("\"Shift+F10\""), "the Keys list of Games");
     keys(cx, "escape");
     click(cx, "section-storage");
@@ -703,10 +713,12 @@ fn a_second_click_on_add_game_closes_its_menu(cx: &mut TestAppContext) {
         0,
         "the second click closes it"
     );
-    // The same for `More`.
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    // The same for `More`, after the close motion of `Add game`: its menu covers the `...`
+    // of the first row while it runs.
+    settle(cx);
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     assert_eq!(count(cx, "Menu", "More for Celeste"), 1);
-    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
     assert_eq!(count(cx, "Menu", "More for Celeste"), 0);
 }
 
@@ -743,7 +755,7 @@ fn more_then_a_scroll_then_a_opens_add_game(cx: &mut TestAppContext) {
     let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
         config.games.allow.clear();
     });
-    click(cx, "game-game:steam:1-more");
+    click(cx, "game-game:steam:1-more-button");
     assert_eq!(count(cx, "Menu", "More for Game 001"), 1);
     let at = common::center(cx, "game-row-8");
     cx.simulate_event(ScrollEvent {
@@ -810,7 +822,7 @@ fn no_key_of_the_lists_acts_behind_the_keys_list(cx: &mut TestAppContext) {
     // 2 clicks: the switch of the row has the focus, and the program is on again.
     click(cx, "game-entry:osu!.exe-switch");
     click(cx, "game-entry:osu!.exe-switch");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
     keys(cx, "delete shift-f10 down");
     assert_eq!(config(&model, cx).games.allow, vec!["osu!.exe".to_owned()]);
@@ -827,7 +839,7 @@ fn no_arrow_of_the_highlights_list_acts_behind_the_keys_list(cx: &mut TestAppCon
     click(cx, "highlight-Overwatch 2-switch");
     let first = focused_name(cx);
     assert_eq!(first.as_deref(), Some("Highlights in Overwatch 2"));
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
     keys(cx, "up");
     assert_eq!(focused_name(cx), first);
@@ -875,6 +887,222 @@ fn a_failed_write_shows_no_removed(cx: &mut TestAppContext) {
         snack_detail(&model, cx).as_deref(),
         Some("osu!.exe"),
         "Removed of a write that failed"
+    );
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+// ---------- The second round (WP-GP19) ----------
+
+/// The section `name` of the Settings of `view` as `S` (Settings built it).
+fn section_of<S: 'static>(
+    cx: &mut VisualTestContext,
+    view: &Entity<AppView>,
+    name: &str,
+) -> Entity<S> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(fn8_app::shell::ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of(name).cloned())
+    })
+    .and_then(|section| section.downcast::<S>().ok())
+    .expect("the section")
+}
+
+/// The text and the detail of the snackbar.
+fn snack(model: &Entity<AppModel>, cx: &mut VisualTestContext) -> Option<String> {
+    model.read_with(cx, |model, cx| {
+        model.snack(cx).map(|snack| {
+            format!(
+                "{} {}",
+                snack.text,
+                snack.detail.clone().unwrap_or_default()
+            )
+        })
+    })
+}
+
+#[gpui::test]
+fn a_folder_that_cannot_hold_games_is_refused(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = section(cx, "games", None, |_| {});
+    let games = section_of::<GamesSection>(cx, &view, "Games");
+    let before = config(&model, cx).games.folders;
+    cx.update(|window, cx| {
+        games.update(cx, |games, cx| {
+            games.folder_picked(PathBuf::from(r"C:\Windows"), false, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(snack(&model, cx).as_deref(), Some("Not a game folder "));
+    assert_eq!(config(&model, cx).games.folders, before);
+}
+
+#[gpui::test]
+fn a_folder_in_the_list_gets_the_focus(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = section(cx, "games", None, |config| {
+        config.games.folders = vec![PathBuf::from(r"D:\Games")];
+    });
+    let games = section_of::<GamesSection>(cx, &view, "Games");
+    cx.update(|window, cx| {
+        games.update(cx, |games, cx| {
+            games.folder_picked(PathBuf::from(r"d:\games\"), true, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(focused_name(cx).as_deref(), Some(r"Remove D:\Games"));
+    assert_eq!(
+        config(&model, cx).games.folders,
+        vec![PathBuf::from(r"D:\Games")]
+    );
+    assert_eq!(snack(&model, cx), None);
+}
+
+/// A kept section: the check of a folder that ends after the user left Games moves no focus
+/// into the hidden section (AREA review, finding 4).
+#[gpui::test]
+fn a_folder_check_that_ends_after_the_leave_moves_no_focus(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = section(cx, "games", None, |config| {
+        config.games.folders = vec![PathBuf::from(r"D:\Games")];
+    });
+    let games = section_of::<GamesSection>(cx, &view, "Games");
+    go(cx, &view, Route::Library);
+    // The focus right after the reply, in the same update: the next frame of the shell gives a
+    // focus on an element that does not draw back to the screen, which would hide the move.
+    let kept = cx.update(|window, cx| {
+        let before = window.focused(cx);
+        games.update(cx, |games, cx| {
+            games.folder_picked(PathBuf::from(r"d:\games\"), true, window, cx)
+        });
+        window.focused(cx) == before
+    });
+    assert!(kept, "the focus moved into a hidden section");
+}
+
+#[gpui::test]
+fn the_panel_of_a_game_opens_with_the_focus_on_length(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |_| {});
+    click(cx, "game-game:folder:d:\\games\\celeste-more-button");
+    keys(cx, "enter");
+    assert_eq!(count(cx, "Group", "Settings of Celeste"), 1);
+    assert_eq!(focused_name(cx).as_deref(), Some("Length"));
+}
+
+/// With motion on, as for the owner: `A` opens `Add game` after the read of its programs, and
+/// Shift+F10 opens `More` of a row; each menu shows after its shutter.
+#[gpui::test]
+fn with_motion_on_the_menus_of_games_open(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |_| {});
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    keys(cx, "a");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "Add game"), 1, "A");
+    keys(cx, "escape");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "Add game"), 0, "Esc");
+    click(cx, "game-game:folder:d:\\games\\celeste-switch");
+    keys(cx, "shift-f10");
+    settle(cx);
+    assert_eq!(count(cx, "Menu", "More for Celeste"), 1, "Shift+F10");
+}
+
+/// The decision of the integrator: `Removed` shows also when the user left Games before the
+/// write ended (Svelte shows it: its snackbar is global).
+#[gpui::test]
+fn removed_shows_also_after_a_leave_before_the_write_ended(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = section(cx, "games", None, |config| {
+        config.games.allow = vec!["osu!.exe".into()];
+    });
+    let games = section_of::<GamesSection>(cx, &view, "Games");
+    cx.update(|window, cx| {
+        games.update(cx, |games, cx| games.remove("entry:osu!.exe", window, cx));
+        view.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(snack(&model, cx).as_deref(), Some("Removed osu!.exe"));
+    assert!(config(&model, cx).games.allow.is_empty());
+}
+
+/// A leave of Games ends the place in the index: the next open starts at the top (Svelte
+/// builds the section again).
+#[gpui::test]
+fn the_index_starts_at_the_top_after_a_leave(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = section(cx, "games", Some(many_games(200)), |config| {
+        config.games.allow.clear();
+    });
+    let at = common::center(cx, "game-row-8");
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-1600.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("game-row-0").is_none(),
+        "the index scrolled"
+    );
+    go(cx, &view, Route::Library);
+    go(cx, &view, Route::settings(Some("games")));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("game-row-0").is_some(),
+        "the index kept its place after a leave"
+    );
+}
+
+/// `Change` of Storage with a picked folder (the answer of a quiet picker): the config gets
+/// it, `Folder changed` shows, and `Open` opens it.
+#[gpui::test]
+fn change_of_storage_takes_the_picked_folder(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = section(cx, "storage", None, |_| {});
+    let folder = PathBuf::from(r"D:\Clips");
+    cx.update(|_, cx| model.update(cx, |model, _| model.set_sample_pick(Some(folder.clone()))));
+    click(cx, "folder-change");
+    assert_eq!(config(&model, cx).storage.folder.as_ref(), Some(&folder));
+    assert_eq!(snack(&model, cx).as_deref(), Some("Folder changed "));
+    click(cx, "folder-open");
+    assert_eq!(mock.audit_log().opened_folders.last(), Some(&folder));
+}
+
+/// `Browse…` of `Add game` with a picked program (the answer of a quiet picker): its row
+/// shows, added and on.
+#[gpui::test]
+fn browse_adds_the_picked_program(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "games", None, |config| config.games.allow.clear());
+    let program = PathBuf::from(r"D:\Tools\Celeste64.exe");
+    cx.update(|_, cx| model.update(cx, |model, _| model.set_sample_pick(Some(program.clone()))));
+    keys(cx, "a end enter");
+    assert_eq!(
+        config(&model, cx).games.allow,
+        vec![program.to_string_lossy().into_owned()]
+    );
+    assert_eq!(count(cx, "ListItem", "Celeste64.exe, Added"), 1);
+    assert!(switch_on(cx, "Record Celeste64.exe"));
+}
+
+/// A failed write of `Save highlights` opens no tip of `Reads`: the first use counts only
+/// after a good write (`if (!(await save(..)) || !on) return` of `setEnabled`).
+#[gpui::test]
+fn a_failed_write_of_save_highlights_opens_no_tip(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("fn8-app-gp19-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).expect("the temp folder");
+    let file = folder.join("config.toml");
+    let mock =
+        MockBackend::with_config_path(file.clone(), Arc::new(fn8_ui::RecordingRecycler::new()));
+    mock.write_config(&mock.read_config().expect("the default config"))
+        .expect("the first file");
+    let (_, model, view, cx) = app_on(cx, Arc::new(mock), Route::Library, false);
+    cx.simulate_resize(size(px(1280.0), px(800.0)));
+    go(cx, &view, Route::settings(Some("highlights")));
+    // Another program holds the file: the write fails (its `.part` file is a folder).
+    std::fs::create_dir_all(file.with_extension("toml.part")).expect("the blocking folder");
+    click(cx, "save-highlights");
+    assert!(model.read_with(cx, |model, cx| model.config_not_saved(cx)));
+    assert_ne!(
+        focused_name(cx).as_deref(),
+        Some("Help: Reads"),
+        "the tip of Reads opened after a failed write"
     );
     std::fs::remove_dir_all(&folder).ok();
 }
@@ -1029,9 +1257,13 @@ async fn pause(cx: &mut gpui::AsyncApp, ms: u64) {
         .await;
 }
 
-/// Draw until 2 frames in a row paint the same quads (at most 12), then read the picture.
+/// Draw until 2 frames in a row paint the same quads (at most 12), then read the picture. A
+/// hidden window gets no frame callback, so a motion (the shutter of a kit menu, the pill of a
+/// switch) moves only in a draw of each view: with `last_draw`, the shutter of a menu (150 ms)
+/// ends first and a refresh draws each view at its end.
 async fn settled(
     window: gpui::AnyWindowHandle,
+    last_draw: bool,
     cx: &mut gpui::AsyncApp,
 ) -> gpui::Result<(image::RgbaImage, Vec<gpui::Quad>, Vec<gpui::Underline>)> {
     let mut last: Option<Vec<gpui::Bounds<gpui::ScaledPixels>>> = None;
@@ -1050,7 +1282,14 @@ async fn settled(
         }
         last = Some(quads);
     }
-    let (image, quads, underlines) = window.update(cx, |_, window, _| {
+    if last_draw {
+        pause(cx, 160).await;
+    }
+    let (image, quads, underlines) = window.update(cx, |_, window, cx| {
+        if last_draw {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        }
         (
             window.render_to_image(),
             window.painted_quads(),
@@ -1118,15 +1357,15 @@ async fn shoot(
         view.navigate(route, window, cx);
     })?;
     let any: gpui::AnyWindowHandle = window.into();
-    settled(any, cx).await?;
+    settled(any, false, cx).await?;
     for key in shot.keys {
         // The untyped handle: a key handler may update the root view.
         any.update(cx, |_, window, cx| {
             window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
         })?;
-        settled(any, cx).await?;
+        settled(any, false, cx).await?;
     }
-    let (image, quads, underlines) = settled(any, cx).await?;
+    let (image, quads, underlines) = settled(any, true, cx).await?;
     let name = format!("settings-{}-{width}x{height}-{theme_name}", shot.name);
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/gpui");
     std::fs::create_dir_all(&out)?;
