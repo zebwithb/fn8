@@ -65,10 +65,8 @@ pub use frame::{paint_hidden_windows, process_cpu_time, size_hidden_windows};
 pub use status_bar::{QueueView, StatusBar};
 pub use top_bar::{TopBar, modes};
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,9 +76,9 @@ use fn8_view::motion::MotionToken;
 use gpui::{
     AnimationExt as _, AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context,
     Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyContext, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    Stateful, StyleRefinement, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, canvas, div, prelude::FluentBuilder as _, px, size,
+    KeyBinding, KeyContext, MouseButton, ParentElement as _, Render, SharedString, Stateful,
+    StyleRefinement, Styled as _, Subscription, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::IconName;
@@ -476,8 +474,6 @@ pub struct AppView {
     queue_button: FocusHandle,
     /// The count of the opens and the closes of the queue: the key of its shutter.
     queue_changes: u64,
-    /// The height of the queue popup in the last frame that drew it, for its shutter.
-    queue_height: Rc<Cell<Pixels>>,
     /// The close motion of the queue runs: the popup stays drawn until the task ends.
     queue_leaving: Option<Task<()>>,
     /// The bar where the current left press began.
@@ -563,7 +559,7 @@ impl AppView {
         });
         if demo {
             // The demo shows a PC check with findings; a quiet model has no run of its own.
-            model.update(cx, |model, cx| model.show_sample_pc_check(cx));
+            model.update(cx, |model, cx| model.show_demo_samples(cx));
         }
         let mut view = Self {
             model,
@@ -580,7 +576,6 @@ impl AppView {
             queue_by_button: false,
             queue_button,
             queue_changes: 0,
-            queue_height: Rc::new(Cell::new(px(0.0))),
             queue_leaving: None,
             bar_press: None,
             frames: 0,
@@ -612,6 +607,20 @@ impl AppView {
     /// The focus handle that the shell gave to `screen`, once it built the screen.
     pub fn screen_focus(&self, screen: ScreenId) -> Option<&FocusHandle> {
         self.focus.get(&screen)
+    }
+
+    /// The count of the draws of the top bar and of the status bar (the tests of their
+    /// redraws).
+    pub fn bar_draws(&self, cx: &App) -> (u32, u32) {
+        (
+            self.top_bar.read(cx).draws(),
+            self.status_bar.read(cx).draws(),
+        )
+    }
+
+    /// The queue popup, once the queue opened (the shell keeps it).
+    pub fn queue_popup(&self) -> Option<&Entity<queue::QueuePopup>> {
+        self.queue.as_ref()
     }
 
     /// The app of `--demo`.
@@ -811,19 +820,20 @@ impl AppView {
 
     /// The queue popup above the status bar, while it is open or its close motion runs, with
     /// the shutter of `Queue.svelte` line 194 (it shows from its bottom edge up, and goes back
-    /// down at the close).
-    fn queue_box(&self, open: bool, cx: &App) -> Option<AnyElement> {
+    /// down at the close). The popup is a cached view of its own height
+    /// ([`queue::QueuePopup::height`]): a picture of the player draws it not again, and the
+    /// shutter knows the full height also at the first open and after the list grew while the
+    /// queue was closed.
+    fn queue_box(&self, open: bool, window: &Window, cx: &App) -> Option<AnyElement> {
         let queue = self.queue.clone()?;
-        let measure = Rc::clone(&self.queue_height);
-        let body = div().relative().flex_none().child(queue).child(
-            canvas(
-                move |bounds, _, _| measure.set(bounds.size.height),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+        let full = queue
+            .read(cx)
+            .height(f32::from(window.viewport_size().height));
+        let body = AnyView::from(queue).cached(
+            StyleRefinement::default()
+                .flex_none()
+                .w(px(queue::QUEUE_WIDTH))
+                .h(px(full)),
         );
         let place = div()
             .absolute()
@@ -832,13 +842,13 @@ impl AppView {
         if !kit::motion_on(cx) {
             return Some(place.child(body).into_any_element());
         }
-        let full = self.queue_height.get();
         let (name, token) = if open {
             ("queue-shutter-in", MotionToken::Enter)
         } else {
             ("queue-shutter-out", MotionToken::Exit)
         };
         let shutter = div()
+            .debug_selector(|| "queue-shutter".into())
             .flex()
             .flex_col()
             .justify_end()
@@ -852,8 +862,8 @@ impl AppView {
                     let el = el.opacity(shown);
                     // An open queue at rest has the height of its content: a job that
                     // arrives makes it higher in the same frame.
-                    if full > px(0.0) && (!open || t < 1.0) {
-                        el.h(full * shown)
+                    if !open || t < 1.0 {
+                        el.h(px(full * shown))
                     } else {
                         el
                     }
@@ -894,19 +904,19 @@ impl AppView {
         }
     }
 
-    /// The first page: the first run when it must show, else `Updated` after an update; and
-    /// the first folder scan.
+    /// The first page: `Updated` after an update (not on the first run: [`start_route`] opened
+    /// Setup), and the first folder scan.
     fn first_page(&mut self, window: &Window, cx: &mut Context<Self>) {
         let task = self.model.read(cx).call(cx, |app| {
             app.scan_library_once();
-            (app.is_first_run().unwrap_or(false), app.take_updated())
+            app.take_updated()
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (first, updated) = task.await;
+            let updated = task.await;
             this.update_in(cx, |view, window, cx| {
-                if first && view.route.screen() != ScreenId::Setup {
-                    view.navigate(Route::Setup { step: 1 }, window, cx);
-                } else if let Some(version) = updated {
+                if let Some(version) = updated
+                    && view.route.screen() != ScreenId::Setup
+                {
                     // fn8-update.exe started this window after an update.
                     view.navigate(Route::settings(Some("app")), window, cx);
                     view.model.update(cx, |model, cx| {
@@ -992,7 +1002,7 @@ impl Render for AppView {
         let (status_down, status_up) = (cx.entity(), cx.entity());
         let popup = popups.keys || popups.queue;
         let queue = (popups.queue || self.queue_leaving.is_some())
-            .then(|| self.queue_box(popups.queue, cx))
+            .then(|| self.queue_box(popups.queue, window, cx))
             .flatten();
         kit::root("app", window, cx)
             // Each left press starts outside the bars until a bar takes it.
@@ -1110,7 +1120,17 @@ impl Render for AppView {
                         )
                     })
                     .children(queue)
-                    .child(self.snackbar.clone()),
+                    // A cached view: a picture of the player (a notify of a view inside the
+                    // screen draws each ancestor again) does not draw the snackbar again.
+                    .child(
+                        AnyView::from(self.snackbar.clone()).cached(
+                            StyleRefinement::default()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                        ),
+                    ),
             )
     }
 }
@@ -1236,14 +1256,18 @@ impl Render for Opening {
 }
 
 /// The app of a launch, on the background executor: the mock app for `--demo`, else the real
-/// backend (it starts the recorder when its pipe is absent).
-fn open_app(launch: &Launch) -> Result<Arc<AppState>, String> {
-    if launch.demo {
-        return Ok(quiet_app(Arc::new(fn8_ui::MockBackend::new())));
-    }
-    let updated = launch.flags.updated.clone();
-    let backend = fn8_ui::open_backend(updated.is_some()).map_err(|error| error.to_string())?;
-    Ok(AppState::new(Arc::new(backend), updated))
+/// backend (it starts the recorder when its pipe is absent); and whether the first run must
+/// show (`isFirstRun` of `App.svelte`, read before the first screen opens).
+fn open_app(launch: &Launch) -> Result<(Arc<AppState>, bool), String> {
+    let app = if launch.demo {
+        quiet_app(Arc::new(fn8_ui::MockBackend::new()))
+    } else {
+        let updated = launch.flags.updated.clone();
+        let backend = fn8_ui::open_backend(updated.is_some()).map_err(|error| error.to_string())?;
+        AppState::new(Arc::new(backend), updated)
+    };
+    let first = app.is_first_run().unwrap_or(false);
+    Ok((app, first))
 }
 
 /// The end of the app: write the newest config and the edits of the editor that no write
@@ -1342,16 +1366,17 @@ impl std::fmt::Display for StartError {
 
 /// The start of the window that [`run`] and the smoke run ([`smoke`]) share. The window opens
 /// with the empty root `Opening` in the frame of the dark theme (the window never shows the
-/// round corners and the light title bar of Windows while the app loads); the backend (`open`)
-/// and the font list load on the background executor; then the root becomes the [`AppView`] of
-/// a model of the app on the route of [`start_route`], which opens the first page (the first
-/// run, or `Updated` after `--updated`). The automatic update check starts (a quiet model never
-/// checks). `end` keeps the app and the flushes of the model for the end of the app.
+/// round corners and the light title bar of Windows while the app loads); the backend and the
+/// answer of its first run (`open`, as [`open_app`] gives them) and the font list load on the
+/// background executor; then the root becomes the [`AppView`] of a model of the app on the
+/// route of [`start_route`] (Setup on a first run), which opens the first page (`Updated`
+/// after `--updated`). The automatic update check starts (a quiet model never checks). `end`
+/// keeps the app and the flushes of the model for the end of the app.
 pub fn open_app_window(
     launch: &Launch,
     options: WindowOptions,
     startup: Startup,
-    open: impl FnOnce() -> Result<Arc<AppState>, String> + Send + 'static,
+    open: impl FnOnce() -> Result<(Arc<AppState>, bool), String> + Send + 'static,
     end: &std::rc::Rc<AppEnd>,
     cx: &mut App,
 ) -> Task<Result<gpui::WindowHandle<AppView>, StartError>> {
@@ -1371,8 +1396,8 @@ pub fn open_app_window(
         let font = font.await;
         let app = app.await;
         cx.update(|cx| Theme::set_font(font, cx));
-        let app = app.map_err(StartError::Backend)?;
-        let route = start_route(&launch);
+        let (app, first) = app.map_err(StartError::Backend)?;
+        let route = start_route(&launch, first);
         let handle: AnyWindowHandle = window.into();
         cx.update_window(handle, |_, window, cx| {
             let model = cx.new(|cx| AppModel::new(Arc::clone(&app), startup, cx));
@@ -1413,9 +1438,8 @@ pub fn show_start_failure() {
     if !START_BOX.swap(false, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
-    let log = fn8_ui::app_log::folder().map(|dir| {
-        dir.join(fn8_types::logs::log_name(fn8_ui::app_log::LOG_BASE, 0))
-    });
+    let log = fn8_ui::app_log::folder()
+        .map(|dir| dir.join(fn8_types::logs::log_name(fn8_ui::app_log::LOG_BASE, 0)));
     let text = no_window_text(log.as_deref());
     let shown = std::thread::Builder::new()
         .name("fn8-start-failure".into())
@@ -1502,8 +1526,13 @@ pub fn run(launch: Launch) -> i32 {
     code.get()
 }
 
-/// The first route of a launch: `--screen`, else the Library.
-fn start_route(launch: &Launch) -> Route {
+/// The first route of a launch: Setup on the first run (`App.svelte` line 129: the first run
+/// wins over `--screen` and `Updated`), else `--screen`, else the Library. The first run
+/// opens no other screen before Setup.
+pub fn start_route(launch: &Launch, first_run: bool) -> Route {
+    if first_run {
+        return Route::Setup { step: 1 };
+    }
     match launch.flags.screen {
         Some(screen) => Route::from(screen),
         None => Route::Library,

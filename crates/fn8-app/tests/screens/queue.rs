@@ -27,6 +27,7 @@ use fn8_ui::{
     FileFacts, JobKind, LibraryClip, MockBackend, QueuedExport, SubtitlesStep, UiEvent,
 };
 use fn8_view::format::{export_failure, plain_size, size_badge, target_text};
+use fn8_view::motion::{MotionToken, quick_duration_ms};
 use fn8_view::subtitles::SUBTITLES_FAILED;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
@@ -194,22 +195,31 @@ fn first_clip(mock: &MockBackend) -> LibraryClip {
         .remove(0)
 }
 
-/// Wait on the real clock up to `limit` until `pred` returns true.
-fn poll_until(
+/// Wait until `pred` returns true. The thread of the export queue hands each change to the
+/// executor of the test, which parks between them: the wait ends on the change, not on a
+/// limit of the real clock (a loaded PC makes it slower, not failed). GPUI ends a park with no
+/// change at all after 15 s, so a lost change still fails the test.
+fn wait_until(
     cx: &mut VisualTestContext,
-    limit: Duration,
     mut pred: impl FnMut(&mut VisualTestContext) -> bool,
 ) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < limit {
+    loop {
         cx.run_until_parked();
         if pred(cx) {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        // A future that is pending once: the executor parks until work comes from another
+        // thread (or a timer), then the predicate runs again.
+        let mut polled = false;
+        cx.foreground_executor()
+            .block_test(std::future::poll_fn(move |_| {
+                if std::mem::replace(&mut polled, true) {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            }));
     }
-    cx.run_until_parked();
-    pred(cx)
 }
 
 // ---------- 1. Empty state, open/close, focus & screen keys ----------
@@ -779,7 +789,7 @@ fn wait_for_game_and_run_now_drive_the_model(cx: &mut TestAppContext) {
     })
     .detach();
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx)
                     .iter()
@@ -792,7 +802,7 @@ fn wait_for_game_and_run_now_drive_the_model(cx: &mut TestAppContext) {
     // Click Run now -> backend starts the waiting export and finishes it.
     click(cx, "queue-run-now");
     assert!(
-        poll_until(cx, Duration::from_secs(5), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx)
                     .iter()
@@ -843,7 +853,7 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
             })
             .detach();
     });
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -858,7 +868,7 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
     let cancel_sel: &'static str = Box::leak(format!("job-{job_id}-cancel").into_boxed_str());
     click(cx, cancel_sel);
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx)
                     .iter()
@@ -872,7 +882,7 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
     let retry_sel: &'static str = Box::leak(format!("job-{job_id}-retry").into_boxed_str());
     click(cx, retry_sel);
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx).iter().all(|j| j.id != job_id)
                     && m.jobs(cx).iter().any(|j| j.id > job_id)
@@ -884,7 +894,7 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
     // Cancel the retried job, then click Clear -> list becomes empty.
     let cancel_sel2: &'static str = Box::leak(format!("job-{new_id}-cancel").into_boxed_str());
     click(cx, cancel_sel2);
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -893,7 +903,7 @@ fn cancel_retry_clear_copy_folder_and_open_editor_work_by_click(cx: &mut TestApp
     }));
     click(cx, "queue-clear");
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| m.jobs(cx).is_empty())
         }),
         "Clear emptied finished jobs"
@@ -1127,7 +1137,7 @@ fn keyboard_delete_r_and_shift_delete_act_on_live_queue(cx: &mut TestAppContext)
             })
             .detach();
     });
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -1139,7 +1149,7 @@ fn keyboard_delete_r_and_shift_delete_act_on_live_queue(cx: &mut TestAppContext)
     keys(cx, "q");
     // Delete cancels the focused queued job.
     keys(cx, "delete");
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -1148,7 +1158,7 @@ fn keyboard_delete_r_and_shift_delete_act_on_live_queue(cx: &mut TestAppContext)
     }));
     // R retries the focused cancelled job -> new job gets focus.
     keys(cx, "r");
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx).iter().any(|j| j.id > first_id)
                 && m.jobs(cx).iter().all(|j| j.id != first_id)
@@ -1156,7 +1166,7 @@ fn keyboard_delete_r_and_shift_delete_act_on_live_queue(cx: &mut TestAppContext)
     }));
     // Cancel the retried job with Delete, then Shift+Delete clears finished jobs.
     keys(cx, "delete");
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -1164,7 +1174,7 @@ fn keyboard_delete_r_and_shift_delete_act_on_live_queue(cx: &mut TestAppContext)
         })
     }));
     keys(cx, "shift-delete");
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| m.jobs(cx).is_empty())
     }));
 }
@@ -1948,7 +1958,13 @@ fn the_list_starts_at_its_top_at_each_open(cx: &mut TestAppContext) {
 /// no change of the focus (a new offset of the scroll handle draws only with a notify).
 #[gpui::test]
 fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
-    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    // No motion: with motion on (the Windows setting decides it in a test), a moved row is
+    // drawn at its old place until the clock moves, and the clock of this test stands still.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| m.update_config(|c| c.ui.motion = false, cx));
+    });
+    cx.run_until_parked();
     let done = forty_done_jobs();
     send_jobs(cx, &model, done.clone());
     keys(cx, "q");
@@ -1956,13 +1972,24 @@ fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
         keys(cx, "down");
     }
     assert!(row_in_view(cx, 1), "the last row (job 1) shows");
-    // 10 queued jobs join at the top: the last row goes below the view, and keeps the focus.
+    // 10 queued jobs join at the top: the open popup draws them with no other event, the
+    // last row goes below the view, and keeps the focus.
+    let popup = kept_popup(cx, &view);
+    let draws = popup.read_with(cx, |p, _| p.popup_draws());
     let mut more: Vec<QueuedExport> = (101..=110).map(queued_job).collect();
     more.extend(done);
     send_jobs(cx, &model, more);
     assert!(
+        popup.read_with(cx, |p, _| p.popup_draws()) > draws,
+        "the open popup draws the jobs that join"
+    );
+    assert!(
         !row_in_view(cx, 1),
         "the new jobs pushed the last row out of view"
+    );
+    assert!(
+        focused_name(cx).is_some_and(|name| name.starts_with("Clip 1,")),
+        "the last row keeps the focus"
     );
     keys(cx, "down");
     assert!(row_in_view(cx, 1), "Down shows the focused last row");
@@ -2056,7 +2083,7 @@ fn shift_o_shift_r_and_ctrl_delete_act_on_a_row(cx: &mut TestAppContext) {
             })
             .detach();
     });
-    assert!(poll_until(cx, Duration::from_secs(2), |cx| {
+    assert!(wait_until(cx, |cx| {
         model.read_with(cx, |m, cx| {
             m.jobs(cx)
                 .iter()
@@ -2067,7 +2094,7 @@ fn shift_o_shift_r_and_ctrl_delete_act_on_a_row(cx: &mut TestAppContext) {
     keys(cx, "q");
     keys(cx, "ctrl-delete");
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx)
                     .iter()
@@ -2078,7 +2105,7 @@ fn shift_o_shift_r_and_ctrl_delete_act_on_a_row(cx: &mut TestAppContext) {
     );
     keys(cx, "shift-r");
     assert!(
-        poll_until(cx, Duration::from_secs(2), |cx| {
+        wait_until(cx, |cx| {
             model.read_with(cx, |m, cx| {
                 m.jobs(cx).iter().any(|j| j.id > first_id)
                     && m.jobs(cx).iter().all(|j| j.id != first_id)
@@ -2488,7 +2515,10 @@ async fn shoot_queue_states(
                 let status = if waiting {
                     Some(buffering_status(Some("Valorant")))
                 } else {
-                    Some(buffering_status(None))
+                    // A game records with the highlights on: the top bar shows its tag.
+                    let mut status = buffering_status(Some("Valorant"));
+                    status.highlights.state = fn8_types::highlight::DetectionState::Watching;
+                    Some(status)
                 };
                 model.handle_event(AppEvent::Ui(UiEvent::Status { status }), cx);
                 model.handle_event(AppEvent::Ui(UiEvent::Exports { jobs }), cx);
@@ -2554,4 +2584,309 @@ fn gpu_queue_pictures() {
         });
     let failures = failures.lock().expect("failures");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// ---------- 12. Second round (WP-GP20): cache, shutter, height, slide, Tab stops, cover ----------
+
+/// The height of the window of the test.
+fn viewport_h(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, _| f32::from(window.viewport_size().height))
+}
+
+/// The queue popup that the shell keeps.
+fn kept_popup(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<QueuePopup> {
+    view.read_with(cx, |app, _| app.queue_popup().cloned())
+        .expect("the queue popup")
+}
+
+/// O4: the queue popup is a cached view. A notify of a view inside the screen (each picture
+/// of the player does this) draws the window again, but not the popup.
+#[gpui::test]
+fn a_notify_inside_the_screen_does_not_draw_the_queue_again(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    send_jobs(cx, &model, vec![done_job(1), queued_job(2)]);
+    keys(cx, "q");
+    let popup = kept_popup(cx, &view);
+    let screen = view
+        .read_with(cx, |app, _| app.screen_view(ScreenId::Library).cloned())
+        .expect("the Library");
+    let (draws, frames) = (
+        popup.read_with(cx, |p, _| p.popup_draws()),
+        view.read_with(cx, |app, _| app.frames()),
+    );
+    for _ in 0..5 {
+        cx.update(|_, cx| cx.notify(screen.entity_id()));
+        cx.run_until_parked();
+    }
+    assert!(
+        view.read_with(cx, |app, _| app.frames()) > frames,
+        "the notifies drew the window"
+    );
+    assert_eq!(
+        popup.read_with(cx, |p, _| p.popup_draws()),
+        draws,
+        "the popup did not draw again"
+    );
+}
+
+/// O5: the open shutter grows to the full height of the popup also at the first open, and
+/// after the list grew while the queue was closed.
+#[gpui::test]
+fn the_open_shutter_grows_to_the_full_height_also_at_the_first_open(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    let shown_part = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(60));
+        draw(cx);
+        let shutter = cx.debug_bounds("queue-shutter").expect("the shutter");
+        let vh = viewport_h(cx);
+        let full = kept_popup(cx, &view).read_with(cx, |p, _| p.height(vh));
+        f32::from(shutter.size.height) / full
+    };
+    send_jobs(cx, &model, vec![done_job(1)]);
+    keys(cx, "q");
+    let first = shown_part(cx);
+    assert!(
+        first > 0.05 && first < 0.95,
+        "the first open wipes: {first}"
+    );
+    keys(cx, "escape");
+    settle(cx);
+    send_jobs(cx, &model, (1..=10).map(done_job).collect());
+    keys(cx, "q");
+    let grown = shown_part(cx);
+    assert!(
+        (grown - first).abs() < 0.05,
+        "the same part shows at the same time: {first} and {grown}"
+    );
+}
+
+/// The height that the shell gives the cached popup is the height of its content: empty,
+/// some rows, the `Waiting` info bar, and a list that scrolls.
+#[gpui::test]
+fn the_height_of_the_popup_is_the_height_of_its_content(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    let check = |cx: &mut VisualTestContext, case: &str| {
+        draw(cx);
+        let drawn = f32::from(
+            cx.debug_bounds("queue-popup")
+                .expect("the popup")
+                .size
+                .height,
+        );
+        let vh = viewport_h(cx);
+        let height = kept_popup(cx, &view).read_with(cx, |p, _| p.height(vh));
+        assert!(
+            (drawn - height).abs() < 0.5,
+            "{case}: {drawn} drawn, {height}"
+        );
+    };
+    keys(cx, "q");
+    check(cx, "empty");
+    send_jobs(cx, &model, vec![done_job(1), done_job(2), done_job(3)]);
+    check(cx, "3 rows");
+    send_jobs(cx, &model, forty_done_jobs());
+    check(cx, "40 rows");
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.ui.wait_for_game = true, cx)
+        });
+    });
+    send_status(cx, &model, Some(buffering_status(Some("Valorant"))));
+    send_jobs(cx, &model, vec![queued_job(7)]);
+    assert_eq!(find_nodes(cx, "Status", Some("Waiting")).len(), 1);
+    check(cx, "Waiting");
+}
+
+/// Fable WP-GP13F finding 5: a row slides from its old place on the screen also when the
+/// list stops to scroll (a leaving row ends, and the rest fits).
+#[gpui::test]
+fn a_row_slides_from_its_place_when_the_list_stops_to_scroll(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    send_jobs(cx, &model, forty_done_jobs());
+    keys(cx, "q");
+    let vh = viewport_h(cx);
+    let full = kept_popup(cx, &view).read_with(cx, |p, _| p.height(vh));
+    // The head (36 px) and the frame (2 px): `count` rows scroll, 1 row less fits.
+    let count = ((full - 38.0) / 32.0).floor() as u64 + 1;
+    keys(cx, "escape");
+    settle(cx);
+    send_jobs(cx, &model, (1..=count).map(done_job).collect());
+    keys(cx, "q");
+    settle(cx);
+    let before = row_bounds(cx, 1).expect("row 1");
+    // The top row goes: its exit runs, then the list fits and the rows slide.
+    send_jobs(cx, &model, (1..count).map(done_job).collect());
+    draw(cx);
+    cx.executor()
+        .advance_clock(Duration::from_millis(u64::from(quick_duration_ms(
+            MotionToken::Exit,
+        ))));
+    cx.run_until_parked();
+    draw(cx);
+    let start = row_bounds(cx, 1).expect("row 1");
+    assert!(
+        (f32::from(start.top()) - f32::from(before.top())).abs() < 0.5,
+        "the slide starts at the old place: {:?} then {:?}",
+        before.top(),
+        start.top()
+    );
+    settle(cx);
+    assert_ne!(
+        row_bounds(cx, 1).expect("row 1").top(),
+        before.top(),
+        "the row slid"
+    );
+}
+
+/// `Retry` and `Cancel` of a row are no Tab stop (`tabindex="-1"`): the list is 1 Tab stop.
+#[gpui::test]
+fn retry_and_cancel_of_a_row_are_no_tab_stop(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    let failed = make_job(
+        3,
+        r"C:\Users\Sam\Videos\fn8\Valorant\Clip 3.mp4",
+        JobKind::Export,
+        ExportOutput::Save,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Cancelled,
+    );
+    send_jobs(cx, &model, vec![queued_job(1), failed]);
+    keys(cx, "q");
+    assert!(focused_name(cx).is_some_and(|name| name.starts_with("Clip 1")));
+    for _ in 0..3 {
+        keys(cx, "tab");
+        let name = focused_name(cx).unwrap_or_default();
+        assert!(
+            name != "Retry" && !name.starts_with("Cancel "),
+            "Tab reached {name}"
+        );
+    }
+    keys(cx, "escape q down");
+    assert!(focused_name(cx).is_some_and(|name| name.starts_with("Clip 3")));
+    keys(cx, "tab");
+    assert_ne!(focused_name(cx).as_deref(), Some("Retry"));
+}
+
+/// Fable WP-GP13F finding 4: a leaving row moves 8 px to the right as a whole
+/// (`motion.ts` line 135), not only its content.
+#[gpui::test]
+fn a_leaving_row_moves_8_px_to_the_right(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    motion_on(cx);
+    send_jobs(cx, &model, vec![done_job(1), done_job(2)]);
+    keys(cx, "q");
+    settle(cx);
+    let before = row_bounds(cx, 1).expect("row 1");
+    send_jobs(cx, &model, vec![done_job(2)]);
+    cx.executor().advance_clock(Duration::from_millis(50));
+    draw(cx);
+    let during = row_bounds(cx, 1).expect("the leaving row");
+    assert!(
+        during.left() > before.left() + px(1.0) && during.left() < before.left() + px(8.5),
+        "{:?} then {:?}",
+        before.left(),
+        during.left()
+    );
+    assert_eq!(
+        during.size.width, before.size.width,
+        "the row moves, it does not shrink"
+    );
+}
+
+/// While the close motion runs, the controls keep their look and a cover takes the pointer:
+/// a click on `Wait for game` changes nothing.
+#[gpui::test]
+fn a_click_during_the_close_motion_changes_nothing(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = common::app(cx, Route::Library, false);
+    // The config first: the shell sets the motion again at each change of the config, from
+    // `ui.motion` and the setting of Windows.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.ui.wait_for_game = false, cx)
+        });
+    });
+    cx.run_until_parked();
+    motion_on(cx);
+    send_jobs(cx, &model, vec![queued_job(1)]);
+    keys(cx, "q");
+    settle(cx);
+    keys(cx, "q");
+    assert!(tree(cx).contains("\"QUEUE\""), "the close motion runs");
+    click(cx, "queue-wait");
+    assert!(!mock.read_config().expect("config").ui.wait_for_game);
+}
+
+/// N6 (`Retry`): the reply of a retry that comes after a close and a new open changes
+/// nothing: the focus stays on the first row.
+#[gpui::test]
+fn a_retry_reply_after_a_close_and_a_new_open_changes_nothing(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (mock, model, _, cx) = common::app(cx, Route::Library, false);
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.ui.wait_for_game = true, cx)
+        });
+    });
+    cx.run_until_parked();
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("sample clips");
+    for clip in clips.iter().take(2) {
+        let (path, duration) = (clip.meta.path.clone(), clip.meta.duration_ms);
+        let task = cx.update(|_, cx| {
+            model.read(cx).call(cx, move |app| {
+                app.queue_export(ExportRequest {
+                    clip_path: path,
+                    edits: ClipEdits::new(duration),
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                })
+            })
+        });
+        task.detach();
+        cx.run_until_parked();
+    }
+    assert!(wait_until(cx, |cx| {
+        model.read_with(cx, |m, cx| m.jobs(cx).len() == 2)
+    }));
+    let (first, second) =
+        model.read_with(cx, |m, cx| (m.jobs(cx)[0].clone(), m.jobs(cx)[1].clone()));
+    let cancel = second.id;
+    cx.update(|_, cx| {
+        model
+            .read(cx)
+            .call(cx, move |app| app.cancel_export_job(cancel))
+    })
+    .detach();
+    assert!(wait_until(cx, |cx| {
+        model.read_with(cx, |m, cx| {
+            m.jobs(cx)
+                .iter()
+                .any(|j| j.id == cancel && matches!(j.state, ExportState::Cancelled))
+        })
+    }));
+    let first_name = model.read_with(cx, |m, cx| m.queue_names(cx).job_name(&first.clip_path));
+    keys(cx, "q down");
+    // R starts the retry (its call waits for the executor); the queue closes and opens again
+    // before its reply comes.
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("r").expect("a key"), cx);
+    });
+    for _ in 0..2 {
+        cx.update(|_, cx| model.update(cx, |m, cx| m.toggle_queue(cx)));
+    }
+    assert!(wait_until(cx, |cx| {
+        model.read_with(cx, |m, cx| m.jobs(cx).iter().any(|j| j.id > cancel))
+    }));
+    assert!(model.read_with(cx, |m, cx| m.popups(cx).queue));
+    let focused = focused_name(cx).unwrap_or_default();
+    assert!(
+        focused.starts_with(first_name.as_ref()),
+        "the focus stays on the first row: {focused}"
+    );
 }

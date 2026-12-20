@@ -16,6 +16,7 @@ use fn8_app::model::{AppModel, PartKind};
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_types::config::BufferMode;
 use fn8_types::events::RecorderState;
+use fn8_types::ipc::Status;
 use fn8_ui::{
     AppEvent, Backend, ExportOutput, ExportState, ExportTarget, JobKind, MockBackend, QueuedExport,
     UiEvent,
@@ -315,7 +316,7 @@ fn tab_reaches_the_screen_and_the_keys_list_opens(cx: &mut TestAppContext) {
         focused_name(cx).is_some(),
         "Shift+Tab reaches a control before it"
     );
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(
         model.read_with(cx, |model, cx| model.popups(cx).keys),
         "? opens the Keys list"
@@ -679,7 +680,7 @@ fn the_keys_work_after_a_change_of_the_screen(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.route().clone()),
         Route::Library
     );
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(
         model.read_with(cx, |model, cx| model.popups(cx).keys),
         "? after Ctrl+1 opens the Keys list"
@@ -700,7 +701,7 @@ fn the_keys_work_after_a_change_of_the_screen(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.route().clone()),
         Route::Settings { .. }
     ));
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(
         model.read_with(cx, |model, cx| model.popups(cx).keys),
         "? after Ctrl+, from a text input"
@@ -729,7 +730,7 @@ fn each_screen_has_the_focus_when_it_opens(cx: &mut TestAppContext) {
                 .is_some_and(|focus| focus.is_focused(window))
         });
         assert!(focused, "{screen:?} has the focus");
-        keys(cx, "shift-/");
+        keys(cx, "?");
         assert!(
             model.read_with(cx, |model, cx| model.popups(cx).keys),
             "{screen:?}: the keys reach the screen and the shell"
@@ -741,7 +742,7 @@ fn each_screen_has_the_focus_when_it_opens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn esc_closes_the_keys_list_before_the_tip_of_a_help_glyph(cx: &mut TestAppContext) {
     let (_, model, _, cx) = settings(cx);
-    keys(cx, "shift-/");
+    keys(cx, "?");
     let mut found = false;
     for _ in 0..40 {
         keys(cx, "tab");
@@ -2066,7 +2067,7 @@ fn with_the_keys_list_open_no_key_of_the_screen_acts_and_esc_closes_it_first(
     let (_, model, _, cx) = app(cx, Route::Library, false);
     keys(cx, "x");
     assert_eq!(favorites.get(), 1, "X is a key of the Library");
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
     keys(cx, "x");
     assert_eq!(favorites.get(), 1, "F acted behind the Keys list");
@@ -2115,7 +2116,7 @@ fn the_keys_go_on_after_a_control_goes_away_and_after_a_click_in_a_bar(cx: &mut 
         1,
         "F did nothing after the focused button went away"
     );
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(
         model.read_with(cx, |model, cx| model.popups(cx).keys),
         "? did nothing after the focused button went away"
@@ -2676,7 +2677,7 @@ fn only_the_shown_section_gets_its_keys_and_the_keys_list_shows_them(cx: &mut Te
         section_keys::<false>(cx, &view, "Alpha"),
         vec![("a".to_owned(), false)]
     );
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(tree(cx).contains("\"Add\""), "the Keys list of Alpha");
     keys(cx, "a");
     assert_eq!(
@@ -2715,7 +2716,7 @@ fn only_the_shown_section_gets_its_keys_and_the_keys_list_shows_them(cx: &mut Te
         2,
         "the hidden section got the key"
     );
-    keys(cx, "shift-/");
+    keys(cx, "?");
     assert!(tree(cx).contains("\"Add game\""), "the Keys list of Beta");
 }
 
@@ -3234,23 +3235,250 @@ fn the_editor_state_tells_its_leave_and_counts_each_change_of_the_edits(cx: &mut
     assert!(revision(cx) > loaded + 3, "an open");
 }
 
+/// Send `status` to `model` as the recorder does.
+fn send_status(cx: &mut VisualTestContext, model: &Entity<AppModel>, status: Option<Status>) {
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.handle_event(AppEvent::Ui(UiEvent::Status { status }), cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Send the jobs of the export queue to `model`.
+fn send_jobs(cx: &mut VisualTestContext, model: &Entity<AppModel>, jobs: Vec<QueuedExport>) {
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.handle_event(AppEvent::Ui(UiEvent::Exports { jobs }), cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Export job `id` of the queue in `state`.
+fn export_job(id: u64, state: ExportState) -> QueuedExport {
+    job_in(id, JobKind::Export, state)
+}
+
+/// The label of the Queue button of the status bar.
+fn queue_button_name(cx: &mut VisualTestContext) -> String {
+    let tree: serde_json::Value = serde_json::from_str(&tree(cx)).expect("JSON");
+    tree["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter_map(|node| node["aria"]["label"].as_str())
+        .find(|label| label.starts_with("Queue:"))
+        .expect("the Queue button")
+        .to_owned()
+}
+
+/// The 4 states of the `Queue` button (`StatusBar.svelte`): the count, the meter and the
+/// percent while jobs run; waiting for the game; failed; done. The meter has no node: the
+/// button says the percent in its own name.
+#[gpui::test]
+fn the_queue_button_shows_its_4_states(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    send_jobs(
+        cx,
+        &model,
+        vec![
+            export_job(
+                1,
+                ExportState::Running {
+                    done_ms: 4_000,
+                    total_ms: 10_000,
+                    step: None,
+                },
+            ),
+            export_job(2, ExportState::Queued),
+            export_job(3, ExportState::Queued),
+        ],
+    );
+    assert_eq!(queue_button_name(cx), "Queue: 1 running, 2 queued, 40%");
+    let shown = tree(cx);
+    assert!(
+        shown.contains("\"40%\"") && shown.contains("\"3\""),
+        "{shown}"
+    );
+    assert_eq!(
+        count_nodes(cx, "ProgressIndicator", Some("Export progress")),
+        0,
+        "the meter of the button has no node"
+    );
+
+    change(cx, &model, |c| c.ui.wait_for_game = true);
+    send_status(cx, &model, Some(fn8_ui::backend::sample_status()));
+    send_jobs(cx, &model, vec![export_job(2, ExportState::Queued)]);
+    assert_eq!(
+        queue_button_name(cx),
+        "Queue: 1 queued, waiting for the game"
+    );
+
+    let failed = || ExportState::Failed {
+        error: "export error: no space".into(),
+    };
+    send_jobs(
+        cx,
+        &model,
+        vec![export_job(4, failed()), export_job(5, failed())],
+    );
+    assert_eq!(queue_button_name(cx), "Queue: 2 failed");
+    assert!(tree(cx).contains("\"2\""));
+
+    let done = ExportState::Transcribed {
+        lines: 3,
+        written: true,
+        split: None,
+    };
+    send_jobs(cx, &model, vec![export_job(6, done)]);
+    assert_eq!(queue_button_name(cx), "Queue: 1 done");
+}
+
+/// The tag of the highlights at the end of the recorder status (`TopBar.svelte` lines 82 and
+/// 83): `HIGHLIGHTS` while a game records with the detection on, the warning mark and
+/// `NO DETECTION` when it is lost, and the suffix in the name of the status. The game name is
+/// its own data, so it alone gets the ellipsis.
+#[gpui::test]
+fn the_top_bar_shows_the_tag_of_the_highlights(cx: &mut TestAppContext) {
+    use fn8_types::highlight::DetectionState;
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let status_name = |cx: &mut VisualTestContext| {
+        let tree: serde_json::Value = serde_json::from_str(&tree(cx)).expect("JSON");
+        tree["nodes"]
+            .as_object()
+            .into_iter()
+            .flat_map(|nodes| nodes.values())
+            .filter(|node| node["aria"]["role"].as_str() == Some("Status"))
+            .filter_map(|node| node["aria"]["label"].as_str())
+            .find(|label| label.starts_with("Buffering"))
+            .map(str::to_owned)
+    };
+    let mut status = fn8_ui::backend::sample_status();
+    status.highlights.state = DetectionState::Off;
+    send_status(cx, &model, Some(status.clone()));
+    let shown = tree(cx);
+    assert!(!shown.contains("HIGHLIGHTS") && !shown.contains("NO DETECTION"));
+
+    status.highlights.state = DetectionState::Watching;
+    send_status(cx, &model, Some(status.clone()));
+    let shown = tree(cx);
+    assert!(shown.contains("\"HIGHLIGHTS\""), "{shown}");
+    assert!(
+        shown.contains("\"Valorant\""),
+        "the game name is its own data"
+    );
+    let name = status_name(cx).expect("the status");
+    assert!(name.ends_with(", highlights on"), "{name}");
+    assert_eq!(count_nodes(cx, "Image", Some("Warning")), 0);
+
+    status.highlights.state = DetectionState::Lost;
+    send_status(cx, &model, Some(status));
+    let shown = tree(cx);
+    assert!(shown.contains("\"NO DETECTION\""), "{shown}");
+    assert!(!shown.contains("\"HIGHLIGHTS\""));
+    let name = status_name(cx).expect("the status");
+    assert!(name.ends_with(", no highlight detection"), "{name}");
+    assert_eq!(count_nodes(cx, "Image", Some("Warning")), 1);
+}
+
+/// In a narrow window with a long game name and the lost detection, only the name of the game
+/// gives way: the brand, the tabs and the buffer switch keep the width that they have in a
+/// wide window, and the switch stays inside the bar (`.status` has `flex-shrink: 1000`).
+#[gpui::test]
+fn a_narrow_top_bar_shrinks_only_the_name_of_the_game(cx: &mut TestAppContext) {
+    use fn8_types::highlight::DetectionState;
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let mut status = fn8_ui::backend::sample_status();
+    status.game = Some("Counter-Strike 2: Global Offensive Championship Edition".into());
+    status.highlights.state = DetectionState::Lost;
+    let widths = |cx: &mut VisualTestContext| {
+        [
+            "topbar-brand",
+            "tab-library",
+            "tab-settings",
+            "topbar-buffer",
+        ]
+        .map(|name| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .size
+                .width
+        })
+    };
+    let game_width = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("status-game-box")
+            .expect("the game")
+            .size
+            .width
+    };
+    cx.simulate_resize(size(px(1600.0), px(800.0)));
+    send_status(cx, &model, Some(status));
+    let wide = widths(cx);
+    assert_eq!(wide[0], px(56.0), "the brand");
+    let game_wide = game_width(cx);
+
+    cx.simulate_resize(size(px(800.0), px(500.0)));
+    cx.run_until_parked();
+    assert_eq!(widths(cx), wide, "the brand, the tabs and the switch");
+    let buffer = cx.debug_bounds("topbar-buffer").expect("the switch");
+    assert!(buffer.right() <= px(800.0), "the switch is in the bar");
+    assert!(game_width(cx) < game_wide, "the name of the game gives way");
+}
+
+/// The top bar and the status bar draw again only for a value that they show: a change of
+/// the config that they do not show, a status event that changes no shown value and a job step
+/// that keeps the percent draw neither (`StatusBar.svelte` and `TopBar.svelte` show derived
+/// values).
+#[gpui::test]
+fn the_bars_draw_only_for_a_change_that_they_show(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = app(cx, Route::Library, false);
+    send_status(cx, &model, Some(fn8_ui::backend::sample_status()));
+    send_jobs(cx, &model, vec![job(10)]);
+    let draws = |cx: &mut VisualTestContext| view.read_with(cx, |app, cx| app.bar_draws(cx));
+    let before = draws(cx);
+
+    change(cx, &model, |c| c.confirm.volume = 37);
+    cx.run_until_parked();
+    let mut quiet = fn8_ui::backend::sample_status();
+    quiet.last_press = None;
+    send_status(cx, &model, Some(quiet));
+    send_jobs(
+        cx,
+        &model,
+        vec![export_job(
+            1,
+            ExportState::Running {
+                done_ms: 1_004,
+                total_ms: 10_000,
+                step: None,
+            },
+        )],
+    );
+    assert_eq!(draws(cx), before, "no shown value changed");
+
+    send_jobs(cx, &model, vec![job(11)]);
+    let after = draws(cx);
+    assert_eq!(after.0, before.0, "the top bar shows no job");
+    assert_eq!(
+        after.1,
+        before.1 + 1,
+        "the status bar shows the new percent"
+    );
+}
+
 /// The quiet app of `mock` that `fn8-update.exe` started after it installed `updated`
 /// (`--updated <version>`): its mic meter opens no microphone.
 fn updated_app(mock: MockBackend, updated: &str) -> Arc<fn8_ui::AppState> {
     fn8_ui::AppState::with_mic(Arc::new(mock), Some(updated.to_owned()), |_emit| {
-        fn8_ui::mic_level::MicWatch::new(Box::new(|_, _| {
-            Err("no microphone in a test".to_owned())
-        }))
+        fn8_ui::mic_level::MicWatch::new(Box::new(|_, _| Err("no microphone in a test".to_owned())))
     })
 }
 
 /// The window of a start with no `--screen` on `app`, through the start path of the app
-/// (`shell::open_app_window`: the root `Opening`, the backend on the background executor, then
-/// the app view and its first page).
-fn start(
-    cx: &mut TestAppContext,
-    app: Arc<fn8_ui::AppState>,
-) -> gpui::WindowHandle<AppView> {
+/// (`shell::open_app_window`: the root `Opening`, the backend and its first run on the
+/// background executor, then the app view on the route of `start_route` and its first page).
+fn start(cx: &mut TestAppContext, app: Arc<fn8_ui::AppState>) -> gpui::WindowHandle<AppView> {
     common::init(cx);
     let end = Rc::new(shell::AppEnd::default());
     let started = Rc::new(RefCell::new(None));
@@ -3260,7 +3488,10 @@ fn start(
             &shell::Launch::default(),
             shell::window_options(shell::TITLE, cx),
             Startup::Quiet,
-            move || Ok(app),
+            move || {
+                let first = app.is_first_run().expect("the first run");
+                Ok((app, first))
+            },
             &end,
             cx,
         );
@@ -3333,15 +3564,27 @@ fn the_end_of_the_app_runs_its_steps_once(cx: &mut TestAppContext) {
     let stored = |mock: &MockBackend| mock.read_config().expect("config").capture;
     // A change that no write stored yet: the end writes it.
     let desktop = !stored(&mock).desktop;
-    cx.update(|cx| model.update(cx, |m, cx| m.update_config(|c| c.capture.desktop = desktop, cx)));
+    cx.update(|cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.capture.desktop = desktop, cx)
+        })
+    });
     assert!(end.end(), "the first call runs the steps");
     assert_eq!(stored(&mock).desktop, desktop, "the end wrote the change");
     // A change after the end (the quit callback of GPUI ran it, then `run` returned): a second
     // run of the steps would write it.
     let cursor = !stored(&mock).cursor;
-    cx.update(|cx| model.update(cx, |m, cx| m.update_config(|c| c.capture.cursor = cursor, cx)));
+    cx.update(|cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.capture.cursor = cursor, cx)
+        })
+    });
     assert!(!end.end(), "the second call does nothing");
-    assert_ne!(stored(&mock).cursor, cursor, "the second call wrote nothing");
+    assert_ne!(
+        stored(&mock).cursor,
+        cursor,
+        "the second call wrote nothing"
+    );
     cx.run_until_parked();
 }
 

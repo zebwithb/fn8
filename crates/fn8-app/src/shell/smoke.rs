@@ -67,8 +67,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use super::{
-    AppEnd, AppView, Launch, Route, ScreenId, StartError, frame, init, open_app_window,
-    start_route,
+    AppEnd, AppView, Launch, Route, ScreenId, StartError, frame, init, open_app_window, start_route,
 };
 use crate::model::{AppModel, Startup};
 use crate::{icons, kit};
@@ -133,8 +132,19 @@ pub fn paths() -> Result<RealPaths, BackendError> {
     })
 }
 
+/// The launch of the smoke run: never the demo. The smoke run has a quiet model on the REAL
+/// backend of the profile, and the window of the demo writes its sample data (the sample voices
+/// of `show_demo_samples`) into that backend.
+pub fn quiet_launch(launch: Launch) -> Launch {
+    Launch {
+        demo: false,
+        ..launch
+    }
+}
+
 /// Run the smoke check of `launch` (its flags and `--stats`) and return its exit code.
 pub fn run(launch: Launch) -> i32 {
+    let launch = quiet_launch(launch);
     let started = Instant::now();
     let counter = Counter::default();
     let log = match start_log(&counter) {
@@ -279,18 +289,18 @@ async fn steps(
         let backend =
             RealBackend::new(paths, Arc::new(fn8_ui::RecycleBin)).map_err(|e| e.to_string())?;
         // The mic meter of the smoke run has no device: it never opens a microphone.
-        Ok(AppState::with_mic(Arc::new(backend), updated, |_emit| {
+        let app = AppState::with_mic(Arc::new(backend), updated, |_emit| {
             MicWatch::new(Box::new(|_, _| {
                 Err("no microphone in the smoke run".to_owned())
             }))
-        }))
+        });
+        let first = app.is_first_run().map_err(|e| e.to_string())?;
+        Ok((app, first))
     };
     // A quiet model: no PC check, no update check, no automatic subtitles job of a closed app,
     // no recorder start, and no sound output in the editor.
     let opened = cx
-        .update(|cx| {
-            open_app_window(&launch, window_options(), Startup::Quiet, open, end, cx)
-        })
+        .update(|cx| open_app_window(&launch, window_options(), Startup::Quiet, open, end, cx))
         .await;
     let window = match opened {
         Ok(window) => window,
@@ -321,9 +331,14 @@ async fn screens(
     if frame::size_hidden_windows(WIDTH, HEIGHT) != 1 {
         tracing::warn!("smoke: the hidden window kept its size");
     }
-    let model = window
-        .update(cx, |view, _, _| view.model().clone())
+    let (model, demo) = window
+        .update(cx, |view, _, _| (view.model().clone(), view.demo()))
         .map_err(|_| SmokeEnd::NoStart)?;
+    if demo {
+        // The demo writes its sample data into the backend: never on a real profile.
+        tracing::error!("smoke: FAIL: the window is the window of the demo");
+        return Err(SmokeEnd::NoStart);
+    }
     let facts = cx.update(|cx| {
         model
             .read(cx)
@@ -475,12 +490,10 @@ async fn first_page(
     cx: &mut AsyncApp,
 ) -> bool {
     let updated = launch.flags.updated.as_deref().filter(|_| !first);
-    let route = if first {
-        Route::Setup { step: 1 }
-    } else if updated.is_some() {
+    let route = if updated.is_some() {
         Route::settings(Some("app"))
     } else {
-        start_route(launch)
+        start_route(launch, first)
     };
     let snack = updated.map(|version| format!("Updated · {version}"));
     let shown = |cx: &App| {
@@ -506,9 +519,7 @@ async fn first_page(
             }
     };
     let ok = wait_for(cx, STEP_LIMIT, |cx| shown(cx).as_ref().is_some_and(wanted)).await;
-    let (shown_route, shown_snack) = cx
-        .update(|cx| shown(cx))
-        .unwrap_or((Route::Library, None));
+    let (shown_route, shown_snack) = cx.update(|cx| shown(cx)).unwrap_or((Route::Library, None));
     let page = |route: &Route, snack: Option<&str>| {
         let mut text = format!("{route:?}");
         if let Some(snack) = snack {
@@ -871,14 +882,30 @@ mod tests {
     }
 
     #[test]
+    fn the_smoke_run_is_never_the_demo() {
+        let launch = quiet_launch(Launch {
+            demo: true,
+            stats: true,
+            flags: fn8_ui::Flags::parse(["--updated".to_owned(), "0.1.999".to_owned()].into_iter()),
+        });
+        assert!(
+            !launch.demo,
+            "the demo writes its samples into the real backend"
+        );
+        assert!(launch.stats);
+        assert_eq!(launch.flags.updated.as_deref(), Some("0.1.999"));
+    }
+
+    #[test]
     fn the_smoke_run_has_a_pipe_of_its_own_and_the_profile_of_the_environment() {
         let smoke = paths().expect("the profile of the environment");
         let user = RealPaths::from_env().expect("the profile of the environment");
-        assert_ne!(smoke.pipe, user.pipe, "the pipe of the recorder of the user");
+        assert_ne!(
+            smoke.pipe, user.pipe,
+            "the pipe of the recorder of the user"
+        );
         assert!(
-            smoke
-                .pipe
-                .ends_with(&format!("-{}", std::process::id())),
+            smoke.pipe.ends_with(&format!("-{}", std::process::id())),
             "the pipe carries the process id: {}",
             smoke.pipe
         );

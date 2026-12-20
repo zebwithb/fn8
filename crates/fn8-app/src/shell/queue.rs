@@ -17,8 +17,9 @@
 //!    (the rule of this app), else to the open screen.
 //! 5. After a close the shell keeps the popup for its close motion (`Queue.svelte` line 194,
 //!    `out:shutter`), then removes it. The popup draws then with `shown(false)`: it takes no
-//!    pointer and no focus. While `!is_open()`, draw no click handler and no Tab stop. The
-//!    open has the shutter too.
+//!    pointer and no focus. While `!is_open()`, each control keeps its look, no control is a
+//!    Tab stop, and a cover over the popup takes the pointer. The open has the shutter too;
+//!    the shell draws the popup as a cached view of [`QueuePopup::height`].
 //! 6. The popup is outside the key context `Popup` of the screen: `Q`, `?`, Esc, Ctrl+1 and
 //!    Ctrl+, act in it. It sets no `kit::KEY_CAPTURE`; a row that moves with the arrows sets
 //!    `kit::CONTROL`.
@@ -52,7 +53,7 @@ use crate::shell::{AppView, Route};
 use crate::theme::{self, font, size, theme};
 
 /// Width of the queue popup (`design/v2/components.css`, `.queue`).
-const QUEUE_WIDTH: f32 = 640.0;
+pub const QUEUE_WIDTH: f32 = 640.0;
 /// Height of the queue header (`.queue-head`).
 const HEAD_HEIGHT: f32 = 36.0;
 /// Height of one job row (`.job`).
@@ -494,7 +495,7 @@ impl JobRowView {
                     .hover(|s| s.bg(c.surface_hover))
                     .on_key_down(cx.listener(Self::on_key_down))
             })
-            .child(Mark::new(format!("job-{id}-mark"), mark_kind))
+            .child(Mark::new(format!("job-{id}-mark"), mark_kind).dim(cancelled))
             .child(name_el)
             .child(target_el)
             .child(end_el)
@@ -510,6 +511,11 @@ impl JobRowView {
                         .border(px(size::LINE_STRONG))
                         .border_color(c.focus),
                 )
+            })
+            // A row with no input (its job is gone, or the popup closes) keeps its look, and
+            // this cover takes the pointer (`pointer-events: none` of `motion.ts` line 129).
+            .when(!open, |el| {
+                el.child(div().absolute().top_0().left_0().size_full().occlude())
             });
 
         // The motion styles the row itself, or a wrapper with no element ID: the element path
@@ -530,7 +536,8 @@ impl JobRowView {
         let row = row.when_some(exit, |el, t| {
             // An ended exit draws nothing until the popup drops the row.
             let t = t.unwrap_or(1.0);
-            el.opacity(1.0 - t).pl(px(size::SPACE_3 + 8.0 * t))
+            // `queueRowOut` (`motion.ts` line 135): the whole row moves 8 px to the right.
+            el.opacity(1.0 - t).left(px(8.0 * t))
         });
         let Some(t) = enter else {
             return row
@@ -555,7 +562,6 @@ impl JobRowView {
         let c = theme(cx).colors;
         let job = &self.data.job;
         let id = job.id;
-        let open = self.data.open;
         let name = self.data.name.clone();
         let is_running = matches!(job.state, ExportState::Running { .. });
         let is_done = matches!(job.state, ExportState::Done { .. });
@@ -627,17 +633,17 @@ impl JobRowView {
                 };
                 let copy_popup = self.popup.clone();
                 let folder_popup = self.popup.clone();
-                // CCR 1: the row buttons are no Tab stop (`tabindex="-1"`); the 24 px height
-                // is requested.
+                // The row buttons are no Tab stop (`tabindex="-1"`). A row with no input (a
+                // leaving row, a closing popup) keeps their look: a cover takes the pointer.
                 let copy_btn = if self.data.copied {
                     Button::new(format!("job-{id}-copy"), "Copied").icon(IconName::Check)
                 } else {
                     Button::new(format!("job-{id}-copy"), "Copy")
                 }
                 .size(ButtonSize::Small)
+                .compact()
                 .tab_stop(false)
                 .title("Copy (Ctrl+C)")
-                .disabled(!open)
                 .on_click(move |_, _, cx| {
                     copy_popup
                         .update(cx, |popup, cx| popup.copy_job(id, cx))
@@ -645,9 +651,9 @@ impl JobRowView {
                 });
                 let folder_btn = Button::new(format!("job-{id}-folder"), "Folder")
                     .size(ButtonSize::Small)
+                    .compact()
                     .tab_stop(false)
                     .title("Folder (O)")
-                    .disabled(!open)
                     .on_click(move |_, _, cx| {
                         folder_popup
                             .update(cx, |popup, cx| popup.open_job_folder(id, cx))
@@ -670,9 +676,9 @@ impl JobRowView {
                 let retry_popup = self.popup.clone();
                 let retry_btn = Button::new(format!("job-{id}-retry"), "Retry")
                     .size(ButtonSize::Small)
+                    .compact()
                     .tab_stop(false)
                     .title("Retry (R)")
-                    .disabled(!open)
                     .on_click(move |_, window, cx| {
                         retry_popup
                             .update(cx, |popup, cx| popup.retry_job(id, window, cx))
@@ -696,9 +702,9 @@ impl JobRowView {
                 let retry_popup = self.popup.clone();
                 let retry_btn = Button::new(format!("job-{id}-retry"), "Retry")
                     .size(ButtonSize::Small)
+                    .compact()
                     .tab_stop(false)
                     .title("Retry (R)")
-                    .disabled(!open)
                     .on_click(move |_, window, cx| {
                         retry_popup
                             .update(cx, |popup, cx| popup.retry_job(id, window, cx))
@@ -717,16 +723,16 @@ impl JobRowView {
 
         if is_running || matches!(job.state, ExportState::Queued) {
             let cancel_popup = self.popup.clone();
-            // CCR 1: Cancel is no Tab stop (`tabindex="-1"`); the 24 px size is requested.
+            // Cancel is no Tab stop (`tabindex="-1"`).
             let cancel_btn = IconButton::new(
                 format!("job-{id}-cancel"),
                 IconName::Cross,
                 format!("Cancel {name}"),
             )
             .quiet()
+            .compact()
             .tab_stop(false)
             .title("Cancel (Del)")
-            .disabled(!open)
             .on_click(move |_, _, cx| {
                 cancel_popup
                     .update(cx, |popup, cx| popup.cancel_job(id, cx))
@@ -759,6 +765,31 @@ struct LeavingRow {
     /// Its place in the list when its job went.
     slot: usize,
     started: Instant,
+}
+
+/// The highest popup and the highest list for a window `viewport_h` px high (`.queue` in
+/// `components.css`: 60 % of the window, and below the top bar), with the `Waiting` info bar
+/// (`waiting`) or without it.
+fn limits(viewport_h: f32, waiting: bool) -> (f32, f32) {
+    let max_popup_h = (viewport_h * 0.6)
+        .min(viewport_h - size::TOPBAR_HEIGHT - size::STATUSBAR_HEIGHT - size::SPACE_4)
+        .max(HEAD_HEIGHT + EMPTY_HEIGHT + size::LINE * 2.0);
+    let waiting_space = if waiting { WAITING_BAR_SPACE } else { 0.0 };
+    let max_list_h = (max_popup_h - HEAD_HEIGHT - size::LINE * 2.0 - waiting_space).max(ROW_HEIGHT);
+    (max_popup_h, max_list_h)
+}
+
+/// The place of row `index` of a list of `len` rows on the screen, in px from the bottom edge
+/// of the list: a list longer than `limit` scrolls by `offset` px, and a shorter one ends at
+/// the bottom edge of the popup.
+fn place(index: usize, len: usize, limit: f32, offset: f32) -> f32 {
+    let top = index as f32 * ROW_HEIGHT;
+    let content = len as f32 * ROW_HEIGHT;
+    if content > limit {
+        top - offset - limit
+    } else {
+        top - content
+    }
 }
 
 /// The ids in the order of the list: the live rows of `ordered`, and each leaving row at its
@@ -823,9 +854,8 @@ pub struct QueuePopup {
     /// Rows leaving with `queueRowOut` while motion is on.
     leaving: Vec<LeavingRow>,
     _leaving_timer: Option<Task<()>>,
-    /// The list scrolled in the last frame: its rows do not follow the bottom edge of the
-    /// popup.
-    list_scrolls: bool,
+    /// The height of the window in the last sync or frame: the limit of the list.
+    viewport_h: f32,
     /// Count of `QueuePopup::render` calls (for performance and closed-idle tests).
     draws: u32,
     _subscriptions: Vec<Subscription>,
@@ -877,7 +907,7 @@ impl QueuePopup {
             waiting_game: None,
             leaving: Vec::new(),
             _leaving_timer: None,
-            list_scrolls: false,
+            viewport_h: 0.0,
             draws: 0,
             _subscriptions: subscriptions,
         };
@@ -950,6 +980,8 @@ impl QueuePopup {
     /// when the popup layout/header/order changes, so a percent step of 1 job notifies only
     /// that job's [`JobRowView`].
     fn sync(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let old_limit = self.list_limit();
+        self.viewport_h = f32::from(window.viewport_size().height);
         let (wait_for_game, game, jobs, open_count, finished_count) = {
             let model = self.model.read(cx);
             let wait = model
@@ -1098,7 +1130,7 @@ impl QueuePopup {
         self.wait_for_game = wait_for_game;
         self.waiting_game = waiting_game;
         if animate {
-            self.slide_rows(&old_display, now, cx);
+            self.slide_rows(&old_display, old_limit, now, cx);
         }
         if added_leaving {
             self.schedule_leaving_cleanup(cx);
@@ -1113,16 +1145,32 @@ impl QueuePopup {
         }
     }
 
+    /// The highest list for the window and the waiting state of now: a longer list scrolls.
+    fn list_limit(&self) -> f32 {
+        limits(self.viewport_h, self.waiting_game.is_some()).1
+    }
+
     /// Slide each live row from its old place on the screen to its new place (`animate:flip`
-    /// of Svelte measures the screen). The popup grows and shrinks from its bottom edge, so
-    /// while the list does not scroll a place counts from the end of the list.
-    fn slide_rows(&self, old_display: &[u64], now: Instant, cx: &mut Context<Self>) {
+    /// of Svelte measures the screen). The popup grows and shrinks from its bottom edge: a
+    /// place counts from the bottom edge of the list, in the list that scrolls with its offset
+    /// (also when the list starts or stops to scroll). `old_limit`: the limit of the list
+    /// before the change.
+    fn slide_rows(
+        &self,
+        old_display: &[u64],
+        old_limit: f32,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) {
         let old_places: HashMap<u64, usize> = old_display
             .iter()
             .enumerate()
             .map(|(index, &id)| (id, index))
             .collect();
-        let (old_len, new_len) = (old_display.len() as f32, self.display.len() as f32);
+        let (old_len, new_len) = (old_display.len(), self.display.len());
+        let new_limit = self.list_limit();
+        let offset = -f32::from(self.scroll.offset().y);
+        let new_offset = offset.min((new_len as f32 * ROW_HEIGHT - new_limit).max(0.0));
         for (index, id) in self.display.iter().enumerate() {
             let Some(&old_index) = old_places.get(id) else {
                 continue;
@@ -1130,12 +1178,8 @@ impl QueuePopup {
             if self.leaving.iter().any(|row| row.id == *id) {
                 continue;
             }
-            let (old_place, new_place) = if self.list_scrolls {
-                (old_index as f32, index as f32)
-            } else {
-                (old_index as f32 - old_len, index as f32 - new_len)
-            };
-            let dy = (old_place - new_place) * ROW_HEIGHT;
+            let dy = place(old_index, old_len, old_limit, offset)
+                - place(index, new_len, new_limit, new_offset);
             if dy.abs() > 0.5
                 && let Some(row) = self.rows.get(id)
             {
@@ -1184,7 +1228,8 @@ impl QueuePopup {
                 merge_display(&self.ordered, &self.leaving),
             );
             if kit::motion_on(cx) {
-                self.slide_rows(&old_display, now, cx);
+                let limit = self.list_limit();
+                self.slide_rows(&old_display, limit, now, cx);
             }
             cx.notify();
         }
@@ -1480,23 +1525,19 @@ impl QueuePopup {
         }
     }
 
-    /// Inert `?` glyph rendered only during the close motion (`!self.open`) so no Tab stop or
-    /// pointer handler exists while closing.
-    // CCR 2: `Help::inert(bool)` requested so close motion uses `Help` directly with no Tab stop.
-    fn inert_help(cx: &App) -> AnyElement {
-        let c = theme(cx).colors;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(16.0))
-            .border(px(size::LINE))
-            .border_color(c.stroke_control)
-            .text_color(c.text_tertiary)
-            .type_style(font::CAPTION)
-            .child("?")
-            .into_any_element()
+    /// The height of the popup in a window `viewport_h` px high: the head, the `Waiting` info
+    /// bar, and the list up to its limit (or `No exports`), in the frame of 1 px. The shell
+    /// draws the popup as a cached view of this height, and its open shutter grows to it.
+    pub fn height(&self, viewport_h: f32) -> f32 {
+        let waiting = self.waiting_game.is_some();
+        let (_, max_list_h) = limits(viewport_h, waiting);
+        let body = if self.display.is_empty() {
+            EMPTY_HEIGHT
+        } else {
+            (self.display.len() as f32 * ROW_HEIGHT).min(max_list_h)
+        };
+        let waiting_space = if waiting { WAITING_BAR_SPACE } else { 0.0 };
+        HEAD_HEIGHT + waiting_space + body + size::LINE * 2.0
     }
 }
 
@@ -1517,24 +1558,14 @@ impl Render for QueuePopup {
         let this_run = cx.entity();
 
         let viewport_h = f32::from(window.viewport_size().height);
-        let max_popup_h = (viewport_h * 0.6)
-            .min(viewport_h - size::TOPBAR_HEIGHT - size::STATUSBAR_HEIGHT - size::SPACE_4)
-            .max(HEAD_HEIGHT + EMPTY_HEIGHT + size::LINE * 2.0);
-        let waiting_space = if self.waiting_game.is_some() {
-            WAITING_BAR_SPACE
-        } else {
-            0.0
-        };
-        let max_list_h =
-            (max_popup_h - HEAD_HEIGHT - size::LINE * 2.0 - waiting_space).max(ROW_HEIGHT);
+        self.viewport_h = viewport_h;
+        let (max_popup_h, max_list_h) = limits(viewport_h, self.waiting_game.is_some());
 
-        let wait_help: AnyElement = if open {
-            Help::new("queue-wait-help", "Wait for game", TIP_WAIT_FOR_GAME)
-                .end()
-                .into_any_element()
-        } else {
-            Self::inert_help(cx)
-        };
+        // While the close motion runs (`!open`), each control keeps its look; the help glyphs
+        // are inert, no control is a Tab stop, and a cover takes the pointer.
+        let wait_help = Help::new("queue-wait-help", "Wait for game", TIP_WAIT_FOR_GAME)
+            .end()
+            .inert(!open);
 
         let head = div()
             .flex()
@@ -1573,7 +1604,7 @@ impl Render for QueuePopup {
                     .child(wait_help)
                     .child(
                         Switch::new("queue-wait", "Wait for game", self.wait_for_game)
-                            .disabled(!open)
+                            .tab_stop(open)
                             .on_change(move |on, _, cx| {
                                 let on = *on;
                                 model_wait.update(cx, |model, cx| {
@@ -1584,8 +1615,10 @@ impl Render for QueuePopup {
                     .child(
                         Button::new("queue-clear", "Clear")
                             .size(ButtonSize::Small)
+                            .compact()
+                            .tab_stop(open)
                             .title("Remove the finished exports (Shift+Del)")
-                            .disabled(!open || self.finished_count == 0)
+                            .disabled(self.finished_count == 0)
                             .on_click(move |_, _, cx| {
                                 this_clear.update(cx, |popup, cx| popup.clear_finished(cx));
                             }),
@@ -1593,14 +1626,14 @@ impl Render for QueuePopup {
             );
 
         let waiting_bar = self.waiting_game.clone().map(|game| {
-            let mut bar = InfoBar::new("queue-waiting", MarkKind::Info, "Waiting").detail(game);
-            if open {
-                // CCR 2: omit tip during close motion so Help does not create a Tab stop.
-                bar = bar.tip(TIP_WAITING);
-            }
+            let bar = InfoBar::new("queue-waiting", MarkKind::Info, "Waiting")
+                .detail(game)
+                .tip(TIP_WAITING)
+                .inert(!open);
             let run_btn = Button::new("queue-run-now", "Run now")
                 .size(ButtonSize::Small)
-                .disabled(!open)
+                .compact()
+                .tab_stop(open)
                 .on_click(move |_, _, cx| {
                     this_run.update(cx, |popup, cx| popup.run_now(cx));
                 });
@@ -1651,30 +1684,25 @@ impl Render for QueuePopup {
                 .flex_col()
                 .w_full()
                 .children(row_elements);
-            self.list_scrolls = content_h > max_list_h;
-            if self.list_scrolls {
-                if open {
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(px(max_list_h))
-                        .child(
-                            ScrollArea::new("queue-scroll")
-                                .track(&self.scroll)
-                                .child(list),
-                        )
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(px(max_list_h))
-                        .overflow_hidden()
-                        .child(list)
-                        .into_any_element()
-                }
+            let frame = div().flex_none().w_full().h(px(content_h.min(max_list_h)));
+            if open {
+                // 1 element path for a list that fits and a list that scrolls: a row button
+                // keeps its focus when the list starts or stops to scroll.
+                frame
+                    .child(
+                        ScrollArea::new("queue-scroll")
+                            .track(&self.scroll)
+                            .bar_when_scrolls("Exports")
+                            .child(list),
+                    )
+                    .into_any_element()
             } else {
-                list.into_any_element()
+                // The close motion: the list stays where it was scrolled, with no bar and no
+                // Tab stop.
+                frame
+                    .overflow_hidden()
+                    .child(div().relative().top(self.scroll.offset().y).child(list))
+                    .into_any_element()
             }
         };
 
@@ -1711,5 +1739,9 @@ impl Render for QueuePopup {
             .child(head)
             .children(waiting_bar)
             .child(body)
+            .when(!open, |el| {
+                el.relative()
+                    .child(div().absolute().top_0().left_0().size_full().occlude())
+            })
     }
 }

@@ -230,7 +230,7 @@ pub const fn is_function_key(vk: u16) -> bool {
     vk >= 0x70 && vk <= 0x87
 }
 
-/// The 3 keys of fn8 that a key recorder in Settings sets.
+/// The 4 keys of fn8 that a key recorder in Settings sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyRole {
     /// The save key (`hotkey.save_vk`).
@@ -239,9 +239,20 @@ pub enum KeyRole {
     Long,
     /// The push-to-talk key (`audio.push_to_talk_vk`).
     Talk,
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6).
+    Bookmark,
 }
 
-/// The 3 configured key chords checked for clashes (`Same key` info bar in Settings).
+/// The key rows in the order of the recorder (`KEY_ROLES` of `format.ts`): when 2 keys match 1
+/// press, the earlier wins (`fn8_input::ChordMatcher`).
+pub const KEY_ROLES: [KeyRole; 4] = [
+    KeyRole::Save,
+    KeyRole::Long,
+    KeyRole::Talk,
+    KeyRole::Bookmark,
+];
+
+/// The 4 configured key chords checked for clashes (`Same key` info bar in Settings).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeySet {
     /// Save key chord (`vk == 0` when unset).
@@ -250,15 +261,18 @@ pub struct KeySet {
     pub long: KeyChord,
     /// Push-to-talk key chord (`vk == 0` when unset).
     pub talk: KeyChord,
+    /// Mark key chord (`vk == 0` when unset).
+    pub bookmark: KeyChord,
 }
 
 impl KeySet {
-    /// Build a [`KeySet`] from `config`.
+    /// Build a [`KeySet`] from `config` (`keysOf` of `Settings.svelte`).
     pub fn from_config(config: &Config) -> Self {
         Self {
             save: config.hotkey.save_chord(),
             long: config.hotkey.long_chord().unwrap_or_default(),
             talk: config.audio.talk_chord().unwrap_or_default(),
+            bookmark: config.hotkey.bookmark_chord().unwrap_or_default(),
         }
     }
 
@@ -268,6 +282,7 @@ impl KeySet {
             KeyRole::Save => self.save,
             KeyRole::Long => self.long,
             KeyRole::Talk => self.talk,
+            KeyRole::Bookmark => self.bookmark,
         }
     }
 }
@@ -275,20 +290,27 @@ impl KeySet {
 /// The key of fn8 that `chord` for `role` clashes with, or `None` (the info bar `Same key` of
 /// Settings).
 ///
-/// The save key and the long key clash on the same chord. The push-to-talk key clashes on the
-/// same main key regardless of modifiers (`fn8_input::HotkeyKeys::talk_key`). A key with `vk == 0`
-/// is unset and clashes with nothing.
+/// The save key, the long key and the mark key clash on the same chord. The push-to-talk key
+/// clashes on the same main key regardless of modifiers: the recorder ignores a push-to-talk key
+/// on the main key of another key (`fn8_input::HotkeyKeys::talk_key`). A key with `vk == 0` is
+/// unset and clashes with nothing.
 pub fn key_clash(role: KeyRole, chord: KeyChord, keys: &KeySet) -> Option<KeyRole> {
-    for other in [KeyRole::Save, KeyRole::Long, KeyRole::Talk] {
+    KEY_ROLES.into_iter().find(|&other| {
         let key = keys.get(other);
         if other == role || key.vk == 0 || key.vk != chord.vk {
-            continue;
+            return false;
         }
-        if role == KeyRole::Talk || other == KeyRole::Talk || key.mods == chord.mods {
-            return Some(other);
-        }
-    }
-    None
+        role == KeyRole::Talk || other == KeyRole::Talk || key.mods == chord.mods
+    })
+}
+
+/// The row whose key is F8 alone (the default key of Medal too), in the order of
+/// [`KEY_ROLES`]: the save key first (`f8Role` of `Settings.svelte`).
+pub fn f8_role(keys: &KeySet) -> Option<KeyRole> {
+    KEY_ROLES.into_iter().find(|&role| {
+        let key = keys.get(role);
+        key.vk == fn8_types::config::VK_F8 && key.mods == 0
+    })
 }
 
 /// The most lines of update notes in the tooltip of `Update ready`.
@@ -470,6 +492,7 @@ mod tests {
             save: KeyChord::new(0x77, 0),
             long: KeyChord::new(0x77, 1),
             talk: KeyChord::new(0x05, 0),
+            bookmark: KeyChord::default(),
         };
         assert_eq!(
             key_clash(KeyRole::Long, KeyChord::new(0x77, 0), &keys),
@@ -518,6 +541,57 @@ mod tests {
         assert_eq!(
             key_clash(KeyRole::Talk, KeyChord::new(0x05, 1), &keys),
             None
+        );
+    }
+
+    /// `mock.test.ts`: the mark key clashes as the save key and the long key do (the same
+    /// chord), and push to talk on its main key whatever the modifiers.
+    #[test]
+    fn the_mark_key_clashes_on_the_same_chord_and_talk_on_its_main_key() {
+        let keys = KeySet {
+            save: KeyChord::new(0x77, 0),
+            long: KeyChord::new(0x77, 1),
+            talk: KeyChord::new(0x05, 0),
+            bookmark: KeyChord::new(0x78, 4),
+        };
+        let clash = |role, vk, mods| key_clash(role, KeyChord::new(vk, mods), &keys);
+        assert_eq!(clash(KeyRole::Bookmark, 0x77, 1), Some(KeyRole::Long));
+        assert_eq!(clash(KeyRole::Bookmark, 0x77, 2), None);
+        assert_eq!(clash(KeyRole::Bookmark, 0x05, 8), Some(KeyRole::Talk));
+        assert_eq!(clash(KeyRole::Talk, 0x78, 0), Some(KeyRole::Bookmark));
+        assert_eq!(clash(KeyRole::Save, 0x78, 4), Some(KeyRole::Bookmark));
+        assert_eq!(clash(KeyRole::Long, 0x78, 0), None);
+    }
+
+    /// `f8Role`: the first row of [`KEY_ROLES`] whose key is F8 alone.
+    #[test]
+    fn the_f8_role_is_the_first_row_with_f8_alone() {
+        let f8 = KeyChord::new(0x77, 0);
+        let none = KeySet::default();
+        assert_eq!(f8_role(&none), None);
+        assert_eq!(
+            f8_role(&KeySet {
+                save: f8,
+                long: f8,
+                ..none
+            }),
+            Some(KeyRole::Save)
+        );
+        assert_eq!(
+            f8_role(&KeySet {
+                long: KeyChord::new(0x77, 1),
+                bookmark: f8,
+                ..none
+            }),
+            Some(KeyRole::Bookmark)
+        );
+        assert_eq!(
+            f8_role(&KeySet {
+                talk: f8,
+                bookmark: f8,
+                ..none
+            }),
+            Some(KeyRole::Talk)
         );
     }
 
