@@ -52,6 +52,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, canvas, div, fill, img, point, px, relative, size,
 };
 
+use super::speakers::{change_speakers, choose_speaker, end_rename, move_line_to, own_name};
 use super::{EditorEvent, EditorPart, EditorState, Selection};
 use crate::icons::IconName;
 use crate::kit::speaker_name::{SpeakerName, SpeakerNameEvent};
@@ -2036,157 +2037,6 @@ impl RowsView {
     }
 }
 
-/// A click on the name of a speaker (`chooseSpeaker`): the speaker is the current speaker, and
-/// no line is selected.
-// CCR 12: a copy of `speakers::choose_speaker` of WP-GP8; the integrator keeps 1 copy at the
-// join.
-pub fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
-    state.update(cx, |state, cx| {
-        state.select(Selection::None, cx);
-        state.choose_speaker(Some(number), cx);
-    });
-}
-
-/// 1 change of the speakers (`changeSpeakers`): the backend gives the new edits, and the
-/// editor commits them as 1 step. An answer for edits that changed in the meantime is dropped.
-/// The task gives the answer, or `None`.
-// CCR 12: a copy of `speakers::change_speakers` of WP-GP8; the integrator keeps 1 copy at the
-// join.
-pub fn change_speakers(
-    model: &Entity<AppModel>,
-    state: &Entity<EditorState>,
-    change: SpeakerChange,
-    key: Option<&'static str>,
-    cx: &mut App,
-) -> Task<Option<fn8_ui::types::SpeakerEdit>> {
-    let read = state.read(cx);
-    let (Some(path), Some(before)) = (read.path().cloned(), read.edits().cloned()) else {
-        return Task::ready(None);
-    };
-    if before.subtitles.is_none() {
-        return Task::ready(None);
-    }
-    let sent = before.clone();
-    let task = model
-        .read(cx)
-        .call(cx, move |app| app.edit_speakers(&path, sent, change));
-    let state = state.downgrade();
-    cx.spawn(async move |cx| {
-        let result = match task.await {
-            Ok(result) => result,
-            Err(error) => {
-                tracing::warn!("cannot change the speakers: {error}");
-                return None;
-            }
-        };
-        state
-            .update(cx, |state, cx| {
-                if state.edits() != Some(&before) {
-                    return None;
-                }
-                state.commit(Some(result.edits.clone()), key, cx);
-                Some(result)
-            })
-            .ok()
-            .flatten()
-    })
-}
-
-/// The end of the typing of a name in a lane (`endRename`): a typed name, a voice of the list,
-/// or Esc (both `None`).
-// CCR 12: a copy of `speakers::end_rename` of WP-GP8; the integrator keeps 1 copy at the join.
-fn end_rename(
-    model: &Entity<AppModel>,
-    state: &Entity<EditorState>,
-    number: u8,
-    name: Option<String>,
-    voice: Option<String>,
-    cx: &mut App,
-) {
-    state.update(cx, |state, cx| state.set_rename(None, cx));
-    let own_name = own_name(model, cx);
-    let change = if let Some(voice) = voice {
-        SpeakerChange::TakeVoice {
-            speaker: number,
-            voice,
-        }
-    } else if let Some(name) = name {
-        let speaker = state
-            .read(cx)
-            .edits()
-            .and_then(|edits| edits.subtitles.as_ref())
-            .and_then(|subtitles| subtitles.speaker(number))
-            .cloned();
-        let Some(speaker) = speaker else {
-            return;
-        };
-        if name.trim() == speaker.label(&own_name) {
-            return;
-        }
-        if speaker.is_owner() {
-            // The name of the owner is `subtitles.own_name`: the engine writes the config.
-            let task = change_speakers(
-                model,
-                state,
-                SpeakerChange::Rename {
-                    speaker: number,
-                    name,
-                },
-                None,
-                cx,
-            );
-            let model = model.clone();
-            let state = state.clone();
-            cx.spawn(async move |cx| {
-                task.await;
-                cx.update(|cx| {
-                    model.update(cx, |model, cx| model.reload_config(cx));
-                    read_voices(&model, &state, cx);
-                });
-            })
-            .detach();
-            return;
-        }
-        SpeakerChange::Rename {
-            speaker: number,
-            name,
-        }
-    } else {
-        return;
-    };
-    let task = change_speakers(model, state, change, None, cx);
-    let model = model.clone();
-    let state = state.clone();
-    cx.spawn(async move |cx| {
-        task.await;
-        cx.update(|cx| read_voices(&model, &state, cx));
-    })
-    .detach();
-}
-
-/// Read the voices that fn8 remembers into the state.
-// CCR 12: a copy of `speakers::read_voices` of WP-GP8; the integrator keeps 1 copy at the join.
-fn read_voices(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut App) {
-    let task = model.read(cx).call(cx, |app| app.list_voices());
-    let state = state.downgrade();
-    cx.spawn(async move |cx| {
-        let voices = task.await;
-        state
-            .update(cx, |state, cx| state.set_voices(voices, cx))
-            .ok();
-    })
-    .detach();
-}
-
-/// `subtitles.own_name` of the config, `You` with no config.
-// CCR 12: a copy of `speakers::own_name` of WP-GP8; the integrator keeps 1 copy at the join.
-fn own_name(model: &Entity<AppModel>, cx: &App) -> String {
-    model.read(cx).config(cx).map_or_else(
-        || "You".to_owned(),
-        |config| config.subtitles.own_name.clone(),
-    )
-}
-
 /// A sound lane as the timeline shows it (`LaneView` of `Timeline.svelte`).
 struct LaneRow {
     lane: Lane,
@@ -2670,7 +2520,7 @@ fn listen(
             } => state.update(cx, |state, cx| state.seek(f64::from(at), cx)),
             Drag::Line { .. } => {
                 if let Some((index, speaker)) = ups.moving.take() {
-                    move_line_to(&model, &state, index, speaker, cx);
+                    move_line_to(&model, &state, Some(index), speaker, cx);
                     window.refresh();
                 }
             }
@@ -2712,39 +2562,6 @@ fn move_line(
         }
         at
     })
-}
-
-/// The drop of a bar in another speaker lane (`moveLineTo`): the line goes to that speaker.
-// CCR 12: a copy of `speakers::move_line_to` of WP-GP8 (which has the full rules of
-// `moveLineTo`); the integrator keeps 1 copy at the join.
-fn move_line_to(
-    model: &Entity<AppModel>,
-    state: &Entity<EditorState>,
-    index: usize,
-    speaker: u8,
-    cx: &mut App,
-) {
-    let task = change_speakers(
-        model,
-        state,
-        SpeakerChange::MoveLines {
-            lines: vec![index],
-            speaker,
-        },
-        None,
-        cx,
-    );
-    let state = state.downgrade();
-    cx.spawn(async move |cx| {
-        if let Some(result) = task.await
-            && let Some(line) = result.line
-        {
-            state
-                .update(cx, |state, cx| state.select(Selection::Line(line), cx))
-                .ok();
-        }
-    })
-    .detach();
 }
 
 impl RowsView {
@@ -3210,7 +3027,7 @@ fn line_bar(
                 let offset = geometry.ms_at(event.position.x, false, duration, frame) - start;
                 // A click gives the bar the focus, as a click on a button does.
                 window.focus(&down_focus, cx);
-                super::select_line(&state, index, cx);
+                super::speakers::select_line(&state, index, cx);
                 geometry.grab(
                     Drag::Line {
                         index,
@@ -3263,7 +3080,7 @@ fn step_bar(
     };
     if let Some(to) = to {
         geometry.focus_bar.set(Some(to));
-        super::select_line(state, to, cx);
+        super::speakers::select_line(state, to, cx);
     }
 }
 
@@ -4325,7 +4142,7 @@ pub fn select_text(state: &Entity<EditorState>, index: usize, cx: &mut App) {
 /// A double click or Enter on a bar (`onsubedit`): select the line and start its typing in the
 /// tab `Subtitles`.
 fn edit_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
-    super::select_line(state, index, cx);
+    super::speakers::select_line(state, index, cx);
     super::type_line(state, cx);
 }
 

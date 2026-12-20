@@ -116,10 +116,6 @@ pub(super) fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut Ap
 
 /// A click on the name of a speaker (spec section 22.6): the speaker is the current speaker,
 /// and no line is selected (`chooseSpeaker`); the typing of a line ends.
-#[expect(
-    dead_code,
-    reason = "the call of a lane name in `timeline.rs` replaces its copy at the join (CCR 12 of WP-GP6)"
-)]
 pub(super) fn choose_speaker(state: &Entity<EditorState>, number: u8, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.select(Selection::None, cx);

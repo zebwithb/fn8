@@ -140,12 +140,20 @@ pub fn pieces(
 }
 
 /// The piece of `line` that shows at `ms`: a piece starts at its first word, the first piece
-/// at the line start.
+/// at the line start. `list` can be the pieces of an older line: a word that went starts no
+/// piece.
 pub fn piece_at<'a>(line: &SubtitleLine, list: &'a [Vec<Vec<usize>>], ms: f64) -> &'a [Vec<usize>] {
     let at = list
         .iter()
         .enumerate()
-        .rposition(|(index, piece)| index == 0 || f64::from(line.words[piece[0][0]].start_ms) <= ms)
+        .rposition(|(index, piece)| {
+            index == 0
+                || piece
+                    .first()
+                    .and_then(|row| row.first())
+                    .and_then(|&word| line.words.get(word))
+                    .is_some_and(|word| f64::from(word.start_ms) <= ms)
+        })
         .unwrap_or(0);
     list.get(at).map_or(&[], Vec::as_slice)
 }
@@ -717,6 +725,14 @@ mod tests {
         );
         let shared = pieces(SubtitleKind::Line, &WIDTHS, 1.0, 7.0, 1);
         assert_eq!(shared.len(), 3);
+    }
+
+    #[test]
+    fn the_pieces_of_an_older_line_start_no_piece_at_a_word_that_went() {
+        let list = pieces(SubtitleKind::Line, &WIDTHS, 1.0, 7.0, 2);
+        // The line lost its last 2 words; the pieces are the pieces of before.
+        let l = line("a b c", 0);
+        assert_eq!(piece_at(&l, &list, 60_000.0), [vec![0, 1], vec![2]]);
     }
 
     #[test]

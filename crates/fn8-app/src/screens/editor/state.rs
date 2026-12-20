@@ -421,6 +421,7 @@ pub struct EditorState {
     started: Option<Instant>,
     store: Option<Task<()>>,
     held: bool,
+    opens: u64,
 }
 
 impl EventEmitter<EditorEvent> for EditorState {}
@@ -468,12 +469,20 @@ impl EditorState {
             started: None,
             store: None,
             held: false,
+            opens: 0,
         }
     }
 
     /// The path of the open clip.
     pub fn path(&self) -> Option<&PathBuf> {
         self.path.as_ref()
+    }
+
+    /// The count of the opens ([`Self::open`]). A reply that comes late compares it with its
+    /// value at the call: it is the same clip of the same open, also after a `Keep` changed
+    /// the path.
+    pub fn opens(&self) -> u64 {
+        self.opens
     }
 
     /// The card of the clip (`card` of `Editor.svelte`): the facts of its current version, its
@@ -666,12 +675,14 @@ impl EditorState {
         let started = self.started;
         let playhead = self.playhead.clone();
         let workspace = self.workspace;
+        let opens = self.opens + 1;
         *self = Self {
             path: Some(path),
             lanes,
             voices,
             picture,
             started,
+            opens,
             ..Self::new(self.model.clone(), cx)
         };
         self.playhead = playhead;

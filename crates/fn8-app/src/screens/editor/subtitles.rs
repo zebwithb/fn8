@@ -196,12 +196,14 @@ pub struct SubtitlesPart {
     fonts_read: bool,
     /// The subtitles jobs of this clip whose end the part took.
     seen_jobs: HashSet<u64>,
-    /// A click on `Download` of the tab for this clip: its job starts when the model is ready
-    /// and the editor still shows the clip (spec section 18.5 rule 2).
-    start_after_download: Option<PathBuf>,
-    /// A click on `Download` of the info bar `Voice model` for this clip: the voice split
-    /// starts when the model is ready and the editor still shows the clip (spec section 22.11).
-    split_after_download: Option<PathBuf>,
+    /// A click on `Download` of the tab in this open of the clip ([`EditorState::opens`]): its
+    /// job starts when the model is ready and the editor still shows the clip (spec section
+    /// 18.5 rule 2).
+    start_after_download: Option<u64>,
+    /// A click on `Download` of the info bar `Voice model` in this open of the clip: the voice
+    /// split starts when the model is ready and the editor still shows the clip (spec section
+    /// 22.11).
+    split_after_download: Option<u64>,
     /// The workspace `Subtitles` shows (the tab of a clip with subtitles): the voices are read
     /// each time it opens.
     in_workspace: bool,
@@ -353,16 +355,20 @@ impl SubtitlesPart {
                 self.start_after_download = None;
                 self.split_after_download = None;
                 self.in_workspace = false;
-                self.seen_jobs = self
-                    .model
-                    .read(cx)
-                    .jobs(cx)
-                    .iter()
-                    .filter(|job| {
-                        !matches!(job.state, ExportState::Queued | ExportState::Running { .. })
-                    })
-                    .map(|job| job.id)
-                    .collect();
+                // The card of the open sends `Clip` a second time: the jobs that ended since
+                // the open stay not seen, and `Loaded` takes them.
+                if self.state.read(cx).clip().is_none() {
+                    self.seen_jobs = self
+                        .model
+                        .read(cx)
+                        .jobs(cx)
+                        .iter()
+                        .filter(|job| {
+                            !matches!(job.state, ExportState::Queued | ExportState::Running { .. })
+                        })
+                        .map(|job| job.id)
+                        .collect();
+                }
             }
             EditorEvent::Loaded => {
                 // A job that ended before the stored edits came is taken now.
@@ -869,6 +875,7 @@ impl SubtitlesPart {
             self.state.update(cx, |state, _| state.hold_store(true));
         }
         let read = shown.clone();
+        let open = self.state.read(cx).opens();
         let task = self.model.read(cx).call(cx, move |app| {
             let transcript = app.clip_transcript(&read);
             let stored = written.then(|| app.get_clip_edits(&read));
@@ -877,10 +884,11 @@ impl SubtitlesPart {
         cx.spawn(async move |this, cx| {
             let (transcript, stored) = task.await;
             this.update(cx, |this, cx| {
-                // A late reply (another clip, or the user left) changes nothing. The hold of a
+                // A late reply (another open, or the user left) changes nothing. The hold of a
                 // left clip stays until the next open, which drops the change that waits, so
-                // older edits never replace the lines of the job.
-                if this.shown_clip(cx).as_ref() != Some(&shown) {
+                // older edits never replace the lines of the job. `Keep` changes the path and
+                // not the open: its reply still ends the hold.
+                if this.shown_clip(cx).is_none() || this.state.read(cx).opens() != open {
                     return;
                 }
                 this.state.update(cx, |state, cx| {
@@ -916,7 +924,8 @@ impl SubtitlesPart {
     /// rule 2).
     fn models_changed(&mut self, cx: &mut Context<Self>) {
         let models = self.model.read(cx).models(cx);
-        let shown = self.shown_clip(cx);
+        let shown = self.shown_clip(cx).is_some();
+        let open = Some(self.state.read(cx).opens());
         if self.start_after_download.is_some()
             && !matches!(models.speech, Some(ModelState::Downloading { .. }))
         {
@@ -928,8 +937,8 @@ impl SubtitlesPart {
                 .is_some_and(|e| e.subtitles.is_some());
             if matches!(models.speech, Some(ModelState::Ready { .. }))
                 && !has
-                && shown.is_some()
-                && clicked == shown
+                && shown
+                && clicked == open
             {
                 self.start(cx);
             }
@@ -938,10 +947,7 @@ impl SubtitlesPart {
             && !matches!(models.voice, Some(ModelState::Downloading { .. }))
         {
             let clicked = self.split_after_download.take();
-            if matches!(models.voice, Some(ModelState::Ready { .. }))
-                && shown.is_some()
-                && clicked == shown
-            {
+            if matches!(models.voice, Some(ModelState::Ready { .. })) && shown && clicked == open {
                 self.split_voices(cx);
             }
         }
@@ -971,6 +977,7 @@ impl SubtitlesPart {
             return;
         }
         let flush = self.state.update(cx, |state, cx| state.flush(cx));
+        let open = self.state.read(cx).opens();
         let model = self.model.clone();
         cx.spawn(async move |this, cx| {
             let answer = match flush.await {
@@ -989,7 +996,7 @@ impl SubtitlesPart {
             match answer {
                 Ok(SubtitlesStart::Transcript { edits: stored }) => {
                     this.update(cx, |this, cx| {
-                        if this.shown_clip(cx).as_ref() != Some(&path) {
+                        if this.shown_clip(cx).is_none() || this.state.read(cx).opens() != open {
                             return;
                         }
                         this.state.update(cx, |state, cx| {
@@ -1034,9 +1041,10 @@ impl SubtitlesPart {
     /// The download of model `which` for the clip of the state; the start after it waits for
     /// the end of the download ([`Self::models_changed`]).
     fn download_model(&mut self, which: ModelKind, cx: &mut Context<Self>) {
-        let Some(path) = self.state.read(cx).path().cloned() else {
+        if self.state.read(cx).path().is_none() {
             return;
-        };
+        }
+        let open = self.state.read(cx).opens();
         let task = self.model.update(cx, |model, cx| match which {
             ModelKind::Speech => {
                 model.model_action(which, cx, |app| Ok(app.download_subtitle_model()))
@@ -1050,12 +1058,12 @@ impl SubtitlesPart {
             }
             this.update(cx, |this, cx| {
                 // Another clip opened while the call ran: nothing starts for it.
-                if this.state.read(cx).path() != Some(&path) {
+                if this.state.read(cx).opens() != open {
                     return;
                 }
                 match which {
-                    ModelKind::Speech => this.start_after_download = Some(path),
-                    ModelKind::Voice => this.split_after_download = Some(path),
+                    ModelKind::Speech => this.start_after_download = Some(open),
+                    ModelKind::Voice => this.split_after_download = Some(open),
                 }
                 this.models_changed(cx);
             })

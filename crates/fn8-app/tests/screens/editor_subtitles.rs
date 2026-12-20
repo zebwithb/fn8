@@ -986,12 +986,9 @@ fn a_job_that_ends_before_the_stored_edits_came_gives_its_lines_after_them(
         .list_clips(&fn8_ui::ClipFilter::default())
         .expect("the clips")
         .remove(0);
-    // The clip opens again: the card is there, the stored edits are not read yet.
+    // The clip opens again: the stored edits are not read yet.
     app.cx.update(|_, cx| {
-        state.update(cx, |state, cx| {
-            state.open(path.clone(), cx);
-            state.set_card(card, cx);
-        });
+        state.update(cx, |state, cx| state.open(path.clone(), cx));
     });
     app.cx.run_until_parked();
     // The job wrote its lines after the read of the open, and ends before that read came.
@@ -1001,8 +998,12 @@ fn a_job_that_ends_before_the_stored_edits_came_gives_its_lines_after_them(
         .set_clip_edits(&path, Some(&job_edits))
         .expect("the job writes");
     send(app.cx, &model, vec![written(9, &path)]);
+    // The card and the stored edits come in 1 update, as `EditorView::opened` gives them.
     app.cx.update(|_, cx| {
-        state.update(cx, |state, cx| state.set_loaded(&path, None, cx));
+        state.update(cx, |state, cx| {
+            state.set_card(card, cx);
+            state.set_loaded(&path, None, cx);
+        });
     });
     app.cx.run_until_parked();
     assert_eq!(
@@ -1888,6 +1889,44 @@ fn a_job_of_the_left_clip_commits_nothing_into_the_kept_editor(cx: &mut TestAppC
         stored_lines(&app, &path),
         Some(sample()),
         "the lines of the job stay on the disk"
+    );
+}
+
+#[gpui::test]
+fn keep_during_the_read_of_an_ended_job_still_gives_its_lines(cx: &mut TestAppContext) {
+    let app = editor_app(cx);
+    let (model, state, path) = (app.model.clone(), app.state.clone(), app.path.clone());
+    let mut job_edits = ClipEdits::new(app.duration as u32);
+    job_edits.subtitles = Some(sample());
+    app.mock
+        .set_clip_edits(&path, Some(&job_edits))
+        .expect("the job writes");
+    let mut kept = app
+        .mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the clips")
+        .remove(0);
+    kept.meta.path = path.with_file_name("kept.mp4");
+    // The job ends: the part holds the store and reads the lines of the job.
+    app.cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(
+                AppEvent::Ui(UiEvent::Exports {
+                    jobs: vec![written(7, &path)],
+                }),
+                cx,
+            );
+        });
+    });
+    // K moves the clip to the list Clips before the reply of that read: the path changes, the
+    // open does not.
+    app.cx
+        .update(|_, cx| state.update(cx, |state, cx| state.moved(&path, kept, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(
+        edits(app.cx, &state).subtitles,
+        Some(sample()),
+        "the reply of the read was dropped after Keep"
     );
 }
 

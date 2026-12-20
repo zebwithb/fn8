@@ -50,7 +50,7 @@ use fn8_view::edits::{
 };
 use fn8_view::format::{date_text, duration, file_name, format, mb, time_of_day};
 use fn8_view::navigation::{Step, neighbor_path};
-use fn8_view::speakers::{LineFilter, filtered_lines};
+use fn8_view::speakers::filtered_lines;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyView, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
@@ -759,7 +759,7 @@ impl EditorView {
             at.checked_sub(1).and_then(|at| listed.get(at))
         };
         if let Some(next) = next.copied() {
-            select_line(&self.state, next, cx);
+            speakers::select_line(&self.state, next, cx);
         }
     }
 
@@ -890,35 +890,6 @@ impl EditorView {
         }
         run(self, cx);
     }
-}
-
-/// Select subtitle line `index` (`selectLine`, spec section 18.9): the playhead moves to its
-/// start when it is outside the line. A line that the filter of the list does not show sets
-/// the filter to `All` (spec section 22.12 rule 5).
-// CCR 12: a copy of `speakers::select_line` of WP-GP8; the integrator keeps 1 copy at the join.
-pub fn select_line(state: &Entity<EditorState>, index: usize, cx: &mut App) {
-    state.update(cx, |state, cx| {
-        let Some(subtitles) = state.edits().and_then(|edits| edits.subtitles.as_ref()) else {
-            return;
-        };
-        let Some(line) = subtitles.lines.get(index) else {
-            return;
-        };
-        let (start, end) = (f64::from(line.start_ms), f64::from(line.end_ms));
-        let shown = filtered_lines(Some(subtitles), state.line_filter()).contains(&index);
-        if state.editing() && state.selection() != Selection::Line(index) {
-            state.set_editing(false, cx);
-        }
-        state.select(Selection::Line(index), cx);
-        state.choose_speaker(None, cx);
-        if !shown {
-            state.set_line_filter(LineFilter::All, cx);
-        }
-        let at = state.playhead_ms(cx);
-        if at < start || at >= end {
-            state.seek(start, cx);
-        }
-    });
 }
 
 /// Start the typing in the selected line (`typeLine(true)`): the tab `Subtitles` shows it.

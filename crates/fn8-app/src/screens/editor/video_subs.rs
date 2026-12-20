@@ -125,6 +125,10 @@ impl EditorPart for VideoSubsPart {
             // The part does not show the selection: only a change of what it draws counts.
             cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
                 EditorEvent::Edits | EditorEvent::Loaded | EditorEvent::Clip => {
+                    // A drag of the block ends at a clip change: the next clip keeps its place.
+                    if matches!(event, EditorEvent::Clip) {
+                        this.drag = None;
+                    }
                     this.edits_version += 1;
                     this.refresh(window, cx, true);
                 }

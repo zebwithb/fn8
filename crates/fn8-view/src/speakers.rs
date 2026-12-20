@@ -135,8 +135,10 @@ pub fn shown_at(
     let mut shown: Vec<ShownLine> = placed
         .iter()
         .filter(|p| ms >= f64::from(p.start_ms) && ms < f64::from(p.end_ms))
-        .map(|p| {
-            let line = &subtitles.lines[p.line];
+        // `placed` can be the measure of older edits (a frame between 2 events): a line that
+        // went shows nothing.
+        .filter_map(|p| {
+            let line = subtitles.lines.get(p.line)?;
             let color = subtitles.color_of(line.speaker).to_string();
             let word_color = pop.then(|| {
                 if color.eq_ignore_ascii_case(highlight) {
@@ -145,7 +147,7 @@ pub fn shown_at(
                     highlight.clone()
                 }
             });
-            ShownLine {
+            Some(ShownLine {
                 line: p.line,
                 slot: p.slot,
                 shared: p.shared,
@@ -153,7 +155,7 @@ pub fn shown_at(
                 color,
                 current_word: pop.then(|| current_word(line, ms)),
                 word_color,
-            }
+            })
         })
         .collect();
     shown.sort_by_key(|s| s.slot == Slot::Upper);
@@ -212,6 +214,27 @@ mod tests {
     fn shown(edits: &ClipEdits, ms: u32) -> Vec<ShownLine> {
         let (placed, kept) = (edits.placed_lines(), edits.kept_segments());
         shown_at(edits, f64::from(ms), &placed, &kept)
+    }
+
+    #[test]
+    fn a_measure_of_older_edits_shows_no_line_that_went() {
+        let (mut edits, _) = fixture();
+        let (placed, kept) = (edits.placed_lines(), edits.kept_segments());
+        let last = edits.subtitles.as_ref().unwrap().lines.len() - 1;
+        let at = placed
+            .iter()
+            .filter(|p| p.line == last)
+            .map(|p| f64::from(p.start_ms))
+            .find(|&ms| {
+                kept.iter()
+                    .any(|s| ms >= f64::from(s.start_ms) && ms < f64::from(s.end_ms))
+            })
+            .expect("the last line of the fixture shows");
+        // The last line goes (a typed line with no words, an undo), and the picture draws 1
+        // frame with the measure of before.
+        edits.subtitles.as_mut().unwrap().lines.pop();
+        let shown = shown_at(&edits, at, &placed, &kept);
+        assert!(shown.iter().all(|line| line.line < last), "{shown:?}");
     }
 
     #[test]
