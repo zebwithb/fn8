@@ -741,6 +741,8 @@ pub struct PanelPart {
     asked: Option<Ask>,
     predicted: bool,
     calls: u64,
+    /// The asks of a prediction so far, each a copy of the edits.
+    asks: u64,
     predict: Option<Task<()>>,
     longest: Option<Task<()>>,
     smooth_available: bool,
@@ -835,6 +837,7 @@ impl EditorPart for PanelPart {
             asked: None,
             predicted: false,
             calls: 0,
+            asks: 0,
             predict: None,
             longest: None,
             smooth_available: true,
@@ -873,6 +876,12 @@ impl PanelPart {
     /// targets): a drag of a trim gives 1 call when it rests.
     pub fn prediction_calls(&self) -> u64 {
         self.calls
+    }
+
+    /// The asks of a prediction so far (each copies the edits of the clip): a change of the
+    /// config while another screen shows asks nothing.
+    pub fn prediction_asks(&self) -> u64 {
+        self.asks
     }
 
     /// The predicted size of each target (`None`: no prediction yet), in the order of
@@ -1281,6 +1290,7 @@ impl PanelPart {
         let Some(ask) = self.current_ask(cx) else {
             return;
         };
+        self.asks += 1;
         if self.asked.as_ref() == Some(&ask) {
             return;
         }
@@ -2401,6 +2411,7 @@ impl PanelPart {
             .type_style(font::CAPTION);
         let meter = div()
             .id("size-meter")
+            .debug_selector(|| "size-meter".into())
             .role(Role::Status)
             .aria_label("Predicted")
             .flex()

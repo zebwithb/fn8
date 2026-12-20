@@ -1033,6 +1033,7 @@ fn a_hidden_editor_starts_no_prediction(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(calls(cx), before, "a prediction after the leave");
     // 10 changes of the audio bitrate in Settings: the export of the editor depends on it.
+    let asks = panel.read_with(cx, |p, _| p.prediction_asks());
     for step in 0..10u32 {
         cx.update(|_, cx| {
             model.update(cx, |m, cx| {
@@ -1043,9 +1044,16 @@ fn a_hidden_editor_starts_no_prediction(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert_eq!(calls(cx), before, "predictions for the config of Settings");
+    assert_eq!(
+        panel.read_with(cx, |p, _| p.prediction_asks()),
+        asks,
+        "copies of the edits for the config of Settings"
+    );
 }
 
-#[gpui::test]
+// The order of the reply of `Original` and the reads of the next clip depends on the executor:
+// 30 seeds give both orders.
+#[gpui::test(iterations = 30)]
 fn a_late_original_changes_nothing_of_the_next_clip(cx: &mut TestAppContext) {
     let mock = Arc::new(MockBackend::new());
     let first = clip_path(&mock, FIRST);
@@ -1383,6 +1391,22 @@ fn the_panel_fits_at_1280_x_800_and_scrolls_with_save_in_view_in_a_lower_window(
     assert!(
         save >= top && last <= bottom + 0.5,
         "800 x 500: Save at {save}, the last row ends at {last}, the panel is {top} to {bottom}"
+    );
+    // The size meter is below the box of the content; the wheel brings it above `Save`.
+    let meter = |cx: &mut VisualTestContext| {
+        f32::from(cx.debug_bounds("size-meter").expect("the meter").bottom())
+    };
+    assert!(meter(cx) > save, "the meter is out of view at the start");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(700.0), px(top + 40.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-2000.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(
+        meter(cx) <= save,
+        "the meter ends at {} after the wheel, Save starts at {save}",
+        meter(cx)
     );
     // Back to 1280 x 800: no scroll again.
     cx.simulate_resize(size(px(1280.0), px(800.0)));
