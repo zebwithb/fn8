@@ -614,13 +614,13 @@ impl GamesSection {
     fn scan_task(&self, cx: &mut Context<Self>) -> Task<Result<GameScan, String>> {
         self.model.update(cx, |model, cx| {
             let flush = model.config_flush();
-            // The tuple runs the write first, then the scan (1 statement for the gate).
-            match model.real(RealCall::ScanGames, cx, move |app| {
-                (flush.flush(app), app.scan_games()).1
-            }) {
-                Some(task) => task,
-                None => model.scan_games(cx),
-            }
+            // The tuple runs the write first, then the scan; the sample scan of a quiet model
+            // follows in the same statement (the gate of `AppModel::real`).
+            model
+                .real(RealCall::ScanGames, cx, move |app| {
+                    (flush.flush(app), app.scan_games()).1
+                })
+                .unwrap_or_else(|| model.scan_games(cx))
         })
     }
 
@@ -800,10 +800,9 @@ impl GamesSection {
         self.menu_loading = true;
         // The real programs with a window, or the sample programs of a quiet model.
         let task = self.model.update(cx, |model, cx| {
-            match model.real(RealCall::GamePrograms, cx, |app| app.game_programs()) {
-                Some(task) => task,
-                None => model.game_programs(cx),
-            }
+            model
+                .real(RealCall::GamePrograms, cx, |app| app.game_programs())
+                .unwrap_or_else(|| model.game_programs(cx))
         });
         cx.spawn_in(window, async move |this, cx| {
             let programs = task.await.unwrap_or_else(|error| {
