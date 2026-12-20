@@ -135,9 +135,6 @@ pub struct FirstRunView {
     need_focus_next: bool,
     /// Whether the main button was disabled on the previous render.
     was_blocked: bool,
-    // CCR 2: tests and GPU pictures hold step 3 in `Waiting` because `MockBackend::test_hotkey`
-    // replies immediately with `pressed: true`.
-    hold_key_test: bool,
     check_task: Option<Task<()>>,
     key_task: Option<Task<()>>,
     finish_task: Option<Task<()>>,
@@ -181,7 +178,6 @@ impl Screen for FirstRunView {
             shown: false,
             need_focus_next: true,
             was_blocked: true,
-            hold_key_test: false,
             check_task: None,
             key_task: None,
             finish_task: None,
@@ -247,16 +243,23 @@ impl FirstRunView {
         self.checking
     }
 
-    /// Hold or release the automatic step 3 key test and set the key state directly.
-    ///
-    /// Used by tests and GPU picture runs because `MockBackend::test_hotkey` always resolves
-    /// immediately with `pressed: true` (CCR 2).
-    pub fn set_key_state(&mut self, state: KeyState, hold: bool, cx: &mut Context<Self>) {
-        // CCR 2: local hook until `MockBackend` supports pending/missed hotkey test results.
-        self.hold_key_test = hold;
-        self.key_task = None;
-        self.key = state;
+    /// Run the save-key test again (`Retry` of `No key`, `testKey()` of `FirstRun.svelte`): the
+    /// model writes the newest config, then the backend waits for the next press of the key.
+    pub fn test_key(&mut self, cx: &mut Context<Self>) {
+        self.key = KeyState::Waiting;
         cx.notify();
+        let task = self
+            .model
+            .update(cx, |model, cx| model.test_key(TestKey::Save, cx));
+        self.key_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |view, cx| {
+                view.key = key_state_of(&result);
+                view.key_task = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Update the status bar data item to `{step}/3`.
@@ -328,32 +331,9 @@ impl FirstRunView {
         }));
     }
 
-    /// Run the step 3 save-key test against the backend (`testKey()` in `FirstRun.svelte`).
-    fn test_key(&mut self, cx: &mut Context<Self>) {
-        self.key = KeyState::Waiting;
-        cx.notify();
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, |app| app.test_hotkey(TestKey::Save));
-        self.key_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |view, cx| {
-                view.key = key_state_of(&result);
-                view.key_task = None;
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
     /// Start the step 3 key test once the recorder status is known (`$effect` in `FirstRun.svelte`).
     fn maybe_start_key_test(&mut self, cx: &mut Context<Self>) {
-        if self.step != 3
-            || self.key != KeyState::Waiting
-            || self.key_task.is_some()
-            || self.hold_key_test
-        {
+        if self.step != 3 || self.key != KeyState::Waiting || self.key_task.is_some() {
             return;
         }
         match self.model.read(cx).status(cx) {
@@ -392,6 +372,9 @@ impl FirstRunView {
     }
 
     /// Persist `chosen` via `complete_first_run`, reload config, and navigate to `next_route`.
+    /// The backend reads the config file and writes it with the limit: it waits for the write
+    /// of the newest config first (a change of `Sound volume` just before `Finish`), or that
+    /// write puts the old limit back.
     fn finish(
         &mut self,
         chosen: u64,
@@ -403,11 +386,16 @@ impl FirstRunView {
             return;
         }
         self.finishing = true;
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.complete_first_run(chosen));
+        let written = self.model.update(cx, |model, cx| model.newest_write(cx));
         self.finish_task = Some(cx.spawn_in(window, async move |this, cx| {
+            written.await;
+            let Ok(task) = this.update(cx, |view, cx| {
+                view.model
+                    .read(cx)
+                    .call(cx, move |app| app.complete_first_run(chosen))
+            }) else {
+                return;
+            };
             let result = task.await;
             this.update_in(cx, |view, window, cx| {
                 view.finish_task = None;

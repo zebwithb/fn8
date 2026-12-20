@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use fn8_app::model::{AppModel, Startup, quiet_app};
 use fn8_app::screens::first_run::{
-    FirstRunView, KeyState, LIMIT_CHOICES, STEP_NAMES, TIP_ENCODER_FAILED, TIP_NO_KEY,
+    Advance, FirstRunView, KeyState, LIMIT_CHOICES, STEP_NAMES, TIP_ENCODER_FAILED, TIP_NO_KEY,
     TIP_STEP_ENCODER, TIP_STEP_LIMIT, tip_step_key,
 };
 use fn8_app::shell::{self, AppView, Route, ScreenId};
@@ -16,6 +16,7 @@ use fn8_app::{icons, kit, shot};
 use fn8_types::budget::{DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES};
 use fn8_types::config::MOD_CTRL;
 use fn8_types::events::RecorderState;
+use fn8_ui::backend::MockKeyTest;
 use fn8_ui::{
     AppEvent, Backend as _, FindingGroup, FindingLevel, MockBackend, PcCheck, PcFinding,
     RecordingRecycler, UiEvent,
@@ -180,14 +181,29 @@ fn the_screen_opens(cx: &mut TestAppContext) {
     assert_eq!(common::count_nodes(cx, "Button", Some("Help: Limit")), 0);
     assert_eq!(common::count_nodes(cx, "Button", Some("Help: Key")), 0);
 
-    // Shell keys are disabled during Setup.
-    common::keys(cx, "ctrl-1 ctrl-, shift-/ q");
+    // Shell keys are disabled during Setup (`?` as Windows sends Shift+/).
+    common::keys(cx, "ctrl-1 ctrl-, ? q");
     assert_eq!(
         view.read_with(cx, |app, _| app.route().clone()),
         Route::Setup { step: 1 }
     );
     assert!(!model.read_with(cx, |m, cx| m.popups(cx).keys));
     assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
+    // The same keys act on another screen: the check above cannot pass with broken bindings.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.navigate(Route::Library, window, cx));
+    });
+    cx.run_until_parked();
+    common::keys(cx, "?");
+    assert!(
+        model.read_with(cx, |m, cx| m.popups(cx).keys),
+        "? opens Keys"
+    );
+    common::keys(cx, "escape q");
+    assert!(
+        model.read_with(cx, |m, cx| m.popups(cx).queue),
+        "Q opens the queue"
+    );
 }
 
 #[gpui::test]
@@ -510,10 +526,8 @@ fn step_3_key_waiting_blocks_finish_then_received_enables_volume_play_and_finish
     let (mock, model, view, cx) = setup_app(cx, 1);
     let screen = first_run_view(cx, &view);
 
-    // Hold key test in Waiting before entering step 3 so we can verify the Waiting state.
-    cx.update(|_, cx| {
-        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, true, cx));
-    });
+    // The model holds the key test, so step 3 shows Waiting.
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(true)));
     cx.update(|window, cx| {
         view.update(cx, |app, cx| {
             app.navigate(Route::Setup { step: 3 }, window, cx)
@@ -542,15 +556,8 @@ fn step_3_key_waiting_blocks_finish_then_received_enables_volume_play_and_finish
         Route::Setup { step: 3 }
     );
 
-    // Release hold and navigate again to trigger natural MockBackend::test_hotkey -> Received.
-    cx.update(|_, cx| {
-        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, false, cx));
-    });
-    cx.update(|window, cx| {
-        view.update(cx, |app, cx| {
-            app.navigate(Route::Setup { step: 3 }, window, cx)
-        });
-    });
+    // The hold ends: the test that waited runs, and the mock hears the key.
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(false)));
     cx.run_until_parked();
 
     assert_eq!(
@@ -654,8 +661,12 @@ fn finish_writes_chosen_limit_opens_library_and_second_start_skips_first_run(
     ));
     assert!(mock.is_first_run().expect("is_first_run"));
 
-    // First start opens Library -> AppView::first_page redirects to Setup step 1.
-    let (_, model, view, window) = common::app_on(cx, Arc::clone(&mock), Route::Library, false);
+    // First start: the start route reads the first run and opens Setup step 1.
+    let route = shell::start_route(
+        &shell::Launch::default(),
+        mock.is_first_run().expect("first"),
+    );
+    let (_, model, view, window) = common::app_on(cx, Arc::clone(&mock), route, false);
     window.update(|_, cx| cx.set_reduce_motion(false));
     window.run_until_parked();
     assert_eq!(
@@ -754,19 +765,14 @@ fn skip_and_change_key_persist_limit_and_navigate(cx: &mut TestAppContext) {
 fn a_status_change_after_skip_on_step_3_starts_no_key_test(cx: &mut TestAppContext) {
     let (_, model, view, cx) = setup_app(cx, 1);
     let screen = first_run_view(cx, &view);
-    // Step 3 waits for the key. The hook holds the test, because the mock replies at once.
-    cx.update(|_, cx| {
-        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, true, cx));
-    });
+    // Step 3 waits for the key: the model holds the test.
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(true)));
     cx.update(|window, cx| {
         view.update(cx, |app, cx| {
             app.navigate(Route::Setup { step: 3 }, window, cx)
         });
     });
     cx.run_until_parked();
-    cx.update(|_, cx| {
-        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, false, cx));
-    });
     common::click(cx, "first-run-skip");
     assert_eq!(
         view.read_with(cx, |app, _| app.route().clone()),
@@ -784,10 +790,123 @@ fn a_status_change_after_skip_on_step_3_starts_no_key_test(cx: &mut TestAppConte
             status: Some(changed),
         },
     );
+    // The hold ends: a key test that the status change started would now hear the key.
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(false)));
+    cx.run_until_parked();
     assert_eq!(
         screen.read_with(cx, |v, _| v.key_state()),
         KeyState::Waiting
     );
+}
+
+/// The key test of the mock hears no key, then fails (another program holds the key): both
+/// show `No key` through the view, and `Retry` that hears the key shows `Received`.
+#[gpui::test]
+fn a_key_test_with_no_key_or_an_error_shows_no_key_and_retry_hears_the_key(
+    cx: &mut TestAppContext,
+) {
+    let (mock, _, view, cx) = setup_app(cx, 1);
+    mock.set_key_test(MockKeyTest::NotPressed);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(Route::Setup { step: 3 }, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    let screen = first_run_view(cx, &view);
+    assert_eq!(screen.read_with(cx, |v, _| v.key_state()), KeyState::Missed);
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No key")), 1);
+    assert_eq!(common::focused_name(cx).as_deref(), Some("Finish"));
+
+    mock.set_key_test(MockKeyTest::Held);
+    common::click(cx, "first-run-retry-key");
+    assert_eq!(screen.read_with(cx, |v, _| v.key_state()), KeyState::Missed);
+    assert_eq!(common::count_nodes(cx, "Alert", Some("No key")), 1);
+
+    mock.set_key_test(MockKeyTest::Pressed);
+    common::click(cx, "first-run-retry-key");
+    assert_eq!(
+        screen.read_with(cx, |v, _| v.key_state()),
+        KeyState::Received
+    );
+}
+
+/// `Finish` right after 2 changes of `Sound volume` (1 write runs, 1 waits): the backend
+/// writes the limit after the newest volume is on the disk, so neither value is lost.
+#[gpui::test]
+fn finish_after_a_slow_volume_write_keeps_the_chosen_limit(cx: &mut TestAppContext) {
+    let (mock, model, view, cx) = setup_app(cx, 2);
+    common::click(cx, "first-run-choice-1");
+    common::click(cx, "first-run-next");
+    assert_eq!(
+        first_run_view(cx, &view).read_with(cx, |v, _| v.key_state()),
+        KeyState::Received
+    );
+    // In 1 update: the write of volume 10 starts, the write of 11 waits, and Enter finishes.
+    cx.update(|window, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.confirm.volume = 10, cx);
+            m.update_config(|c| c.confirm.volume = 11, cx);
+        });
+        window.dispatch_action(Box::new(Advance), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |app, _| app.route().clone()),
+        Route::Library
+    );
+    let stored = mock.read_config().expect("config");
+    assert_eq!(
+        stored.clip.limit_bytes, DISCORD_NITRO_BASIC_LIMIT_BYTES,
+        "the limit of Finish stays"
+    );
+    assert_eq!(stored.confirm.volume, 11, "the newest volume stays");
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.config(cx).expect("config").clip.limit_bytes),
+        DISCORD_NITRO_BASIC_LIMIT_BYTES
+    );
+}
+
+/// A first start opens Setup at once: the start route reads the first run, so the Library
+/// is never built. `--screen` and a second start keep their routes.
+#[gpui::test]
+fn a_first_start_opens_setup_and_builds_no_other_screen(cx: &mut TestAppContext) {
+    let launch = shell::Launch::default();
+    assert_eq!(shell::start_route(&launch, true), Route::Setup { step: 1 });
+    assert_eq!(shell::start_route(&launch, false), Route::Library);
+    let settings = shell::Launch {
+        flags: fn8_ui::Flags {
+            screen: Some(fn8_types::ipc::Screen::Settings),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        shell::start_route(&settings, true),
+        Route::Setup { step: 1 }
+    );
+    assert_eq!(shell::start_route(&settings, false), Route::settings(None));
+
+    let fresh = std::env::temp_dir().join(format!("fn8-first-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh).expect("temp dir");
+    let first = Arc::new(MockBackend::with_config_path(
+        fresh.join("config.toml"),
+        Arc::new(RecordingRecycler::new()),
+    ));
+    let route = shell::start_route(&launch, first.is_first_run().expect("is_first_run"));
+    let (_, _, view, window) = common::app_on(cx, first, route, false);
+    assert_eq!(
+        view.read_with(window, |app, _| app.route().clone()),
+        Route::Setup { step: 1 }
+    );
+    assert!(
+        view.read_with(window, |app, _| app
+            .screen_view(ScreenId::Library)
+            .is_none()),
+        "the Library never showed before Setup"
+    );
+    let _ = std::fs::remove_dir_all(&fresh);
 }
 
 #[gpui::test]
@@ -940,6 +1059,24 @@ async fn take_shot(
     Ok(failures)
 }
 
+/// Wait (up to 2 s) until the key test of `view` shows `state`: the mock answers on the
+/// background executor.
+async fn key_state_is(
+    view: &Entity<FirstRunView>,
+    state: KeyState,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    for _ in 0..100 {
+        if cx.update(|cx| view.read(cx).key_state()) == state {
+            return Ok(());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    Err(std::io::Error::other(format!("the key test did not show {state:?}")).into())
+}
+
 /// Capture all required First Run states at `width` x `height` in `dark` or light theme.
 async fn shoot_first_run(
     width: u32,
@@ -952,6 +1089,7 @@ async fn shoot_first_run(
         Theme::set(dark, cx);
     });
     let backend = Arc::new(common::themed_mock(dark));
+    let mock = Arc::clone(&backend);
     let window: WindowHandle<AppView> = cx
         .update(|cx| {
             let model = cx.new(|cx| AppModel::new(quiet_app(backend), Startup::Quiet, cx));
@@ -1051,24 +1189,26 @@ async fn shoot_first_run(
         })?;
         failures.extend(take_shot("first-run-step2", width, height, dark, any, cx).await?);
 
-        // Step 3: Waiting (held via CCR 2 hook).
+        // Step 3: Waiting (the model holds the key test).
         window.update(cx, |view, window, cx| {
-            first_run.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, true, cx));
+            view.model().update(cx, |m, _| m.hold_key_tests(true));
             view.navigate(Route::Setup { step: 3 }, window, cx);
         })?;
         failures.extend(take_shot("first-run-step3-waiting", width, height, dark, any, cx).await?);
 
-        // Step 3: Received.
-        window.update(cx, |_, _, cx| {
-            first_run.update(cx, |v, cx| v.set_key_state(KeyState::Received, false, cx));
+        // Step 3: Missed (the test that waited hears no key).
+        mock.set_key_test(MockKeyTest::NotPressed);
+        window.update(cx, |view, _, cx| {
+            view.model().update(cx, |m, _| m.hold_key_tests(false));
         })?;
-        failures.extend(take_shot("first-run-step3-received", width, height, dark, any, cx).await?);
-
-        // Step 3: Missed.
-        window.update(cx, |_, _, cx| {
-            first_run.update(cx, |v, cx| v.set_key_state(KeyState::Missed, true, cx));
-        })?;
+        key_state_is(&first_run, KeyState::Missed, cx).await?;
         failures.extend(take_shot("first-run-step3-missed", width, height, dark, any, cx).await?);
+
+        // Step 3: Received (`Retry` hears the key).
+        mock.set_key_test(MockKeyTest::Pressed);
+        window.update(cx, |_, _, cx| first_run.update(cx, |v, cx| v.test_key(cx)))?;
+        key_state_is(&first_run, KeyState::Received, cx).await?;
+        failures.extend(take_shot("first-run-step3-received", width, height, dark, any, cx).await?);
     }
 
     any.update(cx, |_, window, _| window.remove_window())?;
