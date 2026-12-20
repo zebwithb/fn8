@@ -674,6 +674,9 @@ impl GamesSection {
         self.scan.clone()
     }
 
+    // CCR 11: `AppModel::update_config` gives no result of its write (`save` of Svelte returns
+    // `false` on a failed write). Until a call of the model gives that result, this writes the
+    // newest config itself (`ConfigFlush::flush`) and reads the file back.
     /// After the newest config is on the disk: `then` runs when the games of the file pass
     /// `check` and the section still shows (`if (!(await save(...))) return` of
     /// `GamesSection.svelte`). So a failed write shows no `Removed`, `Ignored` or `Folder
