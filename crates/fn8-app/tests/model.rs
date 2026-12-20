@@ -1430,6 +1430,33 @@ fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppConte
     cx.run_until_parked();
     let stored = mock.clip_edits(&clip.path).expect("the stored edits");
     assert_eq!(stored.map(|edits| edits.start_ms), Some(2000));
+    // An undo that ends a selection: the parts hear `Edits` before `Selection`. A part that
+    // keeps a measure of the edits then never reads the new edits with an old index.
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let (next, index) = fn8_view::edits::add_text(
+                state.edits().expect("the edits"),
+                3000.0,
+                clip.width,
+                clip.height,
+                clip.duration_ms,
+            )
+            .expect("a free place for a text item");
+            assert!(state.commit(Some(next), None, cx));
+            state.select(Selection::Text(index), cx);
+        });
+    });
+    cx.run_until_parked();
+    timeline.update(cx, |part, _| part.heard.clear());
+    assert!(cx.update(|_, cx| state.update(cx, |s, cx| s.undo(cx))));
+    cx.run_until_parked();
+    let heard = timeline.read_with(cx, |part, _| part.heard.clone());
+    let edits = heard.iter().position(|event| *event == EditorEvent::Edits);
+    let selection = heard
+        .iter()
+        .position(|event| *event == EditorEvent::Selection);
+    assert!(edits.is_some() && selection.is_some(), "{heard:?}");
+    assert!(edits < selection, "Edits comes before Selection: {heard:?}");
 }
 
 #[gpui::test]

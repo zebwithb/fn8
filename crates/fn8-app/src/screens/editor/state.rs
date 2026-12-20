@@ -822,15 +822,23 @@ impl EditorState {
             other => other,
         };
         self.edits = Some(next);
-        if selection != self.selection {
-            self.selection = selection;
+        let selected = selection != self.selection;
+        self.selection = selection;
+        let ended = matches!(self.selection, Selection::Text(_)) && self.editing;
+        if ended {
+            self.editing = false;
+        }
+        // `Edits` goes first: a part that keeps a measure of the edits has the new one before
+        // it hears of the selection. With `Selection` first, a part read the new lines with
+        // the places of the old ones (an undo of a split of the last line: an index past the
+        // end).
+        self.after_step(cx);
+        if selected {
             cx.emit(EditorEvent::Selection);
         }
-        if matches!(self.selection, Selection::Text(_)) && self.editing {
-            self.editing = false;
+        if ended {
             cx.emit(EditorEvent::Editing);
         }
-        self.after_step(cx);
     }
 
     /// After a change of the edits: the event, the change for the end of the app, and the
