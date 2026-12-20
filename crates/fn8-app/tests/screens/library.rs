@@ -979,8 +979,11 @@ fn highlights_mock() -> MockBackend {
     mock
 }
 
+/// A state of the pictures: its name, the mock that it needs, and its change.
+type State = (&'static str, fn() -> MockBackend, Setup);
+
 /// The states of the pictures (`docs/workplan/WP-GP5.md`, acceptance 5).
-fn states() -> Vec<(&'static str, fn() -> MockBackend, Setup)> {
+fn states() -> Vec<State> {
     vec![
         ("clips", MockBackend::new, |_, _, _, _| {}),
         ("selection", MockBackend::new, |library, mock, _, cx| {

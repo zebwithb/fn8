@@ -923,9 +923,10 @@ impl LibraryView {
 
     /// Select each card of the grid (Ctrl+A).
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        for clip in self.shown.to_vec() {
+        let shown = Rc::clone(&self.shown);
+        for clip in shown.iter() {
             if self.selected.insert(clip.path.clone()) {
-                self.touch(&clip, cx);
+                self.touch(clip, cx);
             }
         }
         self.sync_status(cx);

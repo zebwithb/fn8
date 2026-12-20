@@ -662,8 +662,7 @@ impl LibraryView {
     pub(super) fn menu_for(clip: &LibraryClip, view: &WeakEntity<Self>) -> Vec<Option<MenuItem>> {
         let view = view.clone();
         let path = clip.path.clone();
-        let item = |label: &str, f: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
-            let f: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)> = Rc::from(f);
+        let item = |label: &str, f: MenuAction| {
             MenuItem::new(
                 label.to_owned(),
                 on_view(&view, move |this, window, cx| f(this, window, cx)),
@@ -968,3 +967,5 @@ impl LibraryView {
         self.move_focus(Move::Last, true, window, cx);
     }
 }
+/// The action of an item of the `...` menu of a card.
+type MenuAction = Box<dyn Fn(&mut LibraryView, &mut Window, &mut Context<LibraryView>)>;
