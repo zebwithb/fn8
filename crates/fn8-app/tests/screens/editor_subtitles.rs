@@ -2326,8 +2326,8 @@ impl Shot {
                     .expect("the part over the picture");
                 let focus = gpui::Focusable::focus_handle(part.read(cx), cx);
                 window.focus(&focus, cx);
-                // A key of no action: the last input is the keyboard (`:focus-visible`).
-                window.dispatch_keystroke(gpui::Keystroke::parse("f13").expect("a key"), cx);
+                // The key of no action that makes the last input the keyboard
+                // (`:focus-visible`) goes to the window outside this update: see `shoot_editor`.
             }
         }
     }
@@ -2541,6 +2541,13 @@ async fn shoot_editor(
             break;
         }
         window.update(cx, |view, window, cx| shot.apply(view, &path, window, cx))?;
+        if matches!(shot, Shot::BlockFocus) {
+            // A key of no action: the last input is the keyboard (`:focus-visible`). It goes
+            // to the window with no view in an update.
+            any.update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("f13").expect("a key"), cx);
+            })?;
+        }
         let picture = settled(any, cx).await?;
         let name = format!("subtitles-{}-{width}x{height}-{theme_name}", shot.name());
         failures.extend(checked(&name, &picture)?);
