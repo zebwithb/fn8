@@ -29,6 +29,7 @@ pub(crate) fn select_button(
     disabled: bool,
     look: Look,
     focus: &FocusHandle,
+    tab_stop: bool,
     closer: &Closer,
     first: usize,
     window: &mut Window,
@@ -68,7 +69,7 @@ pub(crate) fn select_button(
         .whitespace_nowrap()
         .when(!disabled, |el| {
             el.key_context(super::CONTROL)
-                .track_focus(&focus.clone().tab_stop(true))
+                .track_focus(&focus.clone().tab_stop(tab_stop))
                 .cursor_pointer()
                 .hover(|s| s.border_color(c.text))
                 .on_click(move |_, window, cx| {
@@ -104,6 +105,7 @@ pub struct Select<T: Clone + PartialEq + 'static> {
     on_preview: Option<OnChange<Option<T>>>,
     look: Look,
     force_open: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl<T: Clone + PartialEq + 'static> Select<T> {
@@ -126,7 +128,16 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
             on_preview: None,
             look: Look::Rest,
             force_open: false,
+            focus: None,
         }
+    }
+
+    /// Use `focus` as the focus handle of the button: the screen focuses the select from code
+    /// (`GameSettings.svelte` gives the focus to `Length` when the panel of a game opens). The
+    /// menu gives the focus back to it when it closes.
+    pub fn with_focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     /// A disabled select opens no menu and takes no focus.
@@ -179,7 +190,10 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
         let state = window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
             MenuState::default()
         });
-        let focus = use_focus(&child_id(&self.id, "button"), window, cx);
+        let focus = match self.focus.clone() {
+            Some(focus) => focus,
+            None => use_focus(&child_id(&self.id, "button"), window, cx),
+        };
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
         let label = self
             .options
@@ -226,12 +240,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                 },
             ) as OnActive
         });
-        let closer = Closer {
-            state: state.clone(),
-            menu_focus: menu_focus.clone(),
-            opener: focus.clone(),
-            on_active,
-        };
+        let mut closer = Closer::new(state.clone(), menu_focus.clone(), focus.clone());
+        closer.on_active = on_active;
         let opener_bounds = opener_place(&state, shown, window, cx);
         let menu = shown.then(|| {
             Menu::new(
@@ -250,6 +260,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             self.disabled,
             self.look,
             &focus,
+            true,
             &closer,
             first,
             window,

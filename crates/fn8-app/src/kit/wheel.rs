@@ -12,9 +12,9 @@
 //! the window with a hue: each is a declared picture area ([`super::picture_area`]). The
 //! frames, the words and the buttons are gray.
 //!
-//! The file also holds 2 local solutions of WP-GP8 for the kit (contract change requests of
-//! its report): [`OpenMenu`] (CCR 1, a menu button whose open state its screen holds) and
-//! the actions [`InputBackspace`] and [`InputDelete`] of the text input (CCR 2).
+//! The file also holds [`OpenMenu`], a menu button whose open state its screen holds (a thin
+//! wrapper over [`super::MenuButton`] with a [`super::MenuHandle`]), and the actions
+//! [`InputBackspace`] and [`InputDelete`] of the text input (`kit::Backspace`, `kit::Delete`).
 
 use std::rc::Rc;
 
@@ -31,21 +31,18 @@ use gpui::{
     deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::menu::{
-    Closer, Menu, MenuItem, MenuState, below, first_active, opener_area, opener_place, toggle_menu,
-};
+use super::menu::{MenuButton, MenuHandle, MenuItem};
 use super::{
-    Button, ButtonSize, IconButton, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent,
-    child_id, data, focus_ring, key, picture_area, tip_view, use_focus,
+    Button, ButtonSize, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent, child_id,
+    data, focus_ring, key, picture_area, tip_view, use_focus,
 };
-use crate::icons::IconName;
 use crate::theme::{font, size, theme};
 
-// CCR 2: the actions Backspace and Delete of the text input, for the typing of a subtitle line
+// The actions Backspace and Delete of the text input, for the typing of a subtitle line
 // (Backspace at the start and Delete at the end join 2 lines, `SubtitlesPanel.svelte` line
 // 198). The kit binds them before the key listeners of a screen see the key, so the screen
-// takes them in the capture phase. The request: `pub use input::{Backspace, Delete}` in
-// `kit/mod.rs`.
+// takes them in the capture phase. `kit::Backspace` and `kit::Delete` are the same actions
+// (WP-GP17); this re-export stays until the editor round uses those.
 pub use super::input::{Backspace as InputBackspace, Delete as InputDelete};
 
 /// The side of the wheel (`.wheel-face`).
@@ -56,10 +53,9 @@ const PREVIEW: f32 = 48.0;
 const SWATCH_W: f32 = 16.0;
 /// The height of a swatch and of the button `Wheel`.
 const SWATCH_H: f32 = 20.0;
-/// The width of the hex field (`.sub-hex` has 64 px with the caption type; the text input of
-/// the kit draws the body type, so `#RRGGBB` needs 80 px to show whole).
-// CCR 4: an input look of the caption type for the hex field (`.sub-hex`) would keep 64 px.
-const HEX_W: f32 = 80.0;
+/// The width of the hex field (`.sub-hex`): 64 px with the caption type
+/// ([`super::InputLook::Caption`]) show `#RRGGBB` whole.
+const HEX_W: f32 = 64.0;
 /// The radius of the white middle and the width of a ring, as parts of the wheel radius (the
 /// shapes of `fn8_view::wheel::cell_shape`).
 const MIDDLE: f64 = 0.16;
@@ -147,6 +143,7 @@ impl ColorControl {
             let mut input = TextInput::new(aria, cx);
             input.set_max_chars(7);
             input.set_text(value.to_owned(), cx);
+            input.set_look(super::InputLook::Caption, cx);
             input
         });
         let subscriptions = vec![cx.subscribe_in(&hex, window, |this, _, event, _, cx| {
@@ -619,22 +616,20 @@ impl Render for ColorControl {
                     .child(swatches)
                     .child(wheel),
             )
-            .child(
-                div()
-                    .w(px(HEX_W))
-                    .type_style(font::CAPTION)
-                    .child(self.hex.clone()),
-            )
+            .child(div().w(px(HEX_W)).child(self.hex.clone()))
     }
 }
 
-/// A menu button whose open state its screen holds (CCR 1): the `More` menu of the current
-/// speaker, which a right-click on its lane opens too (`SubtitlesPanel.svelte` line 471), and
-/// whose item `Merge into` opens a second menu in its place. `open` is `Some(generation)`
-/// while the menu shows: a new generation opens it again (the second menu). The menu closes
-/// itself (an item, Esc, Tab, a press outside): `on_close` runs once, after the frame.
+/// A menu button whose open state its screen holds: the `More` menu of the current speaker,
+/// which a right-click on its lane opens too (`SubtitlesPanel.svelte` line 471), and whose item
+/// `Merge into` opens a second menu in its place. `open` is `Some(generation)` while the menu
+/// shows: a new generation opens it again (the second menu). The menu closes itself (an item,
+/// Esc, Tab, a press outside): `on_toggle(false)` runs once, after the frame.
 ///
-/// The request: a `MenuButton::open(Option<u64>)` with `on_close` in `kit/menu.rs`.
+/// A thin wrapper over [`super::MenuButton`] with a [`super::MenuHandle`] (WP-GP17). A screen
+/// keeps the handle itself in place of the generation: `MenuButton::new(id, "More", items)
+/// .menu_name(name).end().track(&handle).on_close(..)`, and `Merge into` calls
+/// `handle.open(window, cx)` in its action with the items of `Merge into` in the next frame.
 #[derive(IntoElement)]
 pub struct OpenMenu {
     id: ElementId,
@@ -675,40 +670,22 @@ impl OpenMenu {
 
 impl RenderOnce for OpenMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
-            MenuState::default()
-        });
+        let handle = window
+            .use_keyed_state(child_id(&self.id, "menu-handle"), cx, |_, cx| {
+                MenuHandle::new(cx)
+            })
+            .read(cx)
+            .clone();
         let shown_gen = window.use_keyed_state(child_id(&self.id, "menu-shown"), cx, |_, _| {
             Shown::default()
         });
-        let button_id = child_id(&self.id, "button");
-        let opener = use_focus(&button_id, window, cx);
-        let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
-        let closer = Closer {
-            state: state.clone(),
-            menu_focus: menu_focus.clone(),
-            opener: opener.clone(),
-            on_active: None,
-        };
-        let first = first_active(&self.items);
         let last = shown_gen.read(cx).0;
         match self.open {
             Some(generation) if last != Some(generation) => {
                 shown_gen.update(cx, |shown, _| shown.0 = Some(generation));
-                // The menu shows in this frame; the focus moves after the frame (a focus
-                // during a draw does not hold, as for the cells of `Segmented`).
-                let now = cx.background_executor().now();
-                state.update(cx, |state, _| {
-                    state.open = true;
-                    state.active = first;
-                    state.opener_down = false;
-                    state.changed = Some(now);
-                    state.scroll.scroll_to_item(first);
-                });
-                let focus = menu_focus.clone();
-                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                handle.open_in_draw(window, cx);
             }
-            Some(_) if !state.read(cx).open => {
+            Some(_) if !handle.is_open(cx) => {
                 // The menu closed itself: the screen hears it once.
                 shown_gen.update(cx, |shown, _| shown.0 = None);
                 let on_toggle = Rc::clone(&self.on_toggle);
@@ -718,39 +695,18 @@ impl RenderOnce for OpenMenu {
                 if last.is_some() {
                     shown_gen.update(cx, |shown, _| shown.0 = None);
                 }
-                if state.read(cx).open {
-                    closer.close(window, cx);
+                if handle.is_open(cx) {
+                    handle.close(window, cx);
                 }
             }
             Some(_) => {}
         }
-        let open = state.read(cx).open;
-        let shown = open || state.read(cx).closing(cx);
         let toggle = Rc::clone(&self.on_toggle);
-        let click_closer = closer.clone();
-        let opener_bounds = opener_place(&state, shown, window, cx);
-        let menu = shown.then(|| {
-            Menu::new(
-                child_id(&self.id, "menu"),
-                self.menu_aria.clone(),
-                self.items,
-                closer,
-            )
-        });
-        opener_area(div().id(self.id.clone()), &state, cx)
-            .relative()
-            .flex_none()
-            .child(
-                IconButton::new(button_id, IconName::More, self.aria.clone())
-                    .with_focus(opener)
-                    .expanded(open)
-                    .on_click(move |_, window, cx| {
-                        let opening = !click_closer.state.read(cx).open;
-                        toggle_menu(&click_closer, first, window, cx);
-                        toggle(opening, window, cx);
-                    }),
-            )
-            .children(menu.map(|menu| below(opener_bounds, true, menu)))
+        MenuButton::new(self.id, self.aria, self.items)
+            .menu_name(self.menu_aria)
+            .end()
+            .track(&handle)
+            .on_toggle(move |opening, window, cx| toggle(opening, window, cx))
     }
 }
 

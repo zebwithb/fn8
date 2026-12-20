@@ -111,7 +111,19 @@ pub enum InputLook {
     /// `.sub-edit` (`SubtitlesPanel.svelte` line 592): a typed subtitle line in a dashed
     /// border of the text color, the caption type on an 18 px line, 20 px high.
     Line,
+    /// The rename of the editor title (`.editor-title` with an input of the box look): a box
+    /// of 28 px with a border, the subtitle type, as wide as 60 % of its row. Put the input
+    /// in the row itself: the look sets its width.
+    Heading,
+    /// `.sub-hex` (`ColorControl.svelte` line 82): a box of 28 px with a border, the caption
+    /// type and a padding of 6 px, so a field of 64 px shows `#RRGGBB` whole.
+    Caption,
 }
+
+/// The part of its row that a heading input takes ([`InputLook::Heading`]).
+const HEADING_SHARE: f32 = 0.6;
+/// The padding of a caption input (`.sub-hex`: `0 6px`).
+const CAPTION_PAD: f32 = 6.0;
 
 /// Bind the keys of the text input.
 pub(super) fn bind_keys(cx: &mut App) {
@@ -1299,6 +1311,22 @@ impl Render for TextInput {
                     .bg(c.control)
                     .type_style(font::CAPTION)
                     .line_height(px(LINE_EDIT_LINE)),
+                InputLook::Heading => el
+                    .w(relative(HEADING_SHARE))
+                    .flex_none()
+                    .h(px(size::CONTROL_HEIGHT))
+                    .px(px(size::SPACE_2))
+                    .border(px(size::LINE))
+                    .border_color(border)
+                    .bg(c.control)
+                    .type_style(font::SUBTITLE),
+                InputLook::Caption => el
+                    .h(px(size::CONTROL_HEIGHT))
+                    .px(px(CAPTION_PAD))
+                    .border(px(size::LINE))
+                    .border_color(border)
+                    .bg(c.control)
+                    .type_style(font::CAPTION),
                 // The size of a text over the video is a part of the picture height, not a
                 // step of the type scale.
                 InputLook::Bare(type_size) => el

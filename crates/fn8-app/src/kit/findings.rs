@@ -45,8 +45,8 @@ fn level(finding: &PcFinding) -> &'static LevelMeta {
 
 /// The kit mark of a level: the symbol and the fill of `LevelMeta::icon` and
 /// `LevelMeta::style` (`Blocks` the error triangle on inverse fill, `May affect` `!` on the mid
-/// gray fill, `Info` `i`).
-fn mark_kind(meta: &LevelMeta) -> MarkKind {
+/// gray fill, `Info` `i`). The row `Found` of Settings > PC check takes it for its level cells.
+pub fn mark_kind(meta: &LevelMeta) -> MarkKind {
     match meta.level {
         FindingLevel::Blocks => MarkKind::Error,
         FindingLevel::MayAffect => MarkKind::Warning,

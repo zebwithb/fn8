@@ -1,10 +1,15 @@
 //! The slider (`.slider`): a value from `min` (0 by default) to 100. A press on the slider
 //! starts a drag with pointer capture: the drag follows the pointer outside the slider until
 //! the button goes up, and a drag that started on another element never changes it.
+//!
+//! [`Slider::gain`] is the same slider with the options of the volume of a sound lane
+//! (`GainSlider.svelte`, spec section 6.13 rule 3): -24 to +12 dB, a mark at 0 dB, a double
+//! click sets 0 dB, the Page keys step 6 dB.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use fn8_types::edit::{GAIN_DB_MAX, GAIN_DB_MIN};
 use gpui::{
     App, Bounds, DispatchPhase, ElementId, FocusHandle, Hitbox, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -24,37 +29,94 @@ const THUMB_WIDTH: f32 = 8.0;
 const THUMB_HEIGHT: f32 = 16.0;
 /// The track: 4 px high.
 const TRACK: f32 = 4.0;
+/// A gain slider: 20 px high, a thumb of 8 x 12 px, a mark of 1 x 12 px at 0 dB.
+const GAIN_HEIGHT: f32 = 20.0;
+const GAIN_THUMB_HEIGHT: f32 = 12.0;
+/// The step of the Page keys: 10 on a slider of 0 to 100, 6 dB on a gain slider.
+const PAGE: i32 = 10;
+const GAIN_PAGE: i32 = 6;
 
-/// The value of a key: arrows 1, Page keys 10, Home `min`, End 100. `None`: not a key of
-/// the slider.
-pub(crate) fn key_value(key: &str, value: u8, min: u8) -> Option<u8> {
-    let next = match key {
-        "right" | "up" => i32::from(value) + 1,
-        "left" | "down" => i32::from(value) - 1,
-        "pageup" => i32::from(value) + 10,
-        "pagedown" => i32::from(value) - 10,
-        "home" => i32::from(min),
-        "end" => 100,
-        _ => return None,
-    };
-    Some(next.clamp(i32::from(min), 100) as u8)
+/// The range and the keys of a slider: the ends of the track, the lowest value, the step of
+/// the Page keys, the place of the mark and the value of a double click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Range {
+    /// The value at the left end of the track.
+    pub(crate) start: i32,
+    /// The value at the right end of the track (End).
+    pub(crate) end: i32,
+    /// The lowest value (Home): `start` or more.
+    pub(crate) min: i32,
+    /// The step of Page Up and Page Down.
+    pub(crate) page: i32,
+    /// A mark on the track at this value.
+    pub(crate) mark: Option<i32>,
+    /// The value of a double click.
+    pub(crate) reset: Option<i32>,
 }
 
-/// The value of a pointer at `x` on a track of `bounds`, rounded, at least `min`.
-fn pointer_value(x: Pixels, bounds: Bounds<Pixels>, min: u8) -> u8 {
+impl Range {
+    /// 0 to 100 with the lowest value `min`.
+    fn percent(min: u8) -> Self {
+        Self {
+            start: 0,
+            end: 100,
+            min: i32::from(min.min(100)),
+            page: PAGE,
+            mark: None,
+            reset: None,
+        }
+    }
+
+    /// -24 to +12 dB with a mark at 0 dB; a double click sets 0 dB.
+    fn gain() -> Self {
+        Self {
+            start: i32::from(GAIN_DB_MIN),
+            end: i32::from(GAIN_DB_MAX),
+            min: i32::from(GAIN_DB_MIN),
+            page: GAIN_PAGE,
+            mark: Some(0),
+            reset: Some(0),
+        }
+    }
+
+    /// The place of `value` on the track, from 0 to 1.
+    fn share(self, value: i32) -> f32 {
+        let span = (self.end - self.start).max(1) as f32;
+        ((value - self.start) as f32 / span).clamp(0.0, 1.0)
+    }
+}
+
+/// The value of a key: arrows 1, the Page keys the page step, Home the lowest value, End the
+/// highest. `None`: not a key of the slider.
+pub(crate) fn key_value(key: &str, value: i32, range: Range) -> Option<i32> {
+    let next = match key {
+        "right" | "up" => value + 1,
+        "left" | "down" => value - 1,
+        "pageup" => value + range.page,
+        "pagedown" => value - range.page,
+        "home" => range.min,
+        "end" => range.end,
+        _ => return None,
+    };
+    Some(next.clamp(range.min, range.end))
+}
+
+/// The value of a pointer at `x` on a track of `bounds`, rounded, at least the lowest value.
+fn pointer_value(x: Pixels, bounds: Bounds<Pixels>, range: Range) -> i32 {
     let width = f32::from(bounds.size.width).max(1.0);
     let share = (f32::from(x - bounds.origin.x) / width).clamp(0.0, 1.0);
-    ((share * 100.0).round() as u8).max(min)
+    let value = range.start as f32 + share * (range.end - range.start) as f32;
+    (value.round() as i32).clamp(range.min, range.end)
 }
 
 /// A change callback.
-type OnChange = Rc<dyn Fn(&u8, &mut Window, &mut App)>;
+type OnChange = Rc<dyn Fn(i32, &mut Window, &mut App)>;
 
 /// The drag of a slider: the press started on it, and the last value that it sent.
 #[derive(Default)]
 struct Drag {
     grab: Cell<bool>,
-    last: Cell<u8>,
+    last: Cell<i32>,
 }
 
 impl Drag {
@@ -63,16 +125,16 @@ impl Drag {
         &self,
         x: Pixels,
         area: Bounds<Pixels>,
-        min: u8,
+        range: Range,
         on_change: Option<&OnChange>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let next = pointer_value(x, area, min);
+        let next = pointer_value(x, area, range);
         if next != self.last.get() {
             self.last.set(next);
             if let Some(on_change) = on_change {
-                on_change(&next, window, cx);
+                on_change(next, window, cx);
             }
         }
     }
@@ -80,12 +142,12 @@ impl Drag {
 
 /// The pointer of a slider of `area`: a press on its hitbox grabs it (pointer capture and the
 /// focus); while it is grabbed, each move outside the slider still sets the value; the release
-/// ends the drag.
+/// ends the drag. A double click sets the value of the double click of `range`, if any.
 fn listen(
     area: Bounds<Pixels>,
     hitbox: &Hitbox,
     drag: &Rc<Drag>,
-    min: u8,
+    range: Range,
     on_change: Option<OnChange>,
     focus: FocusHandle,
     window: &mut Window,
@@ -100,13 +162,22 @@ fn listen(
         {
             return;
         }
+        window.focus(&focus, cx);
+        if let Some(reset) = range.reset
+            && event.click_count >= 2
+        {
+            down_drag.last.set(reset);
+            if let Some(on_change) = down_change.as_ref() {
+                on_change(reset, window, cx);
+            }
+            return;
+        }
         down_drag.grab.set(true);
         window.capture_pointer(down_hitbox.id);
-        window.focus(&focus, cx);
         down_drag.send(
             event.position.x,
             area,
-            min,
+            range,
             down_change.as_ref(),
             window,
             cx,
@@ -122,7 +193,14 @@ fn listen(
             window.release_pointer();
             return;
         }
-        move_drag.send(event.position.x, area, min, on_change.as_ref(), window, cx);
+        move_drag.send(
+            event.position.x,
+            area,
+            range,
+            on_change.as_ref(),
+            window,
+            cx,
+        );
     });
     let up_drag = Rc::clone(drag);
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
@@ -135,14 +213,15 @@ fn listen(
 }
 
 /// A slider from `min` to 100. Pointer press and drag, the arrow keys (1), the Page keys (10),
-/// Home and End.
+/// Home and End. [`Slider::gain`]: the volume of a sound lane in dB.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
     aria: SharedString,
-    value: u8,
-    min: u8,
+    value: i32,
+    range: Range,
     small: bool,
+    gain: bool,
     disabled: bool,
     on_change: Option<OnChange>,
     look: Look,
@@ -154,18 +233,41 @@ impl Slider {
         Self {
             id: id.into(),
             aria: aria.into(),
-            value: value.min(100),
-            min: 0,
+            value: i32::from(value.min(100)),
+            range: Range::percent(0),
             small: false,
+            gain: false,
             disabled: false,
             on_change: None,
             look: Look::Rest,
         }
     }
 
-    /// The lowest value.
+    /// The volume of a sound lane at `db` (`GainSlider.svelte`, spec section 6.13 rule 3):
+    /// -24 to +12 dB in steps of 1 dB with a mark at 0 dB; a double click sets 0 dB; the arrow
+    /// keys step 1 dB, Page Up and Page Down 6 dB, Home and End go to the ends. It fills the
+    /// width of its row (at least 0), 20 px high with a thumb of 8 x 12 px; the fill runs from
+    /// the left end. The value comes with [`Self::on_gain`].
+    pub fn gain(id: impl Into<ElementId>, aria: impl Into<SharedString>, db: i8) -> Self {
+        let range = Range::gain();
+        Self {
+            id: id.into(),
+            aria: aria.into(),
+            value: i32::from(db).clamp(range.min, range.end),
+            range,
+            small: false,
+            gain: true,
+            disabled: false,
+            on_change: None,
+            look: Look::Rest,
+        }
+    }
+
+    /// The lowest value of a slider of [`Slider::new`].
     pub fn min(mut self, min: u8) -> Self {
-        self.min = min.min(100);
+        if !self.gain {
+            self.range = Range::percent(min);
+        }
         self
     }
 
@@ -187,9 +289,21 @@ impl Slider {
         self
     }
 
-    /// The new value.
+    /// The new value of a slider of [`Slider::new`].
     pub fn on_change(mut self, f: impl Fn(&u8, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
+        self.on_change = Some(Rc::new(move |value, window, cx| {
+            f(&(value.clamp(0, 100) as u8), window, cx);
+        }));
+        self
+    }
+
+    /// The new value of a gain slider ([`Slider::gain`]) in dB. A key and a double click call
+    /// it also when the value stays (Home at the lowest value).
+    pub fn on_gain(mut self, f: impl Fn(&i8, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(move |value, window, cx| {
+            let db = value.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8;
+            f(&db, window, cx);
+        }));
         self
     }
 }
@@ -206,14 +320,21 @@ impl RenderOnce for Slider {
             .clone();
         let ring = focus_ring(&focus, 0.0, self.look, window, cx);
         let value = self.value;
-        let min = self.min;
+        let range = self.range;
         drag.last.set(value);
-        let share = relative(f32::from(value) / 100.0);
+        let share = relative(range.share(value));
         let (fill, thumb) = if self.disabled {
             (c.text_disabled, c.text_disabled)
         } else {
             (c.text, c.text)
         };
+        let (height, thumb_height) = if self.gain {
+            (GAIN_HEIGHT, GAIN_THUMB_HEIGHT)
+        } else {
+            (size::CONTROL_HEIGHT, THUMB_HEIGHT)
+        };
+        let track_top = (height - TRACK) / 2.0;
+        let thumb_top = (height - thumb_height) / 2.0;
         let on_key = self.on_change.clone();
         let pointer = (!self.disabled).then(|| (self.on_change.clone(), focus.clone()));
         div()
@@ -222,23 +343,29 @@ impl RenderOnce for Slider {
             .role(Role::Slider)
             .aria_label(self.aria.clone())
             .aria_numeric_value(f64::from(value))
-            .aria_min_numeric_value(f64::from(min))
-            .aria_max_numeric_value(100.0)
+            .aria_min_numeric_value(f64::from(range.min))
+            .aria_max_numeric_value(f64::from(range.end))
             .relative()
-            .flex_none()
-            .w(px(if self.small { WIDTH_SMALL } else { WIDTH }))
-            .h(px(size::CONTROL_HEIGHT))
+            .map(|el| {
+                if self.gain {
+                    el.flex_1().min_w_0()
+                } else {
+                    el.flex_none()
+                        .w(px(if self.small { WIDTH_SMALL } else { WIDTH }))
+                }
+            })
+            .h(px(height))
             .when(!self.disabled, |el| {
                 el.key_context(super::CONTROL)
                     .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .on_key_down(move |event, window, cx| {
-                        let Some(next) = key(event).and_then(|k| key_value(k, value, min)) else {
+                        let Some(next) = key(event).and_then(|k| key_value(k, value, range)) else {
                             return;
                         };
                         cx.stop_propagation();
                         if let Some(on_change) = on_key.as_ref() {
-                            on_change(&next, window, cx);
+                            on_change(next, window, cx);
                         }
                     })
             })
@@ -247,7 +374,7 @@ impl RenderOnce for Slider {
                     |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
                     move |area, hitbox, window, _| {
                         if let Some((on_change, focus)) = pointer {
-                            listen(area, &hitbox, &drag, min, on_change, focus, window);
+                            listen(area, &hitbox, &drag, range, on_change, focus, window);
                         }
                     },
                 )
@@ -259,17 +386,27 @@ impl RenderOnce for Slider {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px((size::CONTROL_HEIGHT - TRACK) / 2.0))
+                    .top(px(track_top))
                     .h(px(TRACK))
                     .border(px(size::LINE))
                     .border_color(c.stroke_control)
                     .bg(c.sunken),
             )
+            .children(range.mark.map(|mark| {
+                // The mark at 0 dB: 1 px across the track, as high as the thumb.
+                div()
+                    .absolute()
+                    .top(px(thumb_top))
+                    .left(relative(range.share(mark)))
+                    .w(px(size::LINE))
+                    .h(px(thumb_height))
+                    .bg(c.stroke_control)
+            }))
             .child(
                 div()
                     .absolute()
                     .left_0()
-                    .top(px((size::CONTROL_HEIGHT - TRACK) / 2.0))
+                    .top(px(track_top))
                     .h(px(TRACK))
                     .w(share)
                     .bg(fill),
@@ -279,9 +416,9 @@ impl RenderOnce for Slider {
                     .absolute()
                     .left(share)
                     .ml(px(-THUMB_WIDTH / 2.0))
-                    .top(px((size::CONTROL_HEIGHT - THUMB_HEIGHT) / 2.0))
+                    .top(px(thumb_top))
                     .w(px(THUMB_WIDTH))
-                    .h(px(THUMB_HEIGHT))
+                    .h(px(thumb_height))
                     .border(px(size::LINE))
                     .border_color(c.bg)
                     .bg(thumb),
@@ -296,13 +433,25 @@ mod tests {
 
     #[test]
     fn keys_step_and_clamp() {
-        assert_eq!(key_value("right", 50, 0), Some(51));
-        assert_eq!(key_value("left", 0, 0), Some(0));
-        assert_eq!(key_value("pageup", 95, 0), Some(100));
-        assert_eq!(key_value("pagedown", 15, 10), Some(10));
-        assert_eq!(key_value("home", 70, 1), Some(1));
-        assert_eq!(key_value("end", 70, 1), Some(100));
-        assert_eq!(key_value("a", 70, 1), None);
+        let percent = Range::percent(0);
+        assert_eq!(key_value("right", 50, percent), Some(51));
+        assert_eq!(key_value("left", 0, percent), Some(0));
+        assert_eq!(key_value("pageup", 95, percent), Some(100));
+        assert_eq!(key_value("pagedown", 15, Range::percent(10)), Some(10));
+        assert_eq!(key_value("home", 70, Range::percent(1)), Some(1));
+        assert_eq!(key_value("end", 70, Range::percent(1)), Some(100));
+        assert_eq!(key_value("a", 70, Range::percent(1)), None);
+    }
+
+    #[test]
+    fn the_keys_of_a_gain_slider_step_1_and_6_db() {
+        let gain = Range::gain();
+        assert_eq!(key_value("right", 0, gain), Some(1));
+        assert_eq!(key_value("pageup", 0, gain), Some(6));
+        assert_eq!(key_value("pageup", 10, gain), Some(12));
+        assert_eq!(key_value("pagedown", -20, gain), Some(-24));
+        assert_eq!(key_value("home", 3, gain), Some(-24));
+        assert_eq!(key_value("end", 3, gain), Some(12));
     }
 
     #[test]
@@ -311,9 +460,13 @@ mod tests {
             gpui::point(px(10.0), px(0.0)),
             gpui::size(px(100.0), px(28.0)),
         );
-        assert_eq!(pointer_value(px(10.0), bounds, 0), 0);
-        assert_eq!(pointer_value(px(60.0), bounds, 0), 50);
-        assert_eq!(pointer_value(px(500.0), bounds, 0), 100);
-        assert_eq!(pointer_value(px(0.0), bounds, 5), 5);
+        assert_eq!(pointer_value(px(10.0), bounds, Range::percent(0)), 0);
+        assert_eq!(pointer_value(px(60.0), bounds, Range::percent(0)), 50);
+        assert_eq!(pointer_value(px(500.0), bounds, Range::percent(0)), 100);
+        assert_eq!(pointer_value(px(0.0), bounds, Range::percent(5)), 5);
+        // A gain slider maps -24 dB to the left end, +12 dB to the right end.
+        assert_eq!(pointer_value(px(10.0), bounds, Range::gain()), -24);
+        assert_eq!(pointer_value(px(110.0), bounds, Range::gain()), 12);
+        assert_eq!(pointer_value(px(76.67), bounds, Range::gain()), 0);
     }
 }

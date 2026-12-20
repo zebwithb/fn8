@@ -108,6 +108,7 @@ pub struct Help {
     up: bool,
     force_open: bool,
     focus: Option<FocusHandle>,
+    inert: bool,
 }
 
 impl Help {
@@ -127,6 +128,7 @@ impl Help {
             up: false,
             force_open: false,
             focus: None,
+            inert: false,
         }
     }
 
@@ -166,11 +168,42 @@ impl Help {
         self.focus = Some(focus);
         self
     }
+
+    /// `true`: the glyph only draws: no Tab stop, no focus, no tip and no hover look (a popup
+    /// that closes keeps its look for its close motion, `shell/queue.rs`). The element path
+    /// stays the same, so the glyph keeps its state when the popup opens again.
+    pub fn inert(mut self, inert: bool) -> Self {
+        self.inert = inert;
+        self
+    }
 }
 
 impl RenderOnce for Help {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
+        if self.inert {
+            return div()
+                .relative()
+                .flex()
+                .flex_none()
+                .child(
+                    div()
+                        .id(self.id.clone())
+                        .debug_selector(|| self.id.to_string())
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(GLYPH))
+                        .border(px(size::LINE))
+                        .border_color(c.stroke_control)
+                        .text_color(c.text_tertiary)
+                        .type_style(font::CAPTION)
+                        .child("?"),
+                )
+                .into_any_element();
+        }
         let focus = match self.focus.clone() {
             Some(focus) => focus,
             None => use_focus(&self.id, window, cx),
@@ -293,5 +326,6 @@ impl RenderOnce for Help {
             .flex_none()
             .child(glyph)
             .children(tip)
+            .into_any_element()
     }
 }

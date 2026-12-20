@@ -24,7 +24,7 @@ use gpui::{
 };
 
 use super::child_id;
-use super::scroll::Scrolled;
+use super::scroll::{Scrolled, key_scroll};
 use crate::model::AppModel;
 use crate::theme::{size as tokens, theme};
 
@@ -386,6 +386,25 @@ impl GridHandle {
     /// Scroll the card `index` into view in the next frame. Draw the view again after it.
     pub fn scroll_to(&self, index: usize) {
         self.0.borrow_mut().pending = Some(index);
+    }
+
+    /// Page Down (`down`) or Page Up: scroll by the height of the grid less 1 line, by the
+    /// rule of [`super::ScrollArea`] (`scroll::key_scroll`). `true` when the grid moved; draw
+    /// the view again after it. It drops a scroll to a card that waits for the next frame.
+    pub fn scroll_page(&self, down: bool) -> bool {
+        let before = Scrolled::scrolled(self);
+        let view = f32::from(Scrolled::view(self).size.height);
+        let key = if down { "pagedown" } else { "pageup" };
+        let Some(next) = key_scroll(key, before, view, Scrolled::max(self)) else {
+            return false;
+        };
+        if (next - before).abs() < 0.5 {
+            return false;
+        }
+        let mut state = self.0.borrow_mut();
+        state.pending = None;
+        state.offset = next;
+        true
     }
 }
 

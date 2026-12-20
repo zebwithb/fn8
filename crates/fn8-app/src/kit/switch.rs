@@ -226,6 +226,7 @@ pub struct Segmented<T: Clone + PartialEq + 'static> {
     disabled: bool,
     on_change: Option<OnChange<T>>,
     look: Look,
+    block: bool,
 }
 
 impl<T: Clone + PartialEq + 'static> Segmented<T> {
@@ -245,7 +246,16 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
             disabled: false,
             on_change: None,
             look: Look::Rest,
+            block: false,
         }
+    }
+
+    /// The group fills its row and each cell has the same width, with its word in the center
+    /// (`.custom-fields > .segmented .segment`: `Limit`, `Bitrate`, `Quality` of the export
+    /// panel).
+    pub fn block(mut self) -> Self {
+        self.block = true;
+        self
     }
 
     /// Disabled segments take no click and no focus.
@@ -277,7 +287,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             .aria_label(self.aria.clone())
             .relative()
             .flex()
-            .flex_none()
+            .when(!self.block, |el| el.flex_none())
+            .when(self.block, |el| el.w_full())
             .type_style(font::BODY);
         if count == 0 {
             return group;
@@ -347,6 +358,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     .relative()
                     .flex()
                     .items_center()
+                    .when(self.block, |el| el.flex_1().min_w_0().justify_center())
                     .h(px(size::CONTROL_HEIGHT))
                     .px(px(size::SPACE_3))
                     .when(index > 0 && !spaced, |el| el.ml(px(-size::LINE)))

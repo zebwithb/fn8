@@ -9,6 +9,8 @@
 //! - [`CapMeter`]: `CAP`, its help glyph, the text of [`fn8_view::highlights::cap_meter`] and a
 //!   progress bar with the name `Highlights`. It is the block at the bottom of the sidebar of
 //!   the list Highlights (`.storage`).
+//! - [`Meter`]: a small meter of 56 x 8 px with no motion (the main button of the export
+//!   panel, the `Queue` button of the status bar).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -163,6 +165,67 @@ fn paint_gaps(bounds: Bounds<Pixels>, color: gpui::Rgba, window: &mut Window) {
             color,
         ));
         x += BLOCK;
+    }
+}
+
+/// The width and the height of a [`Meter`].
+pub const METER_WIDTH: f32 = 56.0;
+pub const METER_HEIGHT: f32 = 8.0;
+
+/// A small meter of 56 x 8 px (0 to 100 %): the fill in the text color on `--sunken` in a
+/// frame of `--stroke-control`, with no motion. The percent of a Save job in the main button
+/// of the export panel, of the jobs in the `Queue` button of the status bar. It is a progress
+/// bar for a screen reader, with its name and its value.
+#[derive(IntoElement)]
+pub struct Meter {
+    id: ElementId,
+    name: SharedString,
+    percent: f64,
+}
+
+impl Meter {
+    /// A meter at `percent` (clamped to 0 to 100) with the name `name`, for example
+    /// `Save progress`.
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        percent: impl Into<f64>,
+    ) -> Self {
+        let percent = percent.into();
+        Self {
+            id: id.into(),
+            name: name.into(),
+            percent: if percent.is_finite() {
+                percent.clamp(0.0, 100.0)
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+impl RenderOnce for Meter {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = theme(cx).colors;
+        div()
+            .id(self.id)
+            .role(Role::ProgressIndicator)
+            .aria_label(self.name)
+            .aria_numeric_value(self.percent.round())
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(100.0)
+            .flex_none()
+            .w(px(METER_WIDTH))
+            .h(px(METER_HEIGHT))
+            .border(px(size::LINE))
+            .border_color(c.stroke_control)
+            .bg(c.sunken)
+            .child(
+                div()
+                    .h_full()
+                    .w(relative((self.percent / 100.0) as f32))
+                    .bg(c.text),
+            )
     }
 }
 

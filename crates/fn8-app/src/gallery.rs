@@ -19,11 +19,12 @@ use gpui::{
 };
 
 use crate::icons::IconName;
+use crate::kit::bars::Meter;
 use crate::kit::{
     self, Button, ButtonKind, ButtonSize, GridHandle, GridSection, Help, IconButton, InfoBar,
-    InputLook, KeysList, KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea,
-    Segment, Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb,
-    ThumbCache, VirtualGrid, text,
+    InputLook, KeysList, KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, PanelTabs,
+    ScrollArea, Segment, Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput,
+    Thumb, ThumbCache, VirtualGrid, text,
 };
 use crate::model::{AppModel, Snack, SnackAction, SnackBadge};
 use crate::shell::{AppView, Screen, ScreenEntry, ScreenId, modes, screen_root};
@@ -139,6 +140,8 @@ pub struct Gallery {
     cache: Entity<ThumbCache>,
     scroll: ScrollHandle,
     grid: GridHandle,
+    /// The live samples of the kit round WP-GP17.
+    round: Entity<KitRound>,
 }
 
 impl Screen for Gallery {
@@ -194,6 +197,7 @@ impl Screen for Gallery {
         ];
         Self {
             cache: ThumbCache::new(kit::THUMB_CACHE_SIZE, &model, cx),
+            round: cx.new(|cx| KitRound::new(model.clone(), cx)),
             model,
             focus,
             values: LiveValues::default(),
@@ -718,7 +722,20 @@ impl Render for Gallery {
             GridSection::with_header(4),
             GridSection::with_header(GRID_CARDS - 4),
         ];
+        let page = |id: &'static str, label: &'static str, down: bool| {
+            let (handle, gallery) = (self.grid.clone(), cx.entity());
+            Button::new(id, label)
+                .hint(if down { "PgDn" } else { "PgUp" })
+                .on_click(move |_, _, cx| {
+                    if handle.scroll_page(down) {
+                        gallery.update(cx, |_, cx| cx.notify());
+                    }
+                })
+                .into_any_element()
+        };
         let grid = vec![
+            page("grid-page-up", "Page up", false),
+            page("grid-page-down", "Page down", true),
             div()
                 .w_full()
                 .h(px(320.0))
@@ -811,8 +828,551 @@ impl Render for Gallery {
                             .into_iter()
                             .map(|(id, name, live, states)| group(id, name, cx, live, states)),
                     )
+                    .child(self.round.clone())
                     .child(group("grid", "Grid", cx, grid, none())),
             ),
         )
+    }
+}
+
+// ---------- The kit round WP-GP17 ----------
+
+/// The width of a row of the samples of WP-GP17 that fills its row (a state button, the block
+/// segmented control, the panel tabs).
+const ROUND_ROW: f32 = 320.0;
+/// The time that the busy sample stays busy after a click.
+const BUSY_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The live samples of the controls and the options of the kit round WP-GP17 (each `// CCR`
+/// mark of a screen package that the kit took): busy, state, compact and heading buttons, the
+/// marks of a level with no finding, a cancelled job and the figure line, the menus that a
+/// word button, code or an item open, the block segmented control, the heading and caption
+/// inputs, focus handles from outside, the inert help glyph, the panel tabs, the gain slider,
+/// the scroll area with a bar only while it scrolls, and the meter. Each live sample keeps its
+/// value and reacts; a button that does nothing else shows a snackbar with its name.
+pub struct KitRound {
+    model: Entity<AppModel>,
+    busy: bool,
+    busy_timer: Option<gpui::Task<()>>,
+    add_menu: kit::MenuHandle,
+    speaker_menu: kit::MenuHandle,
+    merging: bool,
+    select_focus: FocusHandle,
+    length: u32,
+    tab: u8,
+    gain: i8,
+    mode: u8,
+    rows: usize,
+    heading: Entity<TextInput>,
+    hex: Entity<TextInput>,
+}
+
+impl KitRound {
+    fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let heading = cx.new(|cx| {
+            let mut input = TextInput::new("Clip title", cx);
+            input.set_text("Ace on Ascent", cx);
+            input.set_look(InputLook::Heading, cx);
+            input
+        });
+        let hex = cx.new(|cx| {
+            let mut input = TextInput::new("Color as a hex value", cx);
+            input.set_text("#FFD400", cx);
+            input.set_look(InputLook::Caption, cx);
+            input
+        });
+        Self {
+            model,
+            busy: false,
+            busy_timer: None,
+            add_menu: kit::MenuHandle::new(cx),
+            speaker_menu: kit::MenuHandle::new(cx),
+            merging: false,
+            select_focus: cx.focus_handle(),
+            length: 30,
+            tab: 0,
+            gain: -6,
+            mode: 0,
+            rows: 3,
+            heading,
+            hex,
+        }
+    }
+
+    /// `Export` of the busy sample: busy for [`BUSY_TIME`], as the export of the logs.
+    fn start_busy(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.busy_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_TIME).await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.busy_timer = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// A callback that shows a snackbar with `name`.
+    fn snack(&self, name: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
+        snack(&self.model, name)
+    }
+
+    /// The group `Button`: busy, state, compact and heading.
+    fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.busy;
+        let this = cx.entity();
+        let rename = self.snack("Rename");
+        let copy = self.snack("Copy");
+        let live = vec![
+            Button::new("k17-export", if busy { "Exporting" } else { "Export" })
+                .aria("Export logs")
+                .busy(busy)
+                .min_width(px(96.0))
+                .on_click(move |_, _, cx| this.update(cx, |this, cx| this.start_busy(cx)))
+                .into_any_element(),
+            Button::new("k17-title", "Ace on Ascent")
+                .heading()
+                .aria("Rename Ace on Ascent")
+                .title("Rename (F2)")
+                .on_click(move |_, window, cx| rename(window, cx))
+                .into_any_element(),
+            Button::new("k17-copy", "Copy")
+                .compact()
+                .hint("Ctrl+C")
+                .on_click(move |_, window, cx| copy(window, cx))
+                .into_any_element(),
+            Button::new("k17-folder", "Folder")
+                .size(ButtonSize::Small)
+                .compact()
+                .into_any_element(),
+            IconButton::new("k17-cancel", IconName::Cross, "Cancel")
+                .quiet()
+                .compact()
+                .into_any_element(),
+        ];
+        let state_row = |button: Button| div().w(px(ROUND_ROW)).flex().child(button);
+        let states = vec![
+            Button::new("k17-busy", "Running")
+                .aria("Run PC check")
+                .busy(true)
+                .min_width(px(80.0))
+                .into_any_element(),
+            state_row(
+                Button::new("k17-saved", "Saved")
+                    .size(ButtonSize::Large)
+                    .state()
+                    .icon(IconName::Check),
+            )
+            .into_any_element(),
+            state_row(
+                Button::new("k17-running", "42%")
+                    .size(ButtonSize::Large)
+                    .state()
+                    .icon(IconName::Play)
+                    .aria("Save: running, 42%")
+                    .extra(Meter::new("k17-running-meter", "Save progress", 42u32)),
+            )
+            .into_any_element(),
+            Button::new("k17-title-hover", "Ace on Ascent")
+                .heading()
+                .look(Look::Hover)
+                .into_any_element(),
+            Button::new("k17-copy-focus", "Copy")
+                .compact()
+                .hint("Ctrl+C")
+                .look(Look::Focus)
+                .into_any_element(),
+            IconButton::new("k17-cell", IconName::More, "More")
+                .cell()
+                .into_any_element(),
+            IconButton::new("k17-cell-hover", IconName::More, "More")
+                .cell()
+                .look(Look::Hover)
+                .into_any_element(),
+        ];
+        group("k17-buttons", "Button round", cx, live, states)
+    }
+
+    /// The group `Mark`: a level with no finding, a cancelled job, the figure line.
+    fn marks(cx: &App) -> AnyElement {
+        let empty = [MarkKind::Error, MarkKind::Warning, MarkKind::Info]
+            .into_iter()
+            .map(|kind| {
+                Mark::new(SharedString::from(format!("k17-empty-{kind:?}")), kind)
+                    .empty(true)
+                    .decorative()
+                    .into_any_element()
+            });
+        let states = empty
+            .chain([
+                Mark::new("k17-cancelled", MarkKind::Cancelled)
+                    .dim(true)
+                    .into_any_element(),
+                Mark::new("k17-large-ok", MarkKind::Ok)
+                    .large()
+                    .into_any_element(),
+                Mark::new("k17-large-fail", MarkKind::Fail)
+                    .large()
+                    .into_any_element(),
+            ])
+            .collect();
+        group("k17-marks", "Mark round", cx, Vec::new(), states)
+    }
+
+    /// The group `Menu`: a word button, a menu that code opens, a cell `...`, and a menu whose
+    /// item opens it again with other items.
+    fn menus(&self, cx: &mut Context<Self>) -> AnyElement {
+        let add_items = vec![
+            Some(
+                MenuItem::new("Valorant.exe", self.snack("Valorant"))
+                    .detail("Riot Games")
+                    .title("C:/Riot Games/VALORANT/live/VALORANT.exe"),
+            ),
+            Some(
+                MenuItem::new("FortniteClient.exe", self.snack("Fortnite"))
+                    .detail("Epic Games")
+                    .title("C:/Epic Games/Fortnite/FortniteClient.exe"),
+            ),
+            None,
+            Some(MenuItem::new("Browse…", self.snack("Browse"))),
+        ];
+        let opener = self.add_menu.clone();
+        let this = cx.entity();
+        let speaker_items = if self.merging {
+            vec![
+                Some(MenuItem::new("Speaker 1", self.snack("Merge into 1")).hint("1")),
+                Some(MenuItem::new("Speaker 3", self.snack("Merge into 3")).hint("3")),
+            ]
+        } else {
+            let (merge, reopen) = (this.clone(), self.speaker_menu.clone());
+            vec![
+                Some(MenuItem::new("Rename", self.snack("Rename")).hint("F2")),
+                Some(MenuItem::new("Hide", self.snack("Hide")).hint("H")),
+                None,
+                Some(MenuItem::new("Merge into", move |window, cx| {
+                    merge.update(cx, |this, cx| {
+                        this.merging = true;
+                        cx.notify();
+                    });
+                    reopen.open(window, cx);
+                })),
+            ]
+        };
+        let closed = this.clone();
+        let live = vec![
+            MenuButton::new("k17-add", "Add game", add_items)
+                .word(
+                    Button::new("k17-add-game", "Add game")
+                        .icon(IconName::Plus)
+                        .hint("A")
+                        .title("Add a program as a game (A)"),
+                )
+                .track(&self.add_menu)
+                .into_any_element(),
+            Button::new("k17-open-menu", "Open menu")
+                .hint("Shift+F10")
+                .on_click(move |_, window, cx| opener.open(window, cx))
+                .into_any_element(),
+            div()
+                .relative()
+                .w(px(120.0))
+                .h(px(68.0))
+                .bg(theme(cx).colors.sunken)
+                .child(
+                    div().absolute().left_0().bottom_0().child(
+                        MenuButton::new(
+                            "k17-card-more",
+                            "More",
+                            vec![
+                                Some(MenuItem::new("Rename", self.snack("Rename")).hint("F2")),
+                                Some(MenuItem::new("Delete", self.snack("Delete")).hint("Del")),
+                            ],
+                        )
+                        .cell(),
+                    ),
+                )
+                .into_any_element(),
+            MenuButton::new("k17-speaker-more", "More", speaker_items)
+                .menu_name(if self.merging {
+                    "Merge into"
+                } else {
+                    "Speaker 2: Mira"
+                })
+                .end()
+                .track(&self.speaker_menu)
+                .on_close(move |_, _, cx| {
+                    closed.update(cx, |this, cx| {
+                        this.merging = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ];
+        group("k17-menus", "Menu round", cx, live, Vec::new())
+    }
+
+    /// The groups of the other controls and options of the round.
+    fn others(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let this = cx.entity();
+        let set = |change: fn(&mut KitRound, u8)| {
+            let this = this.clone();
+            move |value: &u8, _: &mut Window, cx: &mut App| {
+                this.update(cx, |round, cx| {
+                    change(round, *value);
+                    cx.notify();
+                });
+            }
+        };
+        let modes = || {
+            vec![
+                Segment::new(0u8, "Limit"),
+                Segment::new(1u8, "Bitrate"),
+                Segment::new(2u8, "Quality"),
+            ]
+        };
+        let segmented = group(
+            "k17-segmented",
+            "Segmented block",
+            cx,
+            vec![
+                div()
+                    .w(px(ROUND_ROW))
+                    .flex()
+                    .child(
+                        Segmented::new("k17-mode", "Size", modes(), Some(self.mode))
+                            .block()
+                            .on_change(set(|round, mode| round.mode = mode)),
+                    )
+                    .into_any_element(),
+            ],
+            vec![
+                div()
+                    .w(px(ROUND_ROW))
+                    .flex()
+                    .child(
+                        Segmented::new("k17-mode-focus", "Size", modes(), Some(1u8))
+                            .block()
+                            .look(Look::Focus),
+                    )
+                    .into_any_element(),
+            ],
+        );
+        let inputs = group(
+            "k17-inputs",
+            "Input round",
+            cx,
+            vec![
+                div()
+                    .id("k17-heading-row")
+                    .w(px(500.0))
+                    .flex()
+                    .child(self.heading.clone())
+                    .into_any_element(),
+                div()
+                    .id("k17-hex")
+                    .w(px(64.0))
+                    .child(self.hex.clone())
+                    .into_any_element(),
+            ],
+            Vec::new(),
+        );
+        let focus = self.select_focus.clone();
+        let lengths: Vec<(u32, SharedString)> = vec![
+            (30, "30 s".into()),
+            (60, "1 min".into()),
+            (120, "2 min".into()),
+        ];
+        let length_this = this.clone();
+        let focus_group = group(
+            "k17-focus",
+            "Focus from code",
+            cx,
+            vec![
+                Button::new("k17-focus-length", "Focus")
+                    .aria("Focus Length")
+                    .on_click(move |_, window, cx| window.focus(&focus, cx))
+                    .into_any_element(),
+                Select::new("k17-length", "Length", lengths, self.length)
+                    .with_focus(self.select_focus.clone())
+                    .on_change(move |seconds, _, cx| {
+                        length_this.update(cx, |round, cx| {
+                            round.length = *seconds;
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element(),
+            ],
+            vec![
+                Help::new(
+                    "k17-inert",
+                    "Waiting",
+                    "The export waits until the game closes.",
+                )
+                .inert(true)
+                .into_any_element(),
+                div()
+                    .w(px(ROUND_ROW))
+                    .child(
+                        InfoBar::new("k17-waiting", MarkKind::Info, "Waiting")
+                            .detail("Valorant")
+                            .tip("The export waits until the game closes.")
+                            .inert(true),
+                    )
+                    .into_any_element(),
+            ],
+        );
+        let panel_tabs = |id: &'static str, value: u8| {
+            PanelTabs::new(
+                id,
+                "Panel",
+                vec![
+                    (0u8, "Export".into(), "Export (U)".into()),
+                    (1u8, "Subtitles".into(), "Subtitles (U)".into()),
+                ],
+                value,
+            )
+        };
+        let tabs = group(
+            "k17-tabs",
+            "Panel tabs",
+            cx,
+            vec![
+                div()
+                    .w(px(ROUND_ROW))
+                    .child(
+                        panel_tabs("k17-panel", self.tab).on_select(set(|round, tab| {
+                            round.tab = tab;
+                        })),
+                    )
+                    .into_any_element(),
+            ],
+            vec![
+                div()
+                    .w(px(ROUND_ROW))
+                    .child(panel_tabs("k17-panel-focus", 1).look(Look::Focus))
+                    .into_any_element(),
+            ],
+        );
+        let gain_this = this.clone();
+        let gain = group(
+            "k17-gain",
+            "Gain slider",
+            cx,
+            vec![
+                div()
+                    .w(px(200.0))
+                    .flex()
+                    .child(
+                        Slider::gain("k17-gain-live", "Game volume", self.gain).on_gain(
+                            move |db, _, cx| {
+                                gain_this.update(cx, |round, cx| {
+                                    round.gain = *db;
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .into_any_element(),
+                kit::data("k17-gain-db", format!("{:+} dB", self.gain)).into_any_element(),
+            ],
+            vec![
+                div()
+                    .w(px(200.0))
+                    .flex()
+                    .child(Slider::gain("k17-gain-focus", "Mic volume", 6).look(Look::Focus))
+                    .into_any_element(),
+            ],
+        );
+        let rows = |count: usize, prefix: &'static str| {
+            (0..count).map(move |index| {
+                kit::data(
+                    SharedString::from(format!("{prefix}-{index}")),
+                    format!("Valorant {index}"),
+                )
+                .into_any_element()
+            })
+        };
+        let area = |id: &'static str, name: &'static str, count: usize| {
+            div()
+                .w(px(240.0))
+                .h(px(120.0))
+                .flex()
+                .flex_col()
+                .border(px(size::LINE))
+                .border_color(theme(cx).colors.stroke)
+                .child(
+                    ScrollArea::new(id).bar_when_scrolls(name).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .px(px(size::SPACE_2))
+                            .children(rows(count, id)),
+                    ),
+                )
+        };
+        let rows_this = this.clone();
+        let scroll = group(
+            "k17-scroll",
+            "Scroll area",
+            cx,
+            vec![
+                Button::new(
+                    "k17-rows",
+                    if self.rows > 3 {
+                        "Fewer rows"
+                    } else {
+                        "More rows"
+                    },
+                )
+                .on_click(move |_, _, cx| {
+                    rows_this.update(cx, |round, cx| {
+                        round.rows = if round.rows > 3 { 3 } else { 12 };
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+                area("k17-scroll-live", "Clips", self.rows).into_any_element(),
+            ],
+            vec![
+                area("k17-scroll-fits", "Fits", 3).into_any_element(),
+                area("k17-scroll-scrolls", "Scrolls", 12).into_any_element(),
+            ],
+        );
+        let meters = group(
+            "k17-meter",
+            "Meter",
+            cx,
+            Vec::new(),
+            [0u32, 42, 100]
+                .into_iter()
+                .map(|percent| {
+                    Meter::new(
+                        SharedString::from(format!("k17-meter-{percent}")),
+                        "Export progress",
+                        percent,
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        );
+        vec![segmented, inputs, focus_group, tabs, gain, scroll, meters]
+    }
+}
+
+impl Render for KitRound {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(size::SPACE_4))
+            .child(self.buttons(cx))
+            .child(Self::marks(cx))
+            .child(self.menus(cx))
+            .children(self.others(cx))
     }
 }
