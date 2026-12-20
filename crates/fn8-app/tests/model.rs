@@ -1316,6 +1316,12 @@ fn the_shared_parts_follow_their_events_and_notify_alone(cx: &mut TestAppContext
         })
     });
     assert_eq!(next.as_ref(), Some(&order[1]));
+    // The place of the open clip follows: the Library focuses the card at that place when the
+    // clip left the list.
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.library(cx).return_index),
+        Some(1)
+    );
     // The same keys twice notify once.
     let before = counts.borrow().len();
     cx.update(|_, cx| {
@@ -2308,13 +2314,14 @@ fn a_screen_navigates_from_its_own_handler(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(route(cx), Route::Editor { path: b.clone() });
     assert_eq!(state.read_with(cx, |s, _| s.path().cloned()), Some(b));
-    // Esc of the editor: the Library, with the focus.
+    // Esc of the editor: the Library, with the focus. The Library may put it on a card inside
+    // its root (`focusCard` of `Library.svelte`).
     navigate_from::<EditorView>(cx, &view, ScreenId::Editor, Route::Library);
     assert_eq!(route(cx), Route::Library);
     let focused = cx.update(|window, cx| {
         view.read(cx)
             .screen_focus(ScreenId::Library)
-            .is_some_and(|focus| focus.is_focused(window))
+            .is_some_and(|focus| focus.contains_focused(window, cx))
     });
     assert!(focused, "the Library has the focus");
 }

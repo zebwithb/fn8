@@ -993,6 +993,9 @@ impl AppModel {
                 library.editor_order = order;
                 library.editor_index = index;
                 library.return_path = Some(path.to_path_buf());
+                // The place of the card: the Library focuses the card at this place when the
+                // clip left the list (a Keep in the editor), `app.svelte.ts` line 101.
+                library.return_index = index;
             },
             cx,
         );
@@ -1007,6 +1010,7 @@ impl AppModel {
             |library| {
                 library.editor_index = library.editor_order.iter().position(|p| *p == next);
                 library.return_path = Some(next.clone());
+                library.return_index = library.editor_index;
             },
             cx,
         );
