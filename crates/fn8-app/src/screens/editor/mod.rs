@@ -41,6 +41,7 @@ pub use state::{
 };
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use fn8_types::clip::ClipMeta;
 use fn8_ui::LibraryClip;
@@ -49,23 +50,26 @@ use fn8_view::edits::{
     GainPatch, new_edits, remove_text, split_or_join, step_speed, toggle_remove,
 };
 use fn8_view::format::{date_text, duration, file_name, format, mb, time_of_day};
+use fn8_view::marks::step_mark;
 use fn8_view::navigation::{Step, neighbor_path};
 use fn8_view::speakers::filtered_lines;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyView, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, actions,
-    canvas, div, px,
+    Action, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Subscription, Window, actions, canvas, div, px,
 };
 
 use crate::icons::IconName;
 use crate::kit::{
-    Button, IconButton, InputLook, KindTag, Mark, MarkKind, MenuButton, MenuItem, SizeBadge,
-    StyleExt as _, TextInput, TextInputEvent, data, focus_ring, picture_area, text, use_focus,
+    Button, IconButton, InputLook, KindTag, Mark, MarkKind, MenuButton, MenuItem, PanelTabs,
+    SizeBadge, StyleExt as _, TextInput, TextInputEvent, data, picture_area, text,
 };
 use crate::model::{AppModel, PartKind, Snack, SnackAction};
-use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId, screen_key, screen_root};
+use crate::shell::{
+    AppView, Route, Screen, ScreenEntry, ScreenId, screen_key, screen_keys, screen_root,
+};
 use crate::theme::{font, size, theme};
 use timeline::TimelinePart;
 
@@ -133,6 +137,10 @@ actions!(
         NextMark,
         /// Shift+N: the previous highlight.
         PrevMark,
+        /// B: the next press of the mark key.
+        NextBookmark,
+        /// Shift+B: the previous press of the mark key.
+        PrevBookmark,
         /// K: keep a clip of the list Highlights.
         Keep,
         /// Ctrl+Z.
@@ -423,18 +431,13 @@ impl Screen for EditorView {
             screen_key("shift-enter", SplitLine, NAME),
             screen_key("j", JoinLine, NAME),
             screen_key("shift-j", JoinLine, NAME),
-            // Shift+1 to Shift+3: Windows sends the shifted character of the key with no Shift
-            // (`!`, `@`, `#` on a US layout), and the test platform sends `shift-1`.
-            screen_key("shift-1", MuteLane1, NAME),
-            screen_key("!", MuteLane1, NAME),
-            screen_key("shift-2", MuteLane2, NAME),
-            screen_key("@", MuteLane2, NAME),
-            screen_key("shift-3", MuteLane3, NAME),
-            screen_key("#", MuteLane3, NAME),
+            // Shift+1 to Shift+3 bind below, by the place of the key.
             screen_key("m", MutePlayer, NAME),
             screen_key("shift-m", MutePlayer, NAME),
             screen_key("n", NextMark, NAME),
             screen_key("shift-n", PrevMark, NAME),
+            screen_key("b", NextBookmark, NAME),
+            screen_key("shift-b", PrevBookmark, NAME),
             screen_key("k", Keep, NAME),
             screen_key("shift-k", Keep, NAME),
             screen_key("ctrl-z", Undo, NAME),
@@ -461,6 +464,25 @@ impl Screen for EditorView {
             screen_key("h", HideSpeaker, NAME),
             screen_key("shift-h", ShowOnly, NAME),
         ]);
+        // Shift+1 to Shift+3 mute a lane by the place of the key (`event.code` `Digit1` to
+        // `Digit3` of `Editor.svelte`), on each layout: the keyboard of the platform gives the
+        // binding the character that Shift gives on that key (`!` on a US or German layout,
+        // `"` for Shift+2 on a UK or German one, `1` on a French one); the test platform keeps
+        // `shift-1`. Bound after the digits: on a French layout Shift+& types `1`, and it mutes
+        // the lane and chooses no target, as in the Svelte app.
+        let mutes: [(&str, Box<dyn Action>); 3] = [
+            ("shift-1", Box::new(MuteLane1)),
+            ("shift-2", Box::new(MuteLane2)),
+            ("shift-3", Box::new(MuteLane3)),
+        ];
+        let mutes: Vec<KeyBinding> = mutes
+            .into_iter()
+            .filter_map(|(keys, action)| {
+                let context = KeyBindingContextPredicate::parse(&screen_keys(NAME, keys)).ok();
+                KeyBinding::load(keys, action, context.map(Rc::new), false, None, cx).ok()
+            })
+            .collect();
+        cx.bind_keys(mutes);
     }
 }
 
@@ -687,13 +709,15 @@ impl EditorView {
         }
     }
 
-    /// The rename of the title and the typing of a text item or a line end (`finishRename`,
-    /// `endTyping`, `endTypingLine`): a typed title is stored, and a text item with no text
-    /// goes.
+    /// The rename of the title, the typing of a text item or a line and the rename of a
+    /// speaker in a lane end (`finishRename`, `endTyping`, `endTypingLine`): a typed title or
+    /// name is stored, and a text item with no text goes.
     fn end_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.header.update(cx, |header, cx| {
             header.finish_rename(true, false, window, cx)
         });
+        self.timeline
+            .update(cx, |timeline, cx| timeline.end_rename(window, cx));
         video_texts::end_typing(&self.state, cx);
     }
 
@@ -768,10 +792,10 @@ impl EditorView {
         }
     }
 
-    /// N and Shift+N: the playhead to the next or the previous highlight.
+    /// N and Shift+N: the playhead to the next or the previous highlight (`jumpMark`).
     fn jump_mark(&mut self, next: bool, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let mut times: Vec<f64> = state
+        let times: Vec<f64> = state
             .card()
             .and_then(|card| card.highlight.as_ref())
             .map(|highlight| {
@@ -782,14 +806,20 @@ impl EditorView {
                     .collect()
             })
             .unwrap_or_default();
-        times.sort_by(f64::total_cmp);
-        let at = state.playhead_ms(cx);
-        let found = if next {
-            times.into_iter().find(|ms| *ms > at + 1.0)
-        } else {
-            times.into_iter().rev().find(|ms| *ms < at - 1.0)
-        };
-        if let Some(ms) = found {
+        if let Some(ms) = step_mark(&times, state.playhead_ms(cx), next) {
+            self.state.update(cx, |state, cx| state.seek(ms, cx));
+        }
+    }
+
+    /// B and Shift+B (WP-MD6, `jumpBookmark`): the playhead to the next or the previous press
+    /// of the mark key.
+    fn jump_bookmark(&mut self, next: bool, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let times: Vec<f64> = state
+            .card()
+            .map(|card| card.meta.bookmarks.iter().map(|ms| f64::from(*ms)).collect())
+            .unwrap_or_default();
+        if let Some(ms) = step_mark(&times, state.playhead_ms(cx), next) {
             self.state.update(cx, |state, cx| state.seek(ms, cx));
         }
     }
@@ -919,13 +949,16 @@ fn set_favorite(model: &Entity<AppModel>, state: &Entity<EditorState>, cx: &mut 
     update_card(model, state, task, cx);
 }
 
-/// The card that a call of the backend gives goes to the state; a failure shows `Failed`.
+/// The card that a call of the backend gives goes to the state; a failure shows `Failed` while
+/// the editor still shows the open of the call (a late reply on another screen or for another
+/// clip shows nothing).
 fn update_card(
     model: &Entity<AppModel>,
     state: &Entity<EditorState>,
     task: gpui::Task<fn8_ui::AppResult<LibraryClip>>,
     cx: &mut App,
 ) {
+    let opens = state.read(cx).opens();
     let (model, state) = (model.downgrade(), state.downgrade());
     cx.spawn(async move |cx| match task.await {
         Ok(card) => {
@@ -934,11 +967,16 @@ fn update_card(
                 .ok();
         }
         Err(_) => {
-            model
-                .update(cx, |model, cx| {
-                    model.show_snack(Snack::new(Some(IconName::Cross), "Failed"), cx);
-                })
-                .ok();
+            let shows = state
+                .read_with(cx, |state, _| state.shown() && state.opens() == opens)
+                .unwrap_or(false);
+            if shows {
+                model
+                    .update(cx, |model, cx| {
+                        model.show_snack(Snack::new(Some(IconName::Cross), "Failed"), cx);
+                    })
+                    .ok();
+            }
         }
     })
     .detach();
@@ -1387,6 +1425,14 @@ fn with_keys(
     .on_action(
         cx.listener(|this, _: &PrevMark, _, cx| this.key(cx, |this, cx| this.jump_mark(false, cx))),
     )
+    .on_action(cx.listener(|this, _: &NextBookmark, _, cx| {
+        this.key(cx, |this, cx| this.jump_bookmark(true, cx));
+    }))
+    .on_action(
+        cx.listener(|this, _: &PrevBookmark, _, cx| {
+            this.key(cx, |this, cx| this.jump_bookmark(false, cx))
+        }),
+    )
     .on_action(cx.listener(|this, _: &Keep, _, cx| {
         this.key(cx, |this, cx| {
             if this.state.read(cx).card().is_some_and(listed) {
@@ -1489,7 +1535,8 @@ pub struct HeaderView {
     save: AnyView,
     input: Entity<TextInput>,
     renaming: bool,
-    title_focus: Option<FocusHandle>,
+    /// The focus of the title button: Enter and Esc of the rename give it back.
+    title_focus: FocusHandle,
     /// The draws of the header so far: a frame of the player draws none.
     renders: u64,
     _subscriptions: Vec<Subscription>,
@@ -1508,9 +1555,7 @@ impl HeaderView {
         let input = cx.new(|cx| {
             let mut input = TextInput::new("Clip title", cx);
             input.set_max_chars(MAX_TITLE);
-            // CCR 2: the editor title needs the heading look of the kit (28 px, the subtitle
-            // type, at most 60 % wide); the bare look in a frame of 28 px is the nearest.
-            input.set_look(InputLook::Bare(16.0), cx);
+            input.set_look(InputLook::Heading, cx);
             input
         });
         let subscriptions = vec![
@@ -1538,7 +1583,7 @@ impl HeaderView {
             save,
             input,
             renaming: false,
-            title_focus: None,
+            title_focus: cx.focus_handle(),
             renders: 0,
             _subscriptions: subscriptions,
         }
@@ -1599,14 +1644,14 @@ impl HeaderView {
                 .call(cx, move |app| app.set_title(&clip.path, title));
             update_card(&self.model, &self.state, task, cx);
         }
-        if refocus && let Some(focus) = self.title_focus.clone() {
-            window.focus(&focus, cx);
+        if refocus {
+            window.focus(&self.title_focus, cx);
         }
     }
 }
 
 impl Render for HeaderView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let c = theme(cx).colors;
         let state = self.state.read(cx);
@@ -1637,58 +1682,21 @@ impl Render for HeaderView {
         let back_app = self.app.clone();
         let (prev_editor, next_editor) = (self.editor.clone(), self.editor.clone());
         let heading = if self.renaming {
-            div()
-                .flex()
-                .items_center()
-                .flex_none()
-                .max_w(gpui::relative(0.6))
-                .h(px(size::CONTROL_HEIGHT))
-                .type_style(font::SUBTITLE)
-                .child(self.input.clone())
-                .into_any_element()
+            // The field takes the place of the title in its row (the heading look of the kit:
+            // 28 px, the subtitle type, at most 60 % of the row).
+            self.input.clone().into_any_element()
         } else {
-            let id = ElementId::Name("editor-title".into());
-            let focus = use_focus(&id, window, cx);
-            self.title_focus = Some(focus.clone());
-            let ring = focus_ring(&focus, 0.0, crate::kit::Look::Rest, window, cx);
             let entity = cx.entity().downgrade();
-            let focused = focus.is_focused(window) && window.last_input_was_keyboard();
-            // CCR 3: a button with the look of a heading (`.editor-title-btn`) is not in the
-            // kit; this is the local control until the kit has one.
-            div()
-                .id(id)
-                .debug_selector(|| "editor-title".into())
-                .role(Role::Button)
-                .aria_label(SharedString::from(format!("Rename {shown_title}")))
-                .track_focus(&focus.tab_stop(true))
-                .key_context(crate::kit::PRESS)
-                .relative()
-                .flex_none()
-                .max_w(gpui::relative(0.6))
-                .overflow_hidden()
-                .type_style(font::SUBTITLE)
-                .cursor_pointer()
-                .when(focused, |el| el.underline())
-                .hover(|style| style.underline())
-                .tooltip(|_, cx| crate::kit::tip_view("Rename (F2)".into(), cx))
+            Button::new("editor-title", shown_title.clone())
+                .heading()
+                .aria(format!("Rename {shown_title}"))
+                .title("Rename (F2)")
+                .with_focus(self.title_focus.clone())
                 .on_click(move |_, window, cx| {
                     entity
                         .update(cx, |header, cx| header.start_rename(window, cx))
                         .ok();
                 })
-                .on_key_down({
-                    let entity = cx.entity().downgrade();
-                    move |event, window, cx| {
-                        if matches!(crate::kit::key(event), Some("enter" | "space")) {
-                            cx.stop_propagation();
-                            entity
-                                .update(cx, |header, cx| header.start_rename(window, cx))
-                                .ok();
-                        }
-                    }
-                })
-                .child(data("editor-title-text", shown_title.clone()))
-                .children(ring)
                 .into_any_element()
         };
         let badge = match card.as_ref().filter(|card| card.edited.is_some()) {
@@ -1832,86 +1840,21 @@ impl TabsView {
 }
 
 impl Render for TabsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = theme(cx).colors;
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.state.read(cx).workspace();
-        // CCR 8: the kit has no panel tabs (28 px, no count, the group name `Panel`, a tip for
-        // each tab); this is the local control until the kit has one.
-        let tabs = [
-            (Workspace::Export, "Export", "Export (U)"),
-            (Workspace::Subtitles, "Subtitles", "Subtitles (U)"),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (tab, name, tip))| {
-            let id = ElementId::Name(format!("panel-tabs-tab-{index}").into());
-            let selector = id.to_string();
-            let focus = use_focus(&id, window, cx);
-            let ring = focus_ring(&focus, 0.0, crate::kit::Look::Rest, window, cx);
-            let selected = tab == workspace;
-            let (click_state, key_state) = (self.state.clone(), self.state.clone());
-            div()
-                .id(id)
-                .debug_selector(move || selector)
-                .role(Role::Tab)
-                .aria_label(name)
-                .aria_selected(selected)
-                .track_focus(&focus.tab_stop(true))
-                .key_context(crate::kit::PRESS)
-                .relative()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .min_w_0()
-                .when(index > 0, |el| el.border_l(px(size::LINE)))
-                .border_color(c.stroke)
-                .type_style(font::BODY)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .when(!selected, |el| {
-                    el.text_color(c.text_secondary)
-                        .hover(|s| s.bg(c.surface_hover).text_color(c.text))
-                })
-                .when(selected, |el| {
-                    el.text_color(c.text).font_weight(gpui::FontWeight::BOLD)
-                })
-                .tooltip(move |_, cx| crate::kit::tip_view(tip.into(), cx))
-                .on_click(move |_, _, cx| {
-                    click_state.update(cx, |state, cx| state.set_workspace(tab, cx));
-                })
-                .on_key_down(move |event, _, cx| {
-                    if matches!(crate::kit::key(event), Some("enter" | "space")) {
-                        cx.stop_propagation();
-                        key_state.update(cx, |state, cx| state.set_workspace(tab, cx));
-                    }
-                })
-                .child(text(
-                    ElementId::Name(format!("panel-tabs-name-{index}").into()),
-                    name,
-                ))
-                .child(
-                    // The line under the selected tab, in the text color.
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(px(size::LINE_STRONG))
-                        .when(selected, |el| el.bg(c.text)),
-                )
-                .children(ring)
-        });
-        div()
-            .id("panel-tabs")
-            .role(Role::TabList)
-            .aria_label("Panel")
-            .flex()
-            .flex_none()
-            .w_full()
-            .h(px(size::CONTROL_HEIGHT))
-            .border_b(px(size::LINE))
-            .border_color(c.stroke)
-            .children(tabs)
+        let state = self.state.clone();
+        PanelTabs::new(
+            "panel-tabs",
+            "Panel",
+            vec![
+                (Workspace::Export, "Export".into(), "Export (U)".into()),
+                (Workspace::Subtitles, "Subtitles".into(), "Subtitles (U)".into()),
+            ],
+            workspace,
+        )
+        .on_select(move |tab, _, cx| {
+            let tab = *tab;
+            state.update(cx, |state, cx| state.set_workspace(tab, cx));
+        })
     }
 }

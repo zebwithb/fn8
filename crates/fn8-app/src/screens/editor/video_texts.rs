@@ -165,6 +165,12 @@ impl VideoTextsPart {
                     self.start_typing(index, window, cx);
                 }
             }
+            // Another clip: a drag of a text item or of the crop frame of the clip before ends,
+            // so its next move changes nothing of this clip.
+            EditorEvent::Clip => self.left(window),
+            _ => {}
+        }
+        match event {
             EditorEvent::Edits
             | EditorEvent::Loaded
             | EditorEvent::Clip

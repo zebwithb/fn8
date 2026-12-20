@@ -13,8 +13,9 @@
 //!
 //! The shell keeps the editor after the user leaves it: as the effect of `Editor.svelte` (lines
 //! 1150 to 1165) dies with its screen, no observer of this part acts while the editor does not
-//! show (no copy of a window at the end of a Save, no snackbar), and a reply of a call that
-//! started on another clip changes nothing of the clip that shows now.
+//! show ([`EditorState::shown`]: no copy of a window at the end of a Save, no snackbar), and a
+//! reply of a call that started on another clip (another [`EditorState::opens`]) changes
+//! nothing of the clip that shows now.
 
 use std::rc::Rc;
 
@@ -26,8 +27,8 @@ use gpui::{
 };
 
 use super::panel::{
-    after_flush, copied, copied_snack, editor_shows, failure_snack, keep_now, listed, main_state,
-    percent_of, queue_save, show,
+    ClipJobs, after_flush, clip_jobs, copied, copied_snack, failure_snack, keep_now, listed,
+    main_state, percent_of, queue_save, show,
 };
 use super::state::CopyWait;
 use super::{EditorEvent, EditorOrder, EditorPart, EditorState};
@@ -53,13 +54,7 @@ type Shown = (bool, bool, Option<(u64, Option<u32>)>, Copies);
 /// The part of the editor for `Keep` and `Copy` at the end of the header.
 pub struct SavePart {
     model: Entity<AppModel>,
-    app: Entity<AppView>,
     state: Entity<EditorState>,
-    /// The count of the opens of a clip: a reply of a call that started before the newest open
-    /// changes nothing of the clip that shows now.
-    // CCR 6: the editor state has no count of its opens; each part counts the `Clip` events
-    // with no card.
-    opens: u64,
     /// `Keep` moved the clip: the button shows `Kept` (spec section 20.7 rule 7).
     kept: bool,
     /// A Keep or a Copy waits for its reply: a second key moves nothing and adds no job.
@@ -70,6 +65,9 @@ pub struct SavePart {
     wait_seen: bool,
     /// What the part showed at its last draw: a change of another value draws nothing.
     shown: Option<Shown>,
+    /// The jobs of the clip at the last list of the queue: a step of a job of another clip
+    /// reads nothing of the edits.
+    jobs_seen: Option<ClipJobs>,
     draws: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -77,7 +75,7 @@ pub struct SavePart {
 impl EditorPart for SavePart {
     fn new(
         model: Entity<AppModel>,
-        app: Entity<AppView>,
+        _app: Entity<AppView>,
         state: Entity<EditorState>,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -85,12 +83,12 @@ impl EditorPart for SavePart {
         let subscriptions = vec![
             cx.subscribe(&state, |this, state, event, cx| match event {
                 EditorEvent::Clip if state.read(cx).card().is_none() => {
-                    this.opens += 1;
                     this.kept = false;
                     this.keeping = false;
                     this.copying = false;
                     this.wait_seen = false;
                     this.shown = None;
+                    this.jobs_seen = None;
                     cx.notify();
                 }
                 EditorEvent::Moved { .. } => {
@@ -111,14 +109,13 @@ impl EditorPart for SavePart {
         ];
         Self {
             model,
-            app,
             state,
-            opens: 0,
             kept: false,
             keeping: false,
             copying: false,
             wait_seen: false,
             shown: None,
+            jobs_seen: None,
             draws: 0,
             _subscriptions: subscriptions,
         }
@@ -127,13 +124,14 @@ impl EditorPart for SavePart {
 
 impl SavePart {
     /// The draws of the part so far: a frame of the player draws none.
+    #[doc(hidden)]
     pub fn draws(&self) -> u64 {
         self.draws
     }
 
-    /// The editor shows (see [`editor_shows`]).
+    /// The editor shows (between its open and its leave).
     fn shows(&self, cx: &App) -> bool {
-        editor_shows(&self.app, cx)
+        self.state.read(cx).shown()
     }
 
     /// What the part shows now.
@@ -171,12 +169,12 @@ impl SavePart {
             return;
         }
         self.keeping = true;
-        let opens = self.opens;
-        let keep = keep_now(&self.model, &self.app, &self.state, cx);
+        let opens = self.state.read(cx).opens();
+        let keep = keep_now(&self.model, &self.state, cx);
         cx.spawn(async move |this, cx| {
             keep.await;
-            this.update(cx, |this, _| {
-                if this.opens == opens {
+            this.update(cx, |this, cx| {
+                if this.state.read(cx).opens() == opens {
                     this.keeping = false;
                 }
             })
@@ -219,7 +217,7 @@ impl SavePart {
                 model.show_snack(snack, cx);
             }
         });
-        self.on_jobs(cx);
+        self.follow_jobs(cx);
     }
 
     /// `Copy` of the header (Ctrl+C, `copyNow`). A second Ctrl+C before the reply, or before
@@ -236,7 +234,7 @@ impl SavePart {
         let Some(main) = main_state(state, self.model.read(cx).jobs(cx)) else {
             return;
         };
-        let opens = self.opens;
+        let opens = self.state.read(cx).opens();
         match (main.state, main.save_job) {
             (SaveState::Saved | SaveState::Nothing, _) => {
                 self.copying = true;
@@ -247,7 +245,7 @@ impl SavePart {
                 cx.spawn(async move |this, cx| {
                     let done = copy.await;
                     this.update(cx, |this, cx| {
-                        if this.opens != opens {
+                        if this.state.read(cx).opens() != opens {
                             return;
                         }
                         this.copying = false;
@@ -255,7 +253,12 @@ impl SavePart {
                             Ok(ClipCopy::Queued { id }) => this.wait_for_copy(id, false, cx),
                             Ok(ClipCopy::Copied { path }) if this.shows(cx) => {
                                 let snack = if path == source.path {
-                                    copied_snack(&this.state, source.bytes, source.limit_bytes)
+                                    copied_snack(
+                                        &this.state,
+                                        opens,
+                                        source.bytes,
+                                        source.limit_bytes,
+                                    )
                                 } else {
                                     copied()
                                 };
@@ -280,7 +283,7 @@ impl SavePart {
                 cx.spawn(async move |this, cx| {
                     let added = add.await;
                     this.update(cx, |this, cx| {
-                        if this.opens != opens {
+                        if this.state.read(cx).opens() != opens {
                             return;
                         }
                         this.copying = false;
@@ -299,12 +302,26 @@ impl SavePart {
         }
     }
 
-    /// The end of the Save job that Copy waits for (spec section 16.5 rule 5): the snackbar of
-    /// its result. A job with no copy of its own gets its copy from this window. A failure or a
-    /// cancel changes no clipboard.
+    /// A list of the queue: only a change of a job of this clip (the job that Copy waits for
+    /// is a Save of this clip) reads the state of Copy again.
     fn on_jobs(&mut self, cx: &mut Context<Self>) {
         // A kept editor that does not show copies nothing and shows no snackbar (the effect of
         // `Editor.svelte` dies with its screen); the next open starts again.
+        if !self.shows(cx) {
+            return;
+        }
+        let seen = clip_jobs(self.model.read(cx).jobs(cx), self.state.read(cx).path());
+        if self.jobs_seen.as_ref() == Some(&seen) {
+            return;
+        }
+        self.jobs_seen = Some(seen);
+        self.follow_jobs(cx);
+    }
+
+    /// The end of the Save job that Copy waits for (spec section 16.5 rule 5): the snackbar of
+    /// its result. A job with no copy of its own gets its copy from this window. A failure or a
+    /// cancel changes no clipboard.
+    fn follow_jobs(&mut self, cx: &mut Context<Self>) {
         if !self.shows(cx) {
             return;
         }
