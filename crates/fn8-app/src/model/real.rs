@@ -304,7 +304,10 @@ const CLIPBOARD: [&str; 2] = ["write_to_clipboard", "read_from_clipboard"];
 /// - each use of the method of a [`RealCall`] (a call `.method(`, a call by path
 ///   `AppState::method(app, ..)`, a method passed as a function `.map(AppState::method)`)
 ///   needs `RealCall::<name>` in the same statement (the call through
-///   [`super::AppModel::real`]);
+///   [`super::AppModel::real`]). A read of the model is no such use: `m.scan_games(cx)`,
+///   `m.game_programs(cx)`, `m.running_programs(cx)` and `m.log_folder(cx)` have the name of
+///   the method of `AppState` and 1 argument, and the method of `AppState` has none. The
+///   model gates these reads itself;
 /// - a file under `src/screens/` or `src/kit/`, and `src/shell/queue.rs`, names no item of
 ///   `fn8_ui` outside [`FN8_UI_ALLOWED`] (also no `use fn8_ui as ..`), calls no function of
 ///   [`FREE_CALLS`] and no method of [`GPUI_CALLS`] (`kit/input.rs` may use the clipboard).
@@ -321,6 +324,9 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
     for call in RealCall::ALL {
         let named = format!("RealCall::{}", call.name());
         for at in method_uses(&code, call.method()) {
+            if call.is_read() && model_read(&code, at, call.method()) {
+                continue;
+            }
             if !statement_at(&code, at).contains(&named) {
                 failures.push(format!(
                     "{file}:{}: `{}` with no `{named}` in its statement; call it through \
@@ -380,6 +386,13 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
         }
     }
     failures
+}
+
+/// The use of `method` at `at` in `code` is the read of the model with that name
+/// (`m.scan_games(cx)`): a call on a value with 1 argument. The method of `AppState` has no
+/// argument (`app.scan_games()`), and its call by path has no dot (`AppState::scan_games(app)`).
+fn model_read(code: &str, at: usize, method: &str) -> bool {
+    code[..at].trim_end().ends_with('.') && call_arguments(code, at + method.len()) == Some(1)
 }
 
 /// A character of a Rust identifier.
@@ -743,6 +756,30 @@ mod tests {
         // A closure body in braces (rustfmt) is part of the statement.
         let braces = "let task = model.real(RealCall::InstallUpdate, cx, move |app| {\n    app.install_update(online)\n});";
         assert!(gate_failures(file, braces).is_empty());
+    }
+
+    #[test]
+    fn the_gate_passes_a_read_of_the_model_and_fails_the_read_of_the_app() {
+        let file = "src/screens/settings/games.rs";
+        for good in [
+            "let task = model.update(cx, |m, cx| m.scan_games(cx));",
+            "m.game_programs(cx)",
+            "m . running_programs ( cx )",
+            "m.log_folder(cx)",
+        ] {
+            assert!(gate_failures(file, good).is_empty(), "{good}");
+        }
+        for bad in [
+            "model.call(cx, |app| app.scan_games());",
+            "model.call(cx, AppState::scan_games);",
+            "AppState::scan_games(app);",
+            "model.call(cx, |app| app.running_programs());",
+            "let folder = app.log_folder();",
+        ] {
+            assert_eq!(gate_failures(file, bad).len(), 1, "{bad}");
+        }
+        // Only a read has a method of the model with its name.
+        assert_eq!(gate_failures(file, "m.install_update(cx);").len(), 1);
     }
 
     #[test]
