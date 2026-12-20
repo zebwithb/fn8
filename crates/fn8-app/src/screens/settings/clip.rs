@@ -516,8 +516,7 @@ impl Section for ClipSection {
         let config = model.read(cx).config(cx).cloned().unwrap_or_default();
         let status = status_of(&model, cx);
         let advanced = config.advanced.enabled;
-        let limit_value =
-            (config.clip.limit_bytes as f64 / 1_000_000.0).min(limit_max(advanced));
+        let limit_value = (config.clip.limit_bytes as f64 / 1_000_000.0).min(limit_max(advanced));
         let limit =
             cx.new(|cx| NumberField::new(Self::limit_spec(advanced), limit_value, window, cx));
         let bitrate = cx.new(|cx| {
@@ -644,8 +643,8 @@ impl ClipSection {
             .collect();
         options.push(Segment::new(LimitChoice::Custom, "Custom"));
         let this = cx.entity();
-        let segmented =
-            Segmented::new("limit", "Limit", options, Some(value)).on_change(move |choice, _, cx| {
+        let segmented = Segmented::new("limit", "Limit", options, Some(value)).on_change(
+            move |choice, _, cx| {
                 let choice = *choice;
                 this.update(cx, |this, cx| {
                     this.custom_limit = choice == LimitChoice::Custom;
@@ -654,7 +653,8 @@ impl ClipSection {
                         this.write(cx, move |c| c.clip.limit_bytes = mb * 1_000_000);
                     }
                 });
-            });
+            },
+        );
         let field = self.limit.clone();
         let control = div()
             .flex()
@@ -875,7 +875,11 @@ impl ClipSection {
         } else {
             control = control.child(self.floor.clone());
         }
-        let tip = if quality { TIP_FLOOR_QUALITY } else { TIP_FLOOR };
+        let tip = if quality {
+            TIP_FLOOR_QUALITY
+        } else {
+            TIP_FLOOR
+        };
         rows.push(row("floor", "Floor", tip, control, cx));
 
         // Max FPS.
@@ -934,7 +938,13 @@ impl ClipSection {
             let speed = *speed;
             restarting(&model, cx, move |c| c.advanced.encoder_speed = speed);
         });
-        rows.push(row_with("speed", "Speed", RowHelp::Up(TIP_SPEED), speed, cx));
+        rows.push(row_with(
+            "speed",
+            "Speed",
+            RowHelp::Up(TIP_SPEED),
+            speed,
+            cx,
+        ));
 
         // GPU.
         let missing = advanced.gpu.as_ref().is_some_and(|gpu| {

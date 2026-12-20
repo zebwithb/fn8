@@ -146,8 +146,12 @@ impl KeyRecorder {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(false);
+        // GPUI tells a focus out also when the window loses the focus: the listening goes on
+        // then, as in the Svelte recorder.
         let focus_out = cx.on_focus_out(&focus, window, |this, _, window, cx| {
-            this.listen(false, window, cx);
+            if window.is_window_active() {
+                this.listen(false, window, cx);
+            }
         });
         Self {
             id: id.into(),
@@ -340,7 +344,9 @@ impl Render for KeyRecorder {
             .track_focus(&self.focus)
             .when(self.listening, |el| el.key_context(KEY_CAPTURE))
             .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
-            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.modifiers_changed(event, cx)))
+            .on_modifiers_changed(
+                cx.listener(|this, event, _, cx| this.modifiers_changed(event, cx)),
+            )
             .relative()
             .flex()
             .items_center()

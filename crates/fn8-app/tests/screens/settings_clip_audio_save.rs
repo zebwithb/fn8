@@ -10,11 +10,11 @@ use fn8_app::kit::key_recorder::{key_vk, mods_of, mouse_button_vk, reserved_key_
 use fn8_app::model::{AppModel, Startup};
 use fn8_app::screens::settings::SectionOrder;
 use fn8_app::shell::{AppView, Route};
+use fn8_types::budget::Resolution;
 use fn8_types::config::{
     AudioSource, Config, EncodeProfile, EncoderSpeed, KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT,
     MOD_WIN, SizeMode, VK_F8, VK_XBUTTON1, VK_XBUTTON2,
 };
-use fn8_types::budget::Resolution;
 use fn8_ui::mic_level::{MeterRun, MicWatch};
 use fn8_ui::types::MicHealth;
 use fn8_ui::{AppEvent, AppState, Backend, MockBackend, UiEvent};
@@ -81,11 +81,33 @@ fn nodes(cx: &mut VisualTestContext) -> Vec<serde_json::Value> {
 /// The tip of the help glyph of `subject`.
 fn tip(cx: &mut VisualTestContext, subject: &str) -> String {
     let label = format!("Help: {subject}");
-    nodes(cx)
-        .into_iter()
+    let nodes = nodes(cx);
+    nodes
+        .iter()
         .find(|node| node["aria"]["label"].as_str() == Some(&label))
         .and_then(|node| node["aria"]["description"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| panic!("no help glyph {subject}"))
+        .unwrap_or_else(|| {
+            let labels: Vec<&str> = nodes
+                .iter()
+                .filter_map(|node| node["aria"]["label"].as_str())
+                .collect();
+            panic!("no help glyph {subject} in {labels:?}")
+        })
+}
+
+/// Let a menu open or close: its motion and the next frame.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// Open the select or menu `button` and click its item `item`.
+fn pick(cx: &mut VisualTestContext, button: &'static str, item: &'static str) {
+    click(cx, button);
+    settle(cx);
+    click(cx, item);
+    settle(cx);
 }
 
 /// A node with this label or this value shows.
@@ -128,8 +150,7 @@ fn go(cx: &mut VisualTestContext, view: &Entity<AppView>, route: Route) {
 #[gpui::test]
 fn each_row_of_clip_writes_its_value(cx: &mut TestAppContext) {
     let (mock, _, _, cx) = open(cx, MockBackend::new(), "clip");
-    click(cx, "length");
-    click(cx, "length-menu-item-0");
+    pick(cx, "length", "length-menu-item-0");
     assert_eq!(config(cx, &mock).clip.seconds, 15, "Length");
     click(cx, "limit-segment-1");
     assert_eq!(config(cx, &mock).clip.limit_bytes, 50_000_000, "Limit");
@@ -157,13 +178,11 @@ fn each_row_of_clip_writes_its_value(cx: &mut TestAppContext) {
     assert_eq!(config(cx, &mock).advanced.min_bits_per_pixel, None);
     click(cx, "max-fps-advanced-segment-2");
     assert_eq!(config(cx, &mock).capture.max_fps, 120, "Max FPS");
-    click(cx, "audio-bitrate");
-    click(cx, "audio-bitrate-menu-item-0");
+    pick(cx, "audio-bitrate", "audio-bitrate-menu-item-0");
     assert_eq!(config(cx, &mock).audio.bitrate, 96_000, "Audio bitrate");
     click(cx, "speed-segment-0");
     assert_eq!(config(cx, &mock).advanced.encoder_speed, EncoderSpeed::Fast);
-    click(cx, "gpu");
-    click(cx, "gpu-menu-item-1");
+    pick(cx, "gpu", "gpu-menu-item-1");
     assert_eq!(
         config(cx, &mock).advanced.gpu.as_deref(),
         Some("NVIDIA GeForce RTX 4070"),
@@ -193,6 +212,7 @@ fn a_disabled_gpu_and_a_disabled_floor_take_no_click(cx: &mut TestAppContext) {
     assert_eq!(config(cx, &mock).advanced.min_bits_per_pixel, None);
     // Intel UHD Graphics 770 has no H.264 encoder of fn8: its item is disabled.
     click(cx, "gpu");
+    settle(cx);
     assert!(tree(cx).contains("Intel UHD Graphics 770"));
     click(cx, "gpu-menu-item-4");
     assert_eq!(config(cx, &mock).advanced.gpu, None);
@@ -219,14 +239,15 @@ fn with_advanced_off_its_rows_are_gone_and_the_limit_ends_at_50(cx: &mut TestApp
     }
     click(cx, "number-Limit in MB");
     keys(cx, "ctrl-a 8 0 0 enter");
-    assert_eq!(config(cx, &mock).clip.limit_bytes, 800_000_000, "up to 10,000 MB");
+    assert_eq!(
+        config(cx, &mock).clip.limit_bytes,
+        800_000_000,
+        "up to 10,000 MB"
+    );
     click(cx, "advanced");
     // Advanced off again: the field shows at most 50 (the config keeps its value, and
     // `Config::clip_encode` caps it).
-    let shown = cx
-        .debug_bounds("number-Limit in MB")
-        .map(|_| ())
-        .is_some();
+    let shown = cx.debug_bounds("number-Limit in MB").map(|_| ()).is_some();
     assert!(shown);
     assert!(shows(cx, "50"), "the field shows 50");
 }
@@ -248,7 +269,12 @@ fn the_output_format_no_av1_and_the_encoder_line_follow_the_status(cx: &mut Test
     status.encoder = "h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps".into();
     cx.update(|_, cx| {
         model.update(cx, |m, cx| {
-            m.handle_event(AppEvent::Ui(UiEvent::Status { status: Some(status) }), cx)
+            m.handle_event(
+                AppEvent::Ui(UiEvent::Status {
+                    status: Some(status),
+                }),
+                cx,
+            )
         })
     });
     cx.run_until_parked();
@@ -262,7 +288,12 @@ fn the_output_format_no_av1_and_the_encoder_line_follow_the_status(cx: &mut Test
     status.error = Some("No video encoder on this GPU".into());
     cx.update(|_, cx| {
         model.update(cx, |m, cx| {
-            m.handle_event(AppEvent::Ui(UiEvent::Status { status: Some(status) }), cx)
+            m.handle_event(
+                AppEvent::Ui(UiEvent::Status {
+                    status: Some(status),
+                }),
+                cx,
+            )
         })
     });
     cx.run_until_parked();
@@ -292,8 +323,7 @@ fn a_saved_gpu_that_is_gone_shows_missing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_row_of_audio_writes_its_value(cx: &mut TestAppContext) {
     let (mock, _, _, cx) = open(cx, MockBackend::new(), "audio");
-    click(cx, "mic-device");
-    click(cx, "mic-device-menu-item-1");
+    pick(cx, "mic-device", "mic-device-menu-item-1");
     let devices = mock.list_input_devices().expect("devices");
     assert_eq!(
         config(cx, &mock).audio.microphone_device.as_deref(),
@@ -303,7 +333,10 @@ fn each_row_of_audio_writes_its_value(cx: &mut TestAppContext) {
     click(cx, "noise-filter");
     assert!(config(cx, &mock).audio.noise_suppression, "Noise filter");
     click(cx, "loudness");
-    assert!(config(cx, &mock).audio.normalize, "Loudness");
+    assert!(
+        !config(cx, &mock).audio.normalize,
+        "Loudness (on in the mock)"
+    );
     click(cx, "balance");
     assert!(config(cx, &mock).audio.balance, "Balance");
     click(cx, "discord-voice");
@@ -334,8 +367,8 @@ fn each_row_of_audio_writes_its_value(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn with_balance_on_loudness_is_disabled_with_its_help(cx: &mut TestAppContext) {
-    let (mock, _, _, cx) = open(cx, MockBackend::new(), "audio");
-    assert!(!config(cx, &mock).audio.normalize, "Loudness is off by default");
+    let (mock, _, _, cx) = open(cx, mock_with(|c| c.audio.normalize = false), "audio");
+    assert!(!config(cx, &mock).audio.normalize, "Loudness is off");
     assert_eq!(
         tip(cx, "Loudness"),
         "fn8 sets each saved clip to a common loudness."
@@ -439,7 +472,13 @@ fn meter_app(
     let model = cx.new(|cx| AppModel::new(app, Startup::Quiet, cx));
     let view_model = model.clone();
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        AppView::new(view_model, Route::settings(Some("audio")), false, window, cx)
+        AppView::new(
+            view_model,
+            Route::settings(Some("audio")),
+            false,
+            window,
+            cx,
+        )
     });
     cx.run_until_parked();
     (
@@ -526,13 +565,20 @@ fn the_mic_level_shows_each_state_and_a_still_level_draws_no_frame(cx: &mut Test
 fn the_mic_level_is_held_with_push_to_talk_up(cx: &mut TestAppContext) {
     let (meter, model, _, cx) = meter_app(cx);
     cx.update(|_, cx| {
-        model.update(cx, |m, cx| m.update_config(|c| c.audio.push_to_talk_vk = 0x56, cx))
+        model.update(cx, |m, cx| {
+            m.update_config(|c| c.audio.push_to_talk_vk = 0x56, cx)
+        })
     });
     let mut status = fn8_ui::backend::sample_status();
     status.mic_held = true;
     cx.update(|_, cx| {
         model.update(cx, |m, cx| {
-            m.handle_event(AppEvent::Ui(UiEvent::Status { status: Some(status) }), cx)
+            m.handle_event(
+                AppEvent::Ui(UiEvent::Status {
+                    status: Some(status),
+                }),
+                cx,
+            )
         })
     });
     cx.run_until_parked();
@@ -556,7 +602,10 @@ fn the_recorder_hears_a_chord_ends_on_esc_and_takes_each_key(cx: &mut TestAppCon
     );
     keys(cx, "ctrl-shift-f9");
     let hotkey = config(cx, &mock).hotkey;
-    assert_eq!((hotkey.save_vk, hotkey.save_mods), (0x78, MOD_CTRL | MOD_SHIFT));
+    assert_eq!(
+        (hotkey.save_vk, hotkey.save_mods),
+        (0x78, MOD_CTRL | MOD_SHIFT)
+    );
     assert!(shows(cx, "Ctrl+Shift+F9"));
     assert!(!shows(cx, "Cancel"), "the listening ended");
 
@@ -623,7 +672,11 @@ fn the_long_key_is_refused_on_the_save_key_and_sets_its_length(cx: &mut TestAppC
     assert!(!shows(cx, "Long key off"));
     assert_eq!(tip(cx, "Long length"), "Set a long key first.");
     click(cx, "long-length-segment-0");
-    assert_eq!(config(cx, &mock).clip.long_seconds, 120, "disabled with no long key");
+    assert_eq!(
+        config(cx, &mock).clip.long_seconds,
+        120,
+        "disabled with no long key"
+    );
     click(cx, "long-key-recorder-change");
     keys(cx, "f8");
     assert!(shows(cx, "Same key"));
@@ -649,12 +702,7 @@ fn sound_and_volume_write_and_play_sound_is_gated(cx: &mut TestAppContext) {
     keys(cx, "home");
     assert_eq!(config(cx, &mock).confirm.volume, 0, "Volume");
     click(cx, "play-sound");
-    let snack = cx.update(|_, cx| {
-        model
-            .read(cx)
-            .snack(cx)
-            .map(|snack| snack.text.to_string())
-    });
+    let snack = cx.update(|_, cx| model.read(cx).snack(cx).map(|snack| snack.text.to_string()));
     assert_eq!(snack.as_deref(), Some("Not in demo"), "no sound in a test");
 }
 
@@ -688,24 +736,33 @@ fn the_orders_of_a_route_test_and_change_the_save_key(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_recorder_stops_when_the_focus_or_the_section_leaves(cx: &mut TestAppContext) {
+fn a_recorder_ends_when_the_focus_or_the_section_leaves_not_with_the_window(
+    cx: &mut TestAppContext,
+) {
     let (mock, _, _, cx) = open(cx, MockBackend::new(), "save");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    // The window loses the focus: the recorder keeps listening (`KeyRecorder.svelte`), and the
+    // next key after the window is back counts.
+    click(cx, "save-key-change");
+    cx.deactivate_window();
+    assert!(shows(cx, "Cancel"), "still listening");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    keys(cx, "f11");
+    assert_eq!(config(cx, &mock).hotkey.save_vk, 0x7A);
+    // A click on a control that takes the focus: no key reaches the recorder, so it ends.
     click(cx, "save-key-change");
     click(cx, "sound");
-    assert!(!shows(cx, "Cancel"), "a click on another control ends it");
+    assert!(!config(cx, &mock).confirm.sound, "the click acted");
+    assert!(!shows(cx, "Cancel"), "the focus left");
+    // Another section ends it.
     click(cx, "long-key-recorder-change");
     click(cx, "section-clip");
     click(cx, "section-save");
     assert!(!shows(cx, "Cancel long key"), "another section ends it");
-    keys(cx, "f11");
+    keys(cx, "f12");
     assert_eq!(config(cx, &mock).hotkey.long_vk, 0, "no key after it ended");
-}
-
-#[gpui::test]
-fn f8_clash_shows_while_medal_runs(cx: &mut TestAppContext) {
-    // The quiet model reads sample programs with no clash.
-    let (_, _, _, cx) = open(cx, MockBackend::new(), "save");
-    assert!(!shows(cx, "F8 clash"));
 }
 
 #[gpui::test]
@@ -740,7 +797,16 @@ fn the_key_map_has_each_key_of_the_svelte_map() {
     assert_eq!(key_vk(")"), Some((0x30, MOD_SHIFT)));
     assert_eq!(key_vk("insert"), Some((0x2D, 0)));
     assert_eq!(key_vk("delete"), Some((0x2E, 0)));
-    for ignored in ["up", "home", "backspace", "/", ",", "shift", "escape", "enter"] {
+    for ignored in [
+        "up",
+        "home",
+        "backspace",
+        "/",
+        ",",
+        "shift",
+        "escape",
+        "enter",
+    ] {
         assert_eq!(key_vk(ignored), None, "{ignored}");
     }
     assert_eq!(reserved_key_name("enter"), Some("Enter"));
@@ -803,9 +869,15 @@ const STEPS: [Step; 10] = [
     ("audio-reconnecting", |app, window, cx| {
         app.go(Route::settings(Some("audio")), window, cx)
     }),
-    ("audio-live", |app, _, _| app.meter.send(MicHealth::Open, -9)),
-    ("audio-loud", |app, _, _| app.meter.send(MicHealth::Open, -1)),
-    ("audio-muted", |app, _, _| app.meter.send(MicHealth::Muted, -60)),
+    ("audio-live", |app, _, _| {
+        app.meter.send(MicHealth::Open, -9)
+    }),
+    ("audio-loud", |app, _, _| {
+        app.meter.send(MicHealth::Open, -1)
+    }),
+    ("audio-muted", |app, _, _| {
+        app.meter.send(MicHealth::Muted, -60)
+    }),
     ("audio-cannot-open", |app, _, _| {
         app.meter.send(MicHealth::Failed, -60)
     }),

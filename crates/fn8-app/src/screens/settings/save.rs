@@ -104,17 +104,32 @@ pub fn test_key(role: KeyRole) -> TestKey {
 /// A new key of the recorder of `role` (`pickKey`): `Err` with `Same key` when another row
 /// uses it (the key is refused), else the notice of the row (`Game key` for a letter or a
 /// digit alone, except for push to talk) and the config gets the key.
-pub fn pick_key(role: KeyRole, chord: KeyChord, config: &Config) -> Result<Option<KeyNotice>, KeyNotice> {
+pub fn pick_key(
+    role: KeyRole,
+    chord: KeyChord,
+    config: &Config,
+) -> Result<Option<KeyNotice>, KeyNotice> {
     if let Some(other) = key_clash(role, chord, &KeySet::from_config(config)) {
         return Err(KeyNotice::new(
             MarkKind::Error,
             "Same key",
             Some(chord.label()),
-            &format!("{} already uses this key, so pick a different one.", key_name(other)),
+            &format!(
+                "{} already uses this key, so pick a different one.",
+                key_name(other)
+            ),
         ));
     }
-    let plain = role != KeyRole::Talk && chord.mods == 0 && !chord.is_mouse() && !is_function_key(chord.vk);
-    Ok(plain.then(|| KeyNotice::new(MarkKind::Warning, "Game key", Some(chord.label()), TIP_GAME_KEY)))
+    let plain =
+        role != KeyRole::Talk && chord.mods == 0 && !chord.is_mouse() && !is_function_key(chord.vk);
+    Ok(plain.then(|| {
+        KeyNotice::new(
+            MarkKind::Warning,
+            "Game key",
+            Some(chord.label()),
+            TIP_GAME_KEY,
+        )
+    }))
 }
 
 /// Write `chord` as the key of `role`.
@@ -153,7 +168,12 @@ pub fn test_notice(role: KeyRole, result: &HotkeyTestResult) -> KeyNotice {
         } else {
             TIP_WORKS
         };
-        KeyNotice::new(MarkKind::Ok, format!("{} works", result.key_name), None, tip)
+        KeyNotice::new(
+            MarkKind::Ok,
+            format!("{} works", result.key_name),
+            None,
+            tip,
+        )
     } else {
         KeyNotice {
             retry: true,
@@ -203,11 +223,15 @@ pub fn key_info(
         bar
     } else {
         let (program, _) = clash.filter(|(_, clash_role)| *clash_role == role)?;
-        InfoBar::new(SharedString::from(format!("{id}-clash")), MarkKind::Warning, "F8 clash")
-            .detail(program.clone())
-            .tip(format!(
-                "{program} is running and also uses F8, so change the key in one program."
-            ))
+        InfoBar::new(
+            SharedString::from(format!("{id}-clash")),
+            MarkKind::Warning,
+            "F8 clash",
+        )
+        .detail(program.clone())
+        .tip(format!(
+            "{program} is running and also uses F8, so change the key in one program."
+        ))
     };
     Some(div().my(px(size::SPACE_2)).child(bar).into_any_element())
 }
@@ -414,7 +438,10 @@ impl SaveSection {
         }
         cx.notify();
         let key = test_key(role);
-        let task = self.model.read(cx).call(cx, move |app| app.test_hotkey(key));
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.test_hotkey(key));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -456,19 +483,24 @@ impl SaveSection {
                             cx.notify();
                         });
                         model.update(cx, |m, cx| {
-                            m.update_config(|c| write_key(c, KeyRole::Long, KeyChord::default()), cx)
+                            m.update_config(
+                                |c| write_key(c, KeyRole::Long, KeyChord::default()),
+                                cx,
+                            )
                         });
                     });
                 control = control.child(off);
             }
             let this = cx.entity();
             let mut test = Button::new(
-                if role == KeyRole::Save { "save-test" } else { "long-test" },
+                if role == KeyRole::Save {
+                    "save-test"
+                } else {
+                    "long-test"
+                },
                 "Test",
             )
-            .disabled(
-                self.testing.is_some() || !status || (role == KeyRole::Long && !long_on),
-            )
+            .disabled(self.testing.is_some() || !status || (role == KeyRole::Long && !long_on))
             .on_click(move |_, window, cx| {
                 this.update(cx, |this, cx| this.test(role, window, cx));
             });
@@ -503,9 +535,8 @@ impl Section for SaveSection {
         cx: &mut Context<Self>,
     ) -> Self {
         let config = model.read(cx).config(cx).cloned().unwrap_or_default();
-        let save = cx.new(|cx| {
-            KeyRecorder::new("save-key", None, config.hotkey.save_chord(), window, cx)
-        });
+        let save =
+            cx.new(|cx| KeyRecorder::new("save-key", None, config.hotkey.save_chord(), window, cx));
         let long = cx.new(|cx| {
             KeyRecorder::new(
                 "long-key-recorder",
@@ -632,7 +663,9 @@ impl Render for SaveSection {
             .child(
                 Slider::new("volume", "Volume", volume).on_change(move |value, _, cx| {
                     let value = *value;
-                    model.update(cx, |m, cx| m.update_config(|c| c.confirm.volume = value, cx));
+                    model.update(cx, |m, cx| {
+                        m.update_config(|c| c.confirm.volume = value, cx)
+                    });
                 }),
             )
             .child(data("volume-value", volume.to_string()))

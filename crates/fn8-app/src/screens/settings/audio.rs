@@ -26,8 +26,7 @@ use gpui::{
 };
 
 use super::save::{
-    KeyNotice, TIP_LISTENING, key_info, pick_key, reserved_notice, test_key, test_notice,
-    write_key,
+    KeyNotice, TIP_LISTENING, key_info, pick_key, reserved_notice, test_key, test_notice, write_key,
 };
 use super::{Section, row};
 use crate::kit::key_recorder::{KeyRecorder, KeyRecorderEvent};
@@ -283,7 +282,10 @@ impl AudioSection {
         self.notice = None;
         cx.notify();
         let key = test_key(KeyRole::Talk);
-        let task = self.model.read(cx).call(cx, move |app| app.test_hotkey(key));
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.test_hotkey(key));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -351,9 +353,14 @@ impl AudioSection {
             TIP_TALK_MIC_OFF
         };
         let this = cx.entity();
-        let info = key_info(KeyRole::Talk, self.notice.as_ref(), None, move |window, cx| {
-            this.update(cx, |this, cx| this.test(window, cx));
-        });
+        let info = key_info(
+            KeyRole::Talk,
+            self.notice.as_ref(),
+            None,
+            move |window, cx| {
+                this.update(cx, |this, cx| this.test(window, cx));
+            },
+        );
         let mut rows = vec![row("push-to-talk", "Push to talk", tip, control, cx)];
         rows.extend(info);
         rows
@@ -450,7 +457,11 @@ impl Render for AudioSection {
         rows.push(row(
             "discord-voice",
             "Discord voice",
-            if game { TIP_DISCORD } else { TIP_DISCORD_SYSTEM },
+            if game {
+                TIP_DISCORD
+            } else {
+                TIP_DISCORD_SYSTEM
+            },
             Switch::new("discord-voice", "Discord voice", audio.discord_voice)
                 .disabled(!game)
                 .on_change(move |on, _, cx| {
