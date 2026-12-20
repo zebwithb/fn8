@@ -18,9 +18,9 @@ use fn8_view::logs::{
 };
 use fn8_view::update_check::{CheckState, check_button};
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{Section, row};
@@ -29,9 +29,9 @@ use crate::kit::update_bar::UpdateBar;
 use crate::kit::{
     Button, Help, Mark, MarkKind, Select, StyleExt as _, Switch, data, text, tip_view,
 };
-use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction};
+use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction, local_now};
 use crate::shell::AppView;
-use crate::theme::{font, theme};
+use crate::theme::{font, size, theme};
 
 /// The help of `Startup`.
 pub const TIP_STARTUP: &str = "fn8 starts in the tray with Windows and opens no window.";
@@ -58,15 +58,10 @@ pub const TITLE_EXPORT: &str = "Zip the logs to Downloads and copy the zip";
 /// The width of `Export` and `Exporting` (`.log-export`): the path does not move.
 pub const EXPORT_WIDTH: f32 = 96.0;
 
-/// The time now in ms since 1970 and the offset of the local time from UTC in minutes, for
-/// the times of the rows `Last F8`, `Last run` and the days of the voices.
-// CCR 3: the model gives the time of the PC with its offset (`fn8_ui::pc_facts::now_and_offset`,
-// which a screen may not name); until then the times show in UTC.
-pub(super) fn local_now() -> (i64, i32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64);
-    (now, 0)
+/// An info bar or the update bar between 2 rows of a section: 8 px above and below
+/// (`.settings-group > .infobar` of `components.css`). `id` is its debug selector.
+pub(super) fn spaced_bar(id: String, bar: impl IntoElement) -> Div {
+    div().debug_selector(|| id).my(px(size::SPACE_2)).child(bar)
 }
 
 /// The section App.
@@ -95,12 +90,7 @@ impl Section for AppSection {
             AppModel::observe(&model, PartKind::Update, cx, |_, cx| cx.notify()),
         ];
         let info = model.read(cx).call(cx, |app| app.app_info());
-        // CCR 8: the gate (`model::gate_failures`) also takes a call of the read methods of the
-        // model (`AppModel::log_folder`), which `GPUI-KIT.md` section 2 gives to the screens;
-        // until then the statement names its real call.
-        let folder = model.update(cx, |model, cx| {
-            (RealCall::LogFolder, model.log_folder(cx)).1
-        });
+        let folder = model.update(cx, |model, cx| model.log_folder(cx));
         cx.spawn(async move |this, cx| {
             let info = info.await;
             let folder = folder.await;
@@ -124,10 +114,12 @@ impl Section for AppSection {
         }
     }
 
-    fn shown(&mut self, shown: bool, _window: &mut Window, cx: &mut Context<Self>) {
+    fn shown(&mut self, _shown: bool, _window: &mut Window, cx: &mut Context<Self>) {
         // The info bar of a failed export goes away when the user opens a different section
-        // or a different screen (spec section 19.6 rule 3).
-        if !shown && self.exporter.view().failure.is_some() {
+        // or a different screen (spec section 19.6 rule 3), and at the return: an export that
+        // failed while another section showed leaves no bar (`Settings.svelte` lines 183 to
+        // 186 dismiss at each change of the section).
+        if self.exporter.view().failure.is_some() {
             self.exporter.dismiss();
             cx.notify();
         }
@@ -315,7 +307,14 @@ impl AppSection {
             .children(path)
             .child(open)
             .child(div().flex().flex_none().w(px(EXPORT_WIDTH)).child(export));
-        let mut rows = vec![row("logs", "Logs", LOGS_TIP, control, cx)];
+        let mut rows = vec![
+            div()
+                .flex()
+                .flex_col()
+                .debug_selector(|| "logs-row-box".into())
+                .child(row("logs", "Logs", LOGS_TIP, control, cx))
+                .into_any_element(),
+        ];
         if let Some(failure) = self.exporter.view().failure.clone() {
             let this = cx.entity();
             rows.push(
@@ -343,8 +342,8 @@ impl AppSection {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .mr(px(8.0))
+                    .gap(px(size::SPACE_1))
+                    .mr(px(size::SPACE_2))
                     .child(Mark::new("check-mark", MarkKind::Ok))
                     .child(text("check-word", "Up to date")),
             ),
@@ -352,8 +351,8 @@ impl AppSection {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .mr(px(8.0))
+                    .gap(px(size::SPACE_1))
+                    .mr(px(size::SPACE_2))
                     .child(Mark::new("check-mark", MarkKind::Warning))
                     .child(text("check-word", "Check failed"))
                     .child(Help::new("check-help", "Check failed", error.clone())),
@@ -518,29 +517,34 @@ impl Render for AppSection {
         ));
 
         let update = self.model.read(cx).update(cx).clone();
-        let install = self.model.clone();
-        let cancel = self.model.clone();
-        rows.push(
-            UpdateBar::new(
-                "update",
-                &update,
-                move |_, cx| {
-                    // A package in a local folder installs at once; the release on GitHub
-                    // downloads first (`installUpdate` of `app.svelte.ts`).
-                    let online = install
-                        .read(cx)
-                        .update(cx)
-                        .found
-                        .as_ref()
-                        .map(|found| found.package.is_none());
-                    if let Some(online) = online {
-                        install.update(cx, |model, cx| model.install(online, cx));
-                    }
-                },
-                move |_, cx| cancel.update(cx, |model, cx| model.cancel_install(cx)),
-            )
-            .into_any_element(),
-        );
+        if update.found.is_some() {
+            let install = self.model.clone();
+            let cancel = self.model.clone();
+            rows.push(
+                spaced_bar(
+                    "update-box".into(),
+                    UpdateBar::new(
+                        "update",
+                        &update,
+                        move |_, cx| {
+                            // A package in a local folder installs at once; the release on
+                            // GitHub downloads first (`installUpdate` of `app.svelte.ts`).
+                            let online = install
+                                .read(cx)
+                                .update(cx)
+                                .found
+                                .as_ref()
+                                .map(|found| found.package.is_none());
+                            if let Some(online) = online {
+                                install.update(cx, |model, cx| model.install(online, cx));
+                            }
+                        },
+                        move |_, cx| cancel.update(cx, |model, cx| model.cancel_install(cx)),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
         section.children(rows)
     }
 }
@@ -566,7 +570,8 @@ mod tests {
         cx.update(|cx| {
             crate::kit::init(cx);
             crate::shell::init(cx);
-            cx.set_reduce_motion(true);
+            // Motion on, as for the owner (`GPUI-SCREENS.md` section 5.6).
+            cx.set_reduce_motion(false);
         });
         // The mock backend of `quiet_app` (its default; a screen file names no item of `fn8_ui`
         // outside the list of the gate).
@@ -705,6 +710,56 @@ mod tests {
         assert_eq!(
             cx.update(|_, cx| section.read(cx).exporter.view().failure.clone()),
             None
+        );
+    }
+
+    /// Show or hide the section, as Settings does at a change of the section.
+    fn shown(section: &Entity<AppSection>, shown: bool, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            section.update(cx, |section, cx| Section::shown(section, shown, window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn an_export_that_fails_while_another_section_shows_leaves_no_bar_at_the_return(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, section, cx) = section(cx);
+        cx.update(|_, cx| section.update(cx, |section, _| assert!(section.exporter.start())));
+        shown(&section, false, cx);
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                section.exported(Err(LogExportError::DiskFull), cx);
+            });
+        });
+        shown(&section, true, cx);
+        assert_eq!(
+            cx.update(|_, cx| section.read(cx).exporter.view().failure.clone()),
+            None,
+            "no bar at the return (spec section 19.6 rule 3)"
+        );
+        assert!(!cx.update(|_, cx| section.read(cx).exporter.running()));
+    }
+
+    #[gpui::test]
+    fn the_bar_of_a_failed_export_has_8_px_above(cx: &mut TestAppContext) {
+        let (_, section, cx) = section(cx);
+        cx.update(|_, cx| {
+            section.update(cx, |section, cx| {
+                assert!(section.exporter.start());
+                section.exported(Err(LogExportError::NoAccess), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let row = cx.debug_bounds("logs-row-box").expect("the row Logs");
+        let bar = cx.debug_bounds("logs-failed-box").expect("the bar");
+        assert_eq!(
+            f32::from(bar.top() - row.bottom()),
+            size::SPACE_2,
+            "the gap between the row Logs and its bar"
         );
     }
 }

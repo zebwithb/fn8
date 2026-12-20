@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use fn8_app::model::AppModel;
+use fn8_app::model::{AppModel, local_now};
 use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_subtitles::{DownloadFailure, ModelState};
@@ -15,9 +15,12 @@ use fn8_types::ipc::{KeyPress, PressResult, Status};
 use fn8_ui::{
     AppEvent, Backend as _, FindingGroup, FindingLevel, MockBackend, PcCheck, PcFinding, UiEvent,
 };
-use fn8_view::logs::press_view;
-use fn8_view::pc_check::{LEVELS, TIP_FOUND, TIP_LAST_RUN, sort_findings};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use fn8_view::logs::{PressMark, press_time, press_view};
+use fn8_view::pc_check::{LEVELS, TIP_FOUND, TIP_LAST_RUN, count_findings, sort_findings};
+use gpui::{
+    AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, VisualTestContext,
+};
 
 use crate::common::{self, app_on, click, count_nodes, focused_name, keys, tree};
 
@@ -65,6 +68,16 @@ fn event(model: &Entity<AppModel>, event: UiEvent, cx: &mut VisualTestContext) {
 /// The labels of the nodes of `role` below the node `parent_role` named `parent`, in the order
 /// of the tree (`labels_in` of `tests/kit_shared.rs`).
 fn labels(cx: &mut VisualTestContext, parent_role: &str, parent: &str, role: &str) -> Vec<String> {
+    subtree(cx, parent_role, parent)
+        .into_iter()
+        .filter(|(node_role, _)| node_role == role)
+        .map(|(_, label)| label)
+        .collect()
+}
+
+/// The role and the name of each named node below the node `parent_role` named `parent`, in
+/// the order of the tree: its label, or the value of a text.
+fn subtree(cx: &mut VisualTestContext, parent_role: &str, parent: &str) -> Vec<(String, String)> {
     let tree: serde_json::Value = serde_json::from_str(&tree(cx)).expect("JSON");
     let all = &tree["nodes"];
     let start = all
@@ -80,10 +93,10 @@ fn labels(cx: &mut VisualTestContext, parent_role: &str, parent: &str, role: &st
     let mut stack: Vec<String> = start.into_iter().collect();
     while let Some(key) = stack.pop() {
         let node = &all[&key];
-        if node["aria"]["role"].as_str() == Some(role)
-            && let Some(label) = node["aria"]["label"].as_str()
-        {
-            out.push(label.to_owned());
+        let aria = &node["aria"];
+        if let Some(label) = aria["label"].as_str().or(aria["value"].as_str()) {
+            let role = aria["role"].as_str().unwrap_or_default();
+            out.push((role.to_owned(), label.to_owned()));
         }
         if let Some(children) = node["children"].as_array() {
             stack.extend(
@@ -95,6 +108,39 @@ fn labels(cx: &mut VisualTestContext, parent_role: &str, parent: &str, role: &st
         }
     }
     out
+}
+
+/// Press and release the left button on the element `selector`, then run `then` in the same
+/// update: a backend event or a change that comes while the call of the click runs.
+fn click_then(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    then: impl FnOnce(&mut gpui::Window, &mut gpui::App),
+) {
+    let position = common::center(cx, selector);
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }),
+            cx,
+        );
+        then(window, cx);
+    });
+    cx.run_until_parked();
 }
 
 /// The stored config of the mock.
@@ -297,6 +343,84 @@ fn after_remove_another_change_keeps_auto_subtitles_off(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn an_event_of_the_model_while_its_call_runs_stays(cx: &mut TestAppContext) {
+    for (selector, which) in [
+        ("model-download", fn8_app::model::ModelKind::Speech),
+        ("voice-model-download", fn8_app::model::ModelKind::Voice),
+    ] {
+        let mock = MockBackend::new();
+        mock.set_subtitle_model(SPEECH_NONE);
+        mock.set_voice_model(ModelState::None {
+            download_bytes: 36_555_423,
+            disk_bytes: 35_589_892,
+        });
+        let (_, model, _, cx) = open(cx, mock, "subtitles");
+        let failed = ModelState::Failed {
+            reason: DownloadFailure::Network,
+            download_bytes: 487_855_297,
+            disk_bytes: 671_220_638,
+        };
+        // The download fails at once: the backend sends `Failed` before the call gives its
+        // older state back (the mock gives `Ready`).
+        let event = match which {
+            fn8_app::model::ModelKind::Speech => UiEvent::SubtitleModel { model: failed },
+            fn8_app::model::ModelKind::Voice => UiEvent::VoiceModel { model: failed },
+        };
+        let m = model.clone();
+        click_then(cx, selector, move |_, cx| {
+            m.update(cx, |m, cx| m.handle_event(AppEvent::Ui(event), cx));
+        });
+        let models = cx.update(|_, cx| model.read(cx).models(cx));
+        let state = match which {
+            fn8_app::model::ModelKind::Speech => models.speech,
+            fn8_app::model::ModelKind::Voice => models.voice,
+        };
+        assert_eq!(state, Some(failed), "{selector}: the newer event stays");
+        let shown = tree(cx);
+        assert!(shown.contains("\"Download failed\""), "{selector}");
+        assert!(shown.contains("\"Retry\""), "{selector}");
+    }
+}
+
+/// `Remove` while a write of `Auto subtitles` is in flight: the order of the 2 background
+/// jobs changes with the seed, so the test runs many seeds.
+#[gpui::test(iterations = 24)]
+fn remove_during_a_write_in_flight_keeps_auto_subtitles_off(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = open(cx, MockBackend::new(), "subtitles");
+    let m = model.clone();
+    click_then(cx, "model-remove", move |_, cx| {
+        m.update(cx, |m, cx| m.update_config(|c| c.subtitles.auto = true, cx));
+    });
+    wait(cx, 100);
+    assert!(
+        matches!(
+            cx.update(|_, cx| model.read(cx).models(cx).speech),
+            Some(ModelState::None { .. })
+        ),
+        "removed"
+    );
+    assert!(!stored(&mock).subtitles.auto, "the stored config");
+    assert!(!auto_shown(&model, cx), "the shown config");
+}
+
+#[gpui::test]
+fn the_bar_of_a_failed_download_has_8_px_above_and_below(cx: &mut TestAppContext) {
+    let mock = MockBackend::new();
+    mock.set_subtitle_model(ModelState::Failed {
+        reason: DownloadFailure::Network,
+        download_bytes: 487_855_297,
+        disk_bytes: 671_220_638,
+    });
+    let (_, _, _, cx) = open(cx, mock, "subtitles");
+    cx.run_until_parked();
+    let row = cx.debug_bounds("model-row-box").expect("the row");
+    let bar = cx.debug_bounds("model-failed-box").expect("the bar");
+    let block = cx.debug_bounds("model-block").expect("the row and its bar");
+    assert_eq!(f32::from(bar.top() - row.bottom()), 8.0, "above");
+    assert_eq!(f32::from(block.bottom() - bar.bottom()), 8.0, "below");
+}
+
+#[gpui::test]
 fn the_voice_model_downloads_and_removes_with_no_undo(cx: &mut TestAppContext) {
     let (_, model, _, cx) = open(cx, MockBackend::new(), "subtitles");
     assert!(tree(cx).contains("\"35.6 MB\""), "the size on the disk");
@@ -363,6 +487,19 @@ fn the_list_is_1_tab_stop_with_up_down_and_del(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex", "Sam"]), "subtitles");
     click(cx, "voice-0");
     assert_eq!(focused_name(cx).as_deref(), Some("Alex, 0 clips"));
+    // Tab leaves the list: no cross is a Tab stop (`VoicesSection.svelte` line 175).
+    keys(cx, "tab");
+    let after = focused_name(cx).unwrap_or_default();
+    assert!(
+        !after.starts_with("Remove ") && !after.ends_with(" clips"),
+        "Tab leaves the list, not to {after}"
+    );
+    keys(cx, "shift-tab");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Alex, 0 clips"),
+        "Shift+Tab comes back to the active row"
+    );
     keys(cx, "down");
     assert_eq!(focused_name(cx).as_deref(), Some("Mira, 0 clips"));
     keys(cx, "up up");
@@ -377,6 +514,46 @@ fn the_list_is_1_tab_stop_with_up_down_and_del(cx: &mut TestAppContext) {
         Some(("Voice removed".into(), Some("Alex".into())))
     );
     assert_eq!(mock.voices().list().len(), 2);
+    // Del on the last row: the new last row takes the focus.
+    keys(cx, "down");
+    assert_eq!(focused_name(cx).as_deref(), Some("Sam, 0 clips"));
+    keys(cx, "delete");
+    assert_eq!(
+        snack(&model, cx),
+        Some(("Voice removed".into(), Some("Sam".into())))
+    );
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Mira, 0 clips"),
+        "the focus stays in the list"
+    );
+}
+
+#[gpui::test]
+fn del_removes_the_voice_of_the_row_whose_cross_has_the_focus(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex", "Sam"]), "subtitles");
+    click(cx, "voice-0");
+    // The cross of row 1 (Mira): the row of its place then shows Sam, and the cross keeps
+    // the focus.
+    click(cx, "voice-1-remove");
+    assert_eq!(
+        snack(&model, cx),
+        Some(("Voice removed".into(), Some("Mira".into())))
+    );
+    assert_eq!(focused_name(cx).as_deref(), Some("Remove Sam"));
+    keys(cx, "delete");
+    assert_eq!(
+        snack(&model, cx),
+        Some(("Voice removed".into(), Some("Sam".into()))),
+        "the voice of the row with the focus, not the row of the last click"
+    );
+    let names: Vec<String> = mock.voices().list().into_iter().map(|v| v.name).collect();
+    assert_eq!(names, ["Alex"]);
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Alex, 0 clips"),
+        "the focus stays in the list"
+    );
 }
 
 #[gpui::test]
@@ -448,7 +625,13 @@ fn the_first_run_shows_checking_and_running(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_findings_show_the_worst_first_with_the_words_of_the_levels(cx: &mut TestAppContext) {
     let (_, model, _, cx) = open(cx, MockBackend::new(), "pc-check");
-    let check = three_levels();
+    let mut check = three_levels();
+    check.findings.push(finding(
+        "power_plan",
+        FindingLevel::Info,
+        "Power plan",
+        "Balanced",
+    ));
     event(
         &model,
         UiEvent::PcCheck {
@@ -463,19 +646,34 @@ fn the_findings_show_the_worst_first_with_the_words_of_the_levels(cx: &mut TestA
     let items = labels(cx, "List", "Findings", "ListItem");
     assert_eq!(items, sorted, "the order of fn8_view::pc_check");
     assert_eq!(items[0], "Save key taken by another program");
-    // The marks of the list and the cells are named by the words of the levels.
-    let marks = labels(cx, "Group", "PC check", "Image");
-    for level in LEVELS {
-        assert!(marks.iter().any(|m| m == level.word), "{}", level.word);
+    // Each level cell: its mark (named by the word), its count and its word.
+    let counts = count_findings(&check.findings);
+    let mut cells = Vec::new();
+    for (level, count) in LEVELS.iter().zip(counts) {
+        if count > 0 {
+            cells.push(level.word.to_owned());
+        }
+        cells.push(count.to_string());
+        cells.push(level.word.to_owned());
     }
+    let shown: Vec<String> = subtree(cx, "Group", "Findings by level")
+        .into_iter()
+        .skip(1)
+        .map(|(_, label)| label)
+        .collect();
+    assert_eq!(shown, cells, "the cells of the levels");
+    assert!(counts.contains(&2), "a level with 2 findings");
     let shown = tree(cx);
-    assert!(shown.contains("\"Findings by level\""));
     assert!(shown.contains("\"Run\""));
     // A long name shows its first 21 characters and `…`.
     assert!(shown.contains("\"Save key taken by ano…\""));
-    assert!(shown.contains("\"Change key\"") || shown.contains("\"Change save key\""));
+    assert_eq!(count_nodes(cx, "Button", Some("Change save key")), 1);
     assert!(shown.contains("\"Open Windows settings\""));
     assert!(shown.contains("Fix Xbox Game Bar."));
+    // `Last run` in the local time.
+    let (now, offset) = local_now();
+    let at = serde_json::to_string(&press_time(check.at_ms, now, offset)).expect("JSON");
+    assert!(shown.contains(&at), "the time {at}");
 }
 
 #[gpui::test]
@@ -514,6 +712,28 @@ fn run_and_open_go_through_the_gate(cx: &mut TestAppContext) {
     assert_eq!(
         snack(&model, cx),
         Some(("Not in demo".into(), Some("Open".into())))
+    );
+}
+
+#[gpui::test]
+fn the_demo_shows_the_sample_check_and_run_shows_not_in_demo(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = common::app(cx, Route::settings(Some("pc-check")), true);
+    let sample = fn8_ui::pc_check::sample_pc_check();
+    assert!(!sample.findings.is_empty());
+    let (now, offset) = local_now();
+    let shown = tree(cx);
+    let at = serde_json::to_string(&press_time(sample.at_ms, now, offset)).expect("JSON");
+    assert!(shown.contains(&at), "Last run {at}");
+    assert!(shown.contains("\"Run\""));
+    assert!(!shown.contains("\"Checking\""));
+    assert_eq!(
+        labels(cx, "List", "Findings", "ListItem").len(),
+        sample.findings.len()
+    );
+    click(cx, "pc-run");
+    assert_eq!(
+        snack(&model, cx),
+        Some(("Not in demo".into(), Some("PC check".into())))
     );
 }
 
@@ -571,6 +791,40 @@ fn status_with(result: Option<PressResult>) -> Status {
     status
 }
 
+/// The texts of the row `Last F8` in the tree: the labels after its help glyph, up to the
+/// name of the next row.
+fn press_texts(cx: &mut VisualTestContext) -> Vec<String> {
+    subtree(cx, "Group", "App")
+        .into_iter()
+        .map(|(_, label)| label)
+        .skip_while(|label| label != "Help: Last F8")
+        .skip(1)
+        .take_while(|label| label != "Logs")
+        .collect()
+}
+
+/// The texts that `press_view` gives for `status` now, in the local time, and the tip.
+fn press_expected(status: Option<&Status>) -> (Vec<String>, String) {
+    let (now, offset) = local_now();
+    let press = press_view(status, now, offset);
+    let mark = press.mark.map(|mark| {
+        match mark {
+            PressMark::Ok => "OK",
+            PressMark::Fail => "Failed",
+            PressMark::Wait => "Waiting",
+            PressMark::Info => "Info",
+        }
+        .to_owned()
+    });
+    let texts = mark
+        .into_iter()
+        .chain(press.word.map(str::to_owned))
+        .chain(press.data)
+        .chain(press.time)
+        .collect();
+    (texts, press.tip)
+}
+
 #[gpui::test]
 fn last_f8_shows_each_text_of_fn8_view(cx: &mut TestAppContext) {
     let (_, model, _, cx) = open(cx, MockBackend::new(), "app");
@@ -598,18 +852,15 @@ fn last_f8_shows_each_text_of_fn8_view(cx: &mut TestAppContext) {
             },
             cx,
         );
-        let press = press_view(Some(&status), 1_765_000_000_000, 0);
-        let shown = tree(cx);
-        let word = press.word.expect("a word");
-        assert!(shown.contains(&format!("\"{word}\"")), "{result:?}: {word}");
-        assert!(shown.contains(&press.tip), "{result:?}: the tip");
-        assert!(shown.contains("\"Help: Last F8\""));
+        let (expected, tip) = press_expected(Some(&status));
+        assert_eq!(press_texts(cx), expected, "{result:?}");
+        assert!(tree(cx).contains(&tip), "{result:?}: the tip");
     }
     event(&model, UiEvent::Status { status: None }, cx);
-    let press = press_view(None, 0, 0);
-    let shown = tree(cx);
-    assert!(shown.contains("\"Not running\""));
-    assert!(shown.contains(&press.tip));
+    let (expected, tip) = press_expected(None);
+    assert!(expected.contains(&"Not running".to_owned()));
+    assert_eq!(press_texts(cx), expected);
+    assert!(tree(cx).contains(&tip));
 }
 
 #[gpui::test]
@@ -767,7 +1018,11 @@ fn shots() -> Vec<Shot> {
                 done_bytes: 212_000_000,
                 total_bytes: 602_000_000,
             }),
-            voice: Some(failed(DownloadFailure::Network)),
+            voice: Some(ModelState::Failed {
+                reason: DownloadFailure::Network,
+                download_bytes: 36_555_423,
+                disk_bytes: 35_589_892,
+            }),
             voices: &["Mira", "Alex", "Sam"],
             ..shot("subtitles-download", "subtitles")
         },

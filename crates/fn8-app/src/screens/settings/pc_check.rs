@@ -19,11 +19,11 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 
-use super::app::local_now;
+use super::app::spaced_bar;
 use super::{Section, row};
 use crate::kit::findings::Findings;
 use crate::kit::{Button, Help, Icon, InfoBar, Mark, MarkKind, data, text, tip_view};
-use crate::model::{AppModel, PartKind, RealCall};
+use crate::model::{AppModel, PartKind, RealCall, local_now};
 use crate::shell::{AppView, Route};
 use crate::theme::{size, theme};
 
@@ -251,12 +251,17 @@ impl Render for PcCheckSection {
             .child(div().flex().w(px(RUN_WIDTH)).child(button));
 
         let m = self.model.clone();
+        // `Retry` calls the run as `Settings.svelte` does (`runPcCheck`, not the guard of
+        // `Run`): `AppModel::run_pc_check` runs nothing while a run runs.
         let failed = pc.error.clone().map(|error| {
-            InfoBar::new("pc-failed", MarkKind::Error, "PC check failed")
-                .tip(error)
-                .action(Button::new("pc-retry", "Retry").on_click(move |_, _, cx| {
-                    m.update(cx, |model, cx| model.run_pc_check(cx));
-                }))
+            spaced_bar(
+                "pc-failed-box".into(),
+                InfoBar::new("pc-failed", MarkKind::Error, "PC check failed")
+                    .tip(error)
+                    .action(Button::new("pc-retry", "Retry").on_click(move |_, _, cx| {
+                        m.update(cx, |model, cx| model.run_pc_check(cx));
+                    })),
+            )
         });
 
         let list = match pc.check.as_ref() {

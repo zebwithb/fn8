@@ -13,16 +13,16 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use fn8_subtitles::{DownloadFailure, ModelState, REMOVE_UNDO, VoiceInfo};
-use fn8_ui::{AppEvent, AppState, UiEvent};
+use fn8_ui::{AppResult, AppState};
 use fn8_view::format::{date_text, day_label, gb};
 use fn8_view::subtitles::{download_percent, failed_tip};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::app::local_now;
+use super::app::spaced_bar;
 use super::{Section, row};
 use crate::icons::IconName;
 use crate::kit::bars::ProgressBar;
@@ -30,7 +30,7 @@ use crate::kit::{
     self, Button, Help, Icon, IconButton, InfoBar, Look, Mark, MarkKind, MenuButton, MenuItem,
     StyleExt as _, Switch, data, text,
 };
-use crate::model::{AppModel, PartKind, Snack, SnackAction};
+use crate::model::{AppModel, ModelKind, PartKind, Snack, SnackAction, local_now};
 use crate::shell::AppView;
 use crate::theme::{font, size, theme};
 
@@ -91,15 +91,6 @@ fn whole_mb(bytes: u64) -> u64 {
     (bytes + 500_000) / 1_000_000
 }
 
-/// The 2 models of the section.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Which {
-    /// The speech model: the row `Model`.
-    Speech,
-    /// The voice model: the row `Voice model`.
-    Voice,
-}
-
 /// The section Subtitles.
 pub struct SubtitlesSection {
     model: Entity<AppModel>,
@@ -149,13 +140,13 @@ impl Section for SubtitlesSection {
         cx: &mut Context<Self>,
     ) -> bool {
         // Ctrl+Z after `Remove` (`onUndoKey` of `Settings.svelte`): not while a text input
-        // has the focus, and only after a `Remove`.
+        // has the focus, and only within 8 s of a `Remove`. After the 8 s the key is free.
         let keystroke = &event.keystroke;
         let ctrl_z = keystroke.modifiers.control
             && !keystroke.modifiers.alt
             && !keystroke.modifiers.shift
             && keystroke.key.eq_ignore_ascii_case("z");
-        if !ctrl_z || typing || self.removed_at.is_none() {
+        if !ctrl_z || typing || !self.undo_open(cx) {
             return false;
         }
         self.undo_remove_model(cx);
@@ -164,34 +155,45 @@ impl Section for SubtitlesSection {
 }
 
 impl SubtitlesSection {
-    /// The state of `which` is `state`: the part `Models` of the model.
-    fn set_state(&self, which: Which, state: ModelState, cx: &mut Context<Self>) {
-        // CCR 1: the model gets a setter of the part `Models` (`AppModel::set_models`); until
-        // then the section gives it the event that the backend sends for the same change.
-        let event = match which {
-            Which::Speech => UiEvent::SubtitleModel { model: state },
-            Which::Voice => UiEvent::VoiceModel { model: state },
+    /// The 8 s of `Undo` after `Remove` of the speech model run. After them `removed_at` is
+    /// cleared: `Undo` restores nothing, and Ctrl+Z is free again.
+    fn undo_open(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.removed_at else {
+            return false;
         };
-        self.model
-            .update(cx, |model, cx| model.handle_event(AppEvent::Ui(event), cx));
+        let now = cx.background_executor().now();
+        if now.saturating_duration_since(at) > REMOVE_UNDO {
+            self.removed_at = None;
+            return false;
+        }
+        true
     }
 
-    /// Run `job` for `which`, then show the state that the backend has (the event of the
-    /// backend follows with the same state). A failure shows `Failed` (`modelAction`).
+    /// Run the call `job` of the model `which` through [`AppModel::model_action`]: the model
+    /// takes the state that the call gives back, unless a newer backend event of that model
+    /// came. The task gives the error of the call.
     fn model_action(
         &self,
-        which: Which,
-        job: impl FnOnce(&AppState) -> Result<ModelState, String> + Send + 'static,
+        which: ModelKind,
+        job: impl FnOnce(&AppState) -> AppResult<ModelState> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<AppResult<()>> {
+        self.model
+            .update(cx, |model, cx| model.model_action(which, cx, job))
+    }
+
+    /// [`Self::model_action`]; a failure shows `Failed` (`modelAction` of `Settings.svelte`).
+    fn run_model_action(
+        &self,
+        which: ModelKind,
+        job: impl FnOnce(&AppState) -> AppResult<ModelState> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let task = self.model.read(cx).call(cx, job);
+        let task = self.model_action(which, job, cx);
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| match result {
-                Ok(state) => this.set_state(which, state, cx),
-                Err(error) => this.failed(&error, cx),
-            })
-            .ok();
+            if let Err(error) = task.await {
+                this.update(cx, |this, cx| this.failed(&error, cx)).ok();
+            }
         })
         .detach();
     }
@@ -205,13 +207,13 @@ impl SubtitlesSection {
     }
 
     /// `Download` and `Retry` of a model.
-    fn download(&self, which: Which, cx: &mut Context<Self>) {
-        self.model_action(
+    fn download(&self, which: ModelKind, cx: &mut Context<Self>) {
+        self.run_model_action(
             which,
             move |app| {
                 Ok(match which {
-                    Which::Speech => app.download_subtitle_model(),
-                    Which::Voice => app.download_voice_model(),
+                    ModelKind::Speech => app.download_subtitle_model(),
+                    ModelKind::Voice => app.download_voice_model(),
                 })
             },
             cx,
@@ -219,16 +221,16 @@ impl SubtitlesSection {
     }
 
     /// `Cancel` of a download: the `.part` files go away.
-    fn cancel(&self, which: Which, cx: &mut Context<Self>) {
-        self.model_action(
+    fn cancel(&self, which: ModelKind, cx: &mut Context<Self>) {
+        self.run_model_action(
             which,
             move |app| {
                 Ok(match which {
-                    Which::Speech => {
+                    ModelKind::Speech => {
                         app.cancel_subtitle_model_download();
                         app.subtitle_model()
                     }
-                    Which::Voice => {
+                    ModelKind::Voice => {
                         app.cancel_voice_model_download();
                         app.voice_model()
                     }
@@ -240,21 +242,27 @@ impl SubtitlesSection {
 
     /// `Remove` of the voice model: no `Undo` (`VoicesSection.svelte` line 121).
     fn remove_voice_model(&self, cx: &mut Context<Self>) {
-        self.model_action(Which::Voice, |app| app.remove_voice_model(), cx);
+        self.run_model_action(ModelKind::Voice, |app| app.remove_voice_model(), cx);
     }
 
     /// `Remove` of the speech model: `Auto subtitles` goes off (the backend writes the config,
     /// so the section reads it again), and the snackbar `Model removed` has `Undo` for 8 s.
     fn remove_model(&mut self, cx: &mut Context<Self>) {
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, |app| app.remove_subtitle_model());
+        // The backend reads, changes and writes the config file: the newest config of the
+        // window goes to the file first, so a write in flight cannot put `auto` back later.
+        let flush = self.model.read(cx).config_flush();
+        let task = self.model_action(
+            ModelKind::Speech,
+            move |app| {
+                flush.flush(app);
+                app.remove_subtitle_model()
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(state) => {
-                    this.set_state(Which::Speech, state, cx);
+                Ok(()) => {
                     this.model.update(cx, |model, cx| model.reload_config(cx));
                     this.removed_at = Some(cx.background_executor().now());
                     let section = cx.entity().downgrade();
@@ -262,7 +270,11 @@ impl SubtitlesSection {
                         "Undo",
                         Rc::new(move |_, cx: &mut App| {
                             section
-                                .update(cx, |section, cx| section.undo_remove_model(cx))
+                                .update(cx, |section, cx| {
+                                    if section.undo_open(cx) {
+                                        section.undo_remove_model(cx);
+                                    }
+                                })
                                 .ok();
                         }),
                     );
@@ -280,28 +292,23 @@ impl SubtitlesSection {
         .detach();
     }
 
-    /// `Undo` of `Remove` within 8 s: the model comes back, and `Auto subtitles` too when
-    /// `Remove` turned it off (the backend writes the config).
+    /// `Undo` of `Remove` within 8 s ([`Self::undo_open`]): the model comes back, and `Auto
+    /// subtitles` too when `Remove` turned it off (the backend writes the config).
     fn undo_remove_model(&mut self, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let Some(at) = self.removed_at else {
-            return;
-        };
-        if now.saturating_duration_since(at) > REMOVE_UNDO {
-            return;
-        }
         self.removed_at = None;
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, |app| app.undo_remove_subtitle_model());
+        let flush = self.model.read(cx).config_flush();
+        let task = self.model_action(
+            ModelKind::Speech,
+            move |app| {
+                flush.flush(app);
+                app.undo_remove_subtitle_model()
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(state) => {
-                    this.set_state(Which::Speech, state, cx);
-                    this.model.update(cx, |model, cx| model.reload_config(cx));
-                }
+                Ok(()) => this.model.update(cx, |model, cx| model.reload_config(cx)),
                 Err(error) => tracing::warn!("{error}"),
             })
             .ok();
@@ -334,13 +341,13 @@ impl SubtitlesSection {
 
     /// The cross of a voice and Del in the list: the snackbar `Voice removed` with the name and
     /// `Undo` for 8 s (spec section 22.13).
-    fn remove_voice(&mut self, voice: &VoiceInfo, cx: &mut Context<Self>) {
+    fn remove_voice(&mut self, voice: &VoiceInfo, window: &mut Window, cx: &mut Context<Self>) {
         let id = voice.id.clone();
         let name = voice.name.clone();
         let task = self.model.read(cx).call(cx, move |app| {
             app.remove_voice(id).map(|_| app.list_voices())
         });
-        self.voices_changed(task, "Voice removed", Some(name), cx);
+        self.voices_changed(task, "Voice removed", Some(name), window, cx);
     }
 
     /// `Remove all`: each voice, also the voice of the owner. The snackbar `Voices removed` has
@@ -370,13 +377,14 @@ impl SubtitlesSection {
         task: gpui::Task<Result<Vec<VoiceInfo>, String>>,
         text: &'static str,
         detail: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| match result {
+            this.update_in(cx, |this, window, cx| match result {
                 Ok(voices) => {
-                    this.set_voices(voices, cx);
+                    this.set_voices_in_focus(voices, window, cx);
                     this.undo_snack(text, detail.unwrap_or_default(), cx);
                 }
                 Err(error) => this.failed(&error, cx),
@@ -384,6 +392,29 @@ impl SubtitlesSection {
             .ok();
         })
         .detach();
+    }
+
+    /// [`Self::set_voices`] after a remove. When the focus was in a row that is gone (the last
+    /// row), the new last row takes it: the focus stays in the list. A reply that comes while
+    /// the focus is elsewhere (another section, another screen) moves no focus.
+    fn set_voices_in_focus(
+        &mut self,
+        voices: Vec<VoiceInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self
+            .rows
+            .iter()
+            .position(|row| row.contains_focused(window, cx));
+        self.set_voices(voices, cx);
+        if let Some(index) = focused
+            && index >= self.rows.len()
+            && let Some(last) = self.rows.last()
+        {
+            self.active = self.rows.len() - 1;
+            window.focus(last, cx);
+        }
     }
 
     /// The snackbar of a removed voice: `Undo` (Ctrl+Z is its hint) for 8 s.
@@ -422,19 +453,27 @@ impl SubtitlesSection {
         .detach();
     }
 
-    /// Up and Down move in the list, Del removes the voice of the row (spec section 22.10
-    /// rule 6).
+    /// Up and Down move in the list, Del removes the voice of the row with the focus (spec
+    /// section 22.10 rule 6). The row with the focus is the active one, also when its cross
+    /// has the focus after a click on it.
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.voices.len();
         if count == 0 {
             return;
+        }
+        if let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| row.contains_focused(window, cx))
+        {
+            self.active = index;
         }
         match kit::key(event) {
             Some("down") => self.active = (self.active + 1).min(count - 1),
             Some("up") => self.active = self.active.saturating_sub(1),
             Some("delete") => {
                 let voice = self.voices[self.active.min(count - 1)].clone();
-                self.remove_voice(&voice, cx);
+                self.remove_voice(&voice, window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -446,29 +485,29 @@ impl SubtitlesSection {
     }
 
     /// The row of a model: `Model` or `Voice model` (spec sections 18.11 and 22.10).
-    fn model_row(&self, which: Which, state: ModelState, cx: &mut Context<Self>) -> AnyElement {
+    fn model_row(&self, which: ModelKind, state: ModelState, cx: &mut Context<Self>) -> AnyElement {
         let (id, name, ready_tip) = match which {
-            Which::Speech => ("model", "Model", TIP_MODEL_READY),
-            Which::Voice => ("voice-model", "Voice model", TIP_VOICE_MODEL_READY),
+            ModelKind::Speech => ("model", "Model", TIP_MODEL_READY),
+            ModelKind::Voice => ("voice-model", "Voice model", TIP_VOICE_MODEL_READY),
         };
         let size = |bytes: u64| match which {
-            Which::Speech => format!("{} GB", gb(bytes)),
-            Which::Voice => format!("{} MB", tenth_mb(bytes)),
+            ModelKind::Speech => format!("{} GB", gb(bytes)),
+            ModelKind::Voice => format!("{} MB", tenth_mb(bytes)),
         };
         let mb = |bytes: u64| match which {
-            Which::Speech => whole_mb(bytes).to_string(),
-            Which::Voice => tenth_mb(bytes),
+            ModelKind::Speech => whole_mb(bytes).to_string(),
+            ModelKind::Voice => tenth_mb(bytes),
         };
         let tip = match state {
             ModelState::Ready { .. } => ready_tip.to_owned(),
             ModelState::Downloading { total_bytes, .. } => match which {
-                Which::Speech => tip_model(total_bytes),
-                Which::Voice => tip_voice_model(total_bytes),
+                ModelKind::Speech => tip_model(total_bytes),
+                ModelKind::Voice => tip_voice_model(total_bytes),
             },
             ModelState::None { download_bytes, .. } | ModelState::Failed { download_bytes, .. } => {
                 match which {
-                    Which::Speech => tip_model(download_bytes),
-                    Which::Voice => tip_voice_model(download_bytes),
+                    ModelKind::Speech => tip_model(download_bytes),
+                    ModelKind::Voice => tip_voice_model(download_bytes),
                 }
             }
         };
@@ -503,8 +542,8 @@ impl SubtitlesSection {
                 .child(
                     Button::new(format!("{id}-remove"), "Remove").on_click(move |_, _, cx| {
                         this.update(cx, |section, cx| match which {
-                            Which::Speech => section.remove_model(cx),
-                            Which::Voice => section.remove_voice_model(cx),
+                            ModelKind::Speech => section.remove_model(cx),
+                            ModelKind::Voice => section.remove_voice_model(cx),
                         });
                     }),
                 ),
@@ -526,15 +565,23 @@ impl SubtitlesSection {
             return row;
         };
         let tip = match which {
-            Which::Speech => tip_model_failed(reason, disk_bytes),
-            Which::Voice => failed_tip(reason).to_owned(),
+            ModelKind::Speech => tip_model_failed(reason, disk_bytes),
+            ModelKind::Voice => failed_tip(reason).to_owned(),
         };
         let this = cx.entity();
         div()
             .flex()
             .flex_col()
-            .child(row)
+            .debug_selector(|| format!("{id}-block"))
             .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .debug_selector(|| format!("{id}-row-box"))
+                    .child(row),
+            )
+            .child(spaced_bar(
+                format!("{id}-failed-box"),
                 InfoBar::new(format!("{id}-failed"), MarkKind::Error, "Download failed")
                     .tip(tip)
                     .action(Button::new(format!("{id}-retry"), "Retry").on_click(
@@ -542,7 +589,7 @@ impl SubtitlesSection {
                             this.update(cx, |section, cx| section.download(which, cx));
                         },
                     )),
-            )
+            ))
             .into_any_element()
     }
 
@@ -602,7 +649,11 @@ impl SubtitlesSection {
                 .child(text("voices-empty", "No voices"))
                 .into_any_element();
         }
-        if let Some(index) = self.rows.iter().position(|row| row.is_focused(window)) {
+        if let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| row.contains_focused(window, cx))
+        {
             self.active = index;
         }
         let (now, offset) = local_now();
@@ -663,8 +714,13 @@ impl SubtitlesSection {
                     IconButton::new(format!("{id}-remove"), IconName::Cross, remove_name.clone())
                         .quiet()
                         .title(remove_name)
-                        .on_click(move |_, _, cx| {
-                            this.update(cx, |section, cx| section.remove_voice(&removed, cx));
+                        // `tabindex="-1"` (`VoicesSection.svelte` line 175): the list is 1 Tab
+                        // stop.
+                        .tab_stop(false)
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |section, cx| {
+                                section.remove_voice(&removed, window, cx);
+                            });
                         }),
                 )
                 .children(kit::focus_ring(&focus, 0.0, Look::Rest, window, cx))
@@ -710,10 +766,10 @@ impl Render for SubtitlesSection {
             cx,
         ));
         if let Some(speech) = models.speech {
-            rows.push(self.model_row(Which::Speech, speech, cx));
+            rows.push(self.model_row(ModelKind::Speech, speech, cx));
         }
         if let Some(voice) = models.voice {
-            rows.push(self.model_row(Which::Voice, voice, cx));
+            rows.push(self.model_row(ModelKind::Voice, voice, cx));
         }
 
         let m = self.model.clone();
@@ -737,5 +793,87 @@ impl Render for SubtitlesSection {
         rows.push(self.voices_head(cx).into_any_element());
         rows.push(self.voices_list(window, cx));
         section.children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Ctrl+Z after the 8 s of `Undo`: the key is free again (`Section::key` gives `false`).
+
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use gpui::{AppContext as _, Keystroke, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::model::{Startup, quiet_app};
+    use crate::screens::settings::SettingsView;
+    use crate::shell::{Route, ScreenId};
+
+    fn section(cx: &mut TestAppContext) -> (Entity<SubtitlesSection>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::kit::init(cx);
+            crate::shell::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let model =
+            cx.new(|cx| AppModel::new(quiet_app(Arc::new(Default::default())), Startup::Quiet, cx));
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            AppView::new(model, Route::settings(Some("subtitles")), false, window, cx)
+        });
+        cx.run_until_parked();
+        let section = cx.update(|_, cx| {
+            view.read(cx)
+                .screen_view(ScreenId::Settings)
+                .cloned()
+                .and_then(|view| view.downcast::<SettingsView>().ok())
+                .and_then(|settings| settings.read(cx).section_of("Subtitles").cloned())
+                .and_then(|view| view.downcast::<SubtitlesSection>().ok())
+                .expect("the section Subtitles")
+        });
+        (section, cx)
+    }
+
+    /// Give the section Ctrl+Z: `true` when it took the key.
+    fn ctrl_z(section: &Entity<SubtitlesSection>, cx: &mut VisualTestContext) -> bool {
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("ctrl-z").expect("a key"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let taken = cx.update(|window, cx| {
+            section.update(cx, |section, cx| {
+                Section::key(section, &event, false, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        taken
+    }
+
+    #[gpui::test]
+    fn after_the_8_s_of_undo_ctrl_z_is_free_again(cx: &mut TestAppContext) {
+        let (section, cx) = section(cx);
+        cx.update(|_, cx| section.update(cx, |section, cx| section.remove_model(cx)));
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| section.read(cx).removed_at.is_some()),
+            "Remove ended"
+        );
+        cx.executor().advance_clock(Duration::from_millis(8_100));
+        cx.run_until_parked();
+        assert!(!ctrl_z(&section, cx), "the key goes on");
+        assert!(cx.update(|_, cx| section.read(cx).removed_at.is_none()));
+        assert!(!ctrl_z(&section, cx), "also the next time");
+    }
+
+    #[gpui::test]
+    fn within_the_8_s_ctrl_z_is_taken_once(cx: &mut TestAppContext) {
+        let (section, cx) = section(cx);
+        cx.update(|_, cx| section.update(cx, |section, cx| section.remove_model(cx)));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(7_000));
+        cx.run_until_parked();
+        assert!(ctrl_z(&section, cx), "Undo");
+        assert!(!ctrl_z(&section, cx), "nothing more to undo");
     }
 }
