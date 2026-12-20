@@ -1620,13 +1620,16 @@ impl Render for PlayheadView {
                         );
                     },
                 )
+                // `.playhead`: a line of 2 px and a square of 10 px, each with an outline of
+                // 1 px outside it (`outline` of CSS); a GPUI border is inside the box, so each
+                // box is 2 px larger than its fill.
                 .child(
                     div()
                         .absolute()
-                        .top(px(4.0))
+                        .top(px(3.0))
                         .bottom_0()
-                        .left(px(4.0))
-                        .w(px(2.0))
+                        .left(px(3.0))
+                        .w(px(4.0))
                         .border_1()
                         .border_color(c.on_handle)
                         .bg(c.handle),
@@ -1634,9 +1637,9 @@ impl Render for PlayheadView {
                 .child(
                     div()
                         .absolute()
-                        .top_0()
-                        .left(px(0.0))
-                        .size(px(10.0))
+                        .top(px(-1.0))
+                        .left(px(-1.0))
+                        .size(px(12.0))
                         .border_1()
                         .border_color(c.on_handle)
                         .bg(c.handle),

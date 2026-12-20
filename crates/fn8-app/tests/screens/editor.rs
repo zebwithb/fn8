@@ -628,6 +628,32 @@ fn an_open_editor_with_no_input_draws_no_frame_in_10_s(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn each_sound_lane_gets_its_waveform_at_the_width_of_the_lanes(cx: &mut TestAppContext) {
+    let EditorApp {
+        state, view, cx, ..
+    } = common::editor_app(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    let part = timeline(cx, &view);
+    let lanes = state.read_with(cx, |state, _| {
+        fn8_app::screens::editor::timeline::lanes_of(state)
+    });
+    assert!(
+        lanes.len() >= 3,
+        "the first clip of the mock has 3 tracks or more"
+    );
+    let body = cx.debug_bounds("lane-wave-1").expect("the body of lane 1");
+    let columns = (f32::from(body.size.width) / 3.0).round() as usize;
+    for lane in lanes {
+        let levels = part.read_with(cx, |part, cx| {
+            part.media().read(cx).levels(lane).map(<[_]>::len)
+        });
+        assert_eq!(levels, Some(columns), "the waveform of {lane:?}");
+    }
+}
+
+#[gpui::test]
 fn space_does_nothing_for_a_clip_with_no_video_file(cx: &mut TestAppContext) {
     let EditorApp {
         state, view, cx, ..
@@ -922,18 +948,28 @@ async fn editor_window(
     let editor = editor.expect("the editor");
     for _ in 0..200 {
         let ready = window.update(cx, |_, _, cx| {
-            let state = editor.read(cx).state().read(cx);
-            state.edits().is_some() && state.picture_size().width > px(0.0)
+            let editor = editor.read(cx);
+            let state = editor.state().read(cx);
+            let lanes = fn8_app::screens::editor::timeline::lanes_of(state);
+            let media = editor.timeline().read(cx).media().read(cx);
+            state.edits().is_some()
+                && state.picture_size().width > px(0.0)
+                && lanes.iter().all(|lane| media.levels(*lane).is_some())
         })?;
         if ready {
-            break;
+            return Ok((window, editor));
         }
-        window.update(cx, |_, window, _| window.refresh())?;
+        // A hidden window gets no paint message: draw it, so the layout measures the picture
+        // box and the width of the lanes (the waveforms of that width follow).
+        gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
         cx.background_executor()
             .timer(std::time::Duration::from_millis(16))
             .await;
     }
-    Ok((window, editor))
+    Err(std::io::Error::other("the editor did not load its clip and its waveforms").into())
 }
 
 /// Draw until 2 frames in a row paint the same quads (at most 10), then read the picture
@@ -1115,10 +1151,11 @@ async fn play(
 }
 
 /// The GPU run of the editor, in hidden windows only, under 60 s. `FN8_EDITOR_GPU=pictures`
-/// (the default): each state of acceptance 6, dark and light at 1280 x 800, and the clip at
-/// 2560 x 1440, into `scratch/gpui/editor-<state>-<width>x<height>-<theme>.png`, with the
-/// checks of the look. `FN8_EDITOR_GPU=play`: the numbers of acceptance 7 at 1280 x 800 and
-/// 2560 x 1440.
+/// (the default): the clip, the cuts, the speed part and the text item, dark and light at
+/// 1280 x 800; `FN8_EDITOR_GPU=pictures2`: the crop and the workspace `Subtitles`, dark and
+/// light, and the clip at 2560 x 1440. Each into
+/// `scratch/gpui/editor-<state>-<width>x<height>-<theme>.png`, with the checks of the look.
+/// `FN8_EDITOR_GPU=play`: the numbers of acceptance 7 at 1280 x 800 and 2560 x 1440.
 ///
 /// `scripts/low.cmd cargo test -p fn8-app --test screens -- --ignored gpu_editor`
 #[test]
@@ -1180,20 +1217,20 @@ fn gpu_editor() {
                         }
                     }
                 } else {
+                    let states: &[Shot] = if mode == "pictures2" {
+                        &[Shot::Crop, Shot::Workspace]
+                    } else {
+                        &[Shot::Clip, Shot::Cuts, Shot::Speed, Shot::Text]
+                    };
                     let mut shots: Vec<(Shot, u32, u32, bool)> = Vec::new();
-                    for shot in [
-                        Shot::Clip,
-                        Shot::Cuts,
-                        Shot::Speed,
-                        Shot::Text,
-                        Shot::Crop,
-                        Shot::Workspace,
-                    ] {
+                    for shot in states {
                         for dark in [true, false] {
-                            shots.push((shot, 1280, 800, dark));
+                            shots.push((*shot, 1280, 800, dark));
                         }
                     }
-                    shots.push((Shot::Clip, 2560, 1440, true));
+                    if mode == "pictures2" {
+                        shots.push((Shot::Clip, 2560, 1440, true));
+                    }
                     for (shot, width, height, dark) in shots {
                         if start.elapsed() > GPU_BUDGET {
                             all.push("the run took too long".into());
