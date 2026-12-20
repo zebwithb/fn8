@@ -512,8 +512,8 @@ impl JobRowView {
                 )
             });
 
-        // The motion styles the row itself: no wrapper element, so the element path of the
-        // row and of its controls never changes (the kit rule).
+        // The motion styles the row itself, or a wrapper with no element ID: the element path
+        // of the row and of its controls never changes (the kit rule).
         if !kit::motion_on(cx) {
             return row.into_any_element();
         }
@@ -527,16 +527,28 @@ impl JobRowView {
         if enter.is_some() || slide != 0.0 || exit.is_some_and(|t| t.is_some()) {
             window.request_animation_frame();
         }
-        row.when_some(enter, |el, t| {
-            el.overflow_hidden().opacity(t).h(px(ROW_HEIGHT * t))
-        })
-        .when(slide != 0.0, |el| el.top(px(slide)))
-        .when_some(exit, |el, t| {
+        let row = row.when_some(exit, |el, t| {
             // An ended exit draws nothing until the popup drops the row.
             let t = t.unwrap_or(1.0);
             el.opacity(1.0 - t).pl(px(size::SPACE_3 + 8.0 * t))
-        })
-        .into_any_element()
+        });
+        let Some(t) = enter else {
+            return row
+                .when(slide != 0.0, |el| el.top(px(slide)))
+                .into_any_element();
+        };
+        // `queueRowIn`: a downward wipe and a fade. The row keeps its place in the list, and
+        // its lower part shows last.
+        div()
+            .debug_selector(move || format!("job-{id}-wipe"))
+            .relative()
+            .w_full()
+            .h(px(ROW_HEIGHT * t))
+            .overflow_hidden()
+            .opacity(t)
+            .when(slide != 0.0, |el| el.top(px(slide)))
+            .child(row)
+            .into_any_element()
     }
 
     fn render_end(&self, cx: &mut Context<Self>) -> AnyElement {

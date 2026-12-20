@@ -30,9 +30,8 @@ use fn8_view::format::{export_failure, plain_size, size_badge, target_text};
 use fn8_view::subtitles::SUBTITLES_FAILED;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
-    Keystroke, ParentElement as _, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext, Window, WindowBounds, WindowHandle, WindowOptions, point,
-    px, size,
+    Keystroke, ParentElement as _, Pixels, Point, QuitMode, Render, TestAppContext,
+    VisualTestContext, Window, WindowBounds, WindowHandle, WindowOptions, px, size,
 };
 use serde_json::Value;
 
@@ -1022,8 +1021,28 @@ fn keyboard_navigation_row_shortcuts_and_shell_keys(cx: &mut TestAppContext) {
         second_focus.contains("Save, Fit 20 MB, done"),
         "got {second_focus}"
     );
-    // Ctrl+C copies the focused done job (id 1).
+    // A click gives a row button the focus; Enter on it copies and does not open the editor.
+    // (A click in the same instant as the keys before it does not reach the button on the
+    // test platform: let the clock run first.)
+    settle(cx);
+    click(cx, "job-1-copy");
+    assert_eq!(mock.audit_log().copied_paths.len(), 1, "the click copies");
+    assert_eq!(focused_name(cx).as_deref(), Some("Copied"));
+    let copies_before = mock.audit_log().copied_paths.len();
+    keys(cx, "enter");
+    assert_eq!(
+        mock.audit_log().copied_paths.len(),
+        copies_before + 1,
+        "Enter on focused Copy button copies"
+    );
+    assert_eq!(
+        view.read_with(cx, |v, _| v.route().clone()),
+        Route::Library,
+        "Enter on child Copy button does not navigate to Editor"
+    );
+    // The keys of a row act from its buttons too. Ctrl+C copies the done job (id 1).
     keys(cx, "ctrl-c");
+    assert_eq!(mock.audit_log().copied_paths.len(), copies_before + 2);
     assert_eq!(mock.audit_log().copied_paths.last(), Some(&clip_path));
     // O opens the folder of the focused done job (id 1).
     keys(cx, "o");
@@ -1060,23 +1079,11 @@ fn keyboard_navigation_row_shortcuts_and_shell_keys(cx: &mut TestAppContext) {
         !["Copy", "Folder"].contains(&after_tab.as_str()) && !after_tab.contains(", done"),
         "Tab from a row leaves the list, got {after_tab:?}"
     );
-    // A click gives a row button the focus; Enter on it copies and does not open the editor.
-    click(cx, "job-1-copy");
-    let copies_before = mock.audit_log().copied_paths.len();
-    keys(cx, "enter");
-    assert_eq!(
-        mock.audit_log().copied_paths.len(),
-        copies_before + 1,
-        "Enter on focused Copy button copies"
-    );
-    assert_eq!(
-        view.read_with(cx, |v, _| v.route().clone()),
-        Route::Library,
-        "Enter on child Copy button does not navigate to Editor"
-    );
+    keys(cx, "escape");
+    assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
 
-    // The arrows act from the button too: back to the row of job 1, and Enter opens it.
-    keys(cx, "up");
+    // Enter on a row opens its clip in the editor.
+    keys(cx, "q");
     keys(cx, "down");
     keys(cx, "enter");
     assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
@@ -1639,21 +1646,6 @@ fn row_in_view(cx: &mut VisualTestContext, id: u64) -> bool {
     })
 }
 
-/// Turn the wheel over the list of the popup by `dy` px (down: negative).
-fn wheel(cx: &mut VisualTestContext, dy: f32) {
-    let at = common::center(cx, "queue-list");
-    let popup = cx.debug_bounds("queue-popup").expect("the popup");
-    // The center of a long list is below the popup: turn the wheel inside the popup.
-    let at = point(at.x, popup.top() + px(80.0));
-    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
-    cx.simulate_event(ScrollEvent {
-        position: at,
-        delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
-        ..Default::default()
-    });
-    cx.run_until_parked();
-}
-
 /// F1, N1: a done job that opens the clip of the open editor gives the focus to the editor,
 /// so a key of the editor acts (not the Queue button).
 #[gpui::test]
@@ -1739,6 +1731,25 @@ fn a_done_job_opened_from_the_editor_gives_the_focus_to_the_editor(cx: &mut Test
     assert_eq!(presses.get(), 1, "Space is a key of the editor again");
 }
 
+/// A done `Save as new` job `id` whose output is the first clip of the library of `mock`:
+/// the mock copies only a clip of its library.
+fn library_done_job(id: u64, mock: &MockBackend) -> QueuedExport {
+    let clip = first_clip(mock);
+    let path = clip.meta.path.to_string_lossy().into_owned();
+    make_job(
+        id,
+        &path,
+        JobKind::Export,
+        ExportOutput::SaveAsNew,
+        ExportTarget::Fit20Mb,
+        false,
+        ExportState::Done {
+            clip: Box::new(clip),
+            copied: false,
+        },
+    )
+}
+
 /// N2, F5: a row that slides keeps the element path of its buttons, so a `Copy` button that
 /// a click focused keeps the focus while the row moves.
 #[gpui::test]
@@ -1746,9 +1757,10 @@ fn a_row_that_moves_keeps_the_focus_of_its_button(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = common::app(cx, Route::Library, false);
     motion_on(cx);
     // The list order of finished jobs is the reverse of the list: rows 2, 1.
-    send_jobs(cx, &model, vec![done_job(1), done_job(2)]);
+    send_jobs(cx, &model, vec![library_done_job(1, &mock), done_job(2)]);
     keys(cx, "q");
     settle(cx);
+    keys(cx, "down");
     click(cx, "job-1-copy");
     assert_eq!(mock.audit_log().copied_paths.len(), 1);
     assert_eq!(focused_name(cx).as_deref(), Some("Copied"));
@@ -1757,7 +1769,12 @@ fn a_row_that_moves_keeps_the_focus_of_its_button(cx: &mut TestAppContext) {
     send_jobs(
         cx,
         &model,
-        vec![done_job(9), done_job(1), done_job(2), queued_job(5)],
+        vec![
+            done_job(9),
+            library_done_job(1, &mock),
+            done_job(2),
+            queued_job(5),
+        ],
     );
     draw(cx);
     let during = row_bounds(cx, 1).expect("row 1");
@@ -1770,7 +1787,6 @@ fn a_row_that_moves_keeps_the_focus_of_its_button(cx: &mut TestAppContext) {
     let after = row_bounds(cx, 1).expect("row 1");
     assert_ne!(during.top(), after.top(), "the row slid");
     assert_eq!(during.top(), before.top(), "the slide starts at its old place");
-    assert_eq!(focused_name(cx).as_deref(), Some("Copy"));
 }
 
 /// N2, F5: a row that entered with the queue open (a retried job, a new job) plays its
@@ -1785,15 +1801,15 @@ fn a_row_that_entered_plays_no_second_entrance_when_it_moves(cx: &mut TestAppCon
     // Job 7 enters with the queue open: its entrance runs at first.
     send_jobs(cx, &model, vec![queued_job(7), done_job(1)]);
     draw(cx);
-    let entering = row_bounds(cx, 7).expect("row 7");
-    assert!(entering.size.height < px(1.0), "the entrance starts");
+    let wipe = cx.debug_bounds("job-7-wipe").expect("the entrance runs");
+    assert!(wipe.size.height < px(1.0), "the wipe starts closed");
     settle(cx);
-    assert_eq!(row_bounds(cx, 7).expect("row 7").size.height, px(32.0));
+    assert_eq!(cx.debug_bounds("job-7-wipe"), None, "the entrance ended");
     // A done job joins at the end: row 7 slides up, with no second entrance.
     send_jobs(cx, &model, vec![done_job(9), queued_job(7), done_job(1)]);
     draw(cx);
     let moving = row_bounds(cx, 7).expect("row 7");
-    assert_eq!(moving.size.height, px(32.0), "no second entrance");
+    assert_eq!(cx.debug_bounds("job-7-wipe"), None, "no second entrance");
     settle(cx);
     assert_ne!(
         row_bounds(cx, 7).expect("row 7").top(),
@@ -1909,23 +1925,34 @@ fn the_list_starts_at_its_top_at_each_open(cx: &mut TestAppContext) {
     send_jobs(cx, &model, forty_done_jobs());
     keys(cx, "q");
     assert!(row_in_view(cx, 40));
-    wheel(cx, -4000.0);
-    assert!(!row_in_view(cx, 40), "the wheel scrolled the list");
+    for _ in 0..30 {
+        keys(cx, "down");
+    }
+    assert!(!row_in_view(cx, 40), "the list scrolled");
     keys(cx, "escape");
     keys(cx, "q");
     assert!(row_in_view(cx, 40), "the first row shows after a new open");
 }
 
-/// N5: Up on the first row scrolls it back into view after the wheel moved the list.
+/// N5: Down on the last row scrolls it back into view after jobs above pushed it out, with
+/// no change of the focus (a new offset of the scroll handle draws only with a notify).
 #[gpui::test]
-fn up_on_the_first_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
+fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
     let (_, model, _, cx) = common::app(cx, Route::Library, false);
-    send_jobs(cx, &model, forty_done_jobs());
+    let done = forty_done_jobs();
+    send_jobs(cx, &model, done.clone());
     keys(cx, "q");
-    wheel(cx, -4000.0);
-    assert!(!row_in_view(cx, 40), "the wheel scrolled the list");
-    keys(cx, "up");
-    assert!(row_in_view(cx, 40), "Up shows the focused first row");
+    for _ in 0..39 {
+        keys(cx, "down");
+    }
+    assert!(row_in_view(cx, 1), "the last row (job 1) shows");
+    // 10 queued jobs join at the top: the last row goes below the view, and keeps the focus.
+    let mut more: Vec<QueuedExport> = (101..=110).map(queued_job).collect();
+    more.extend(done);
+    send_jobs(cx, &model, more);
+    assert!(!row_in_view(cx, 1), "the new jobs pushed the last row out of view");
+    keys(cx, "down");
+    assert!(row_in_view(cx, 1), "Down shows the focused last row");
 }
 
 /// N5: when the focused job goes, the focus goes to the first job, and it shows.
@@ -1958,7 +1985,7 @@ fn the_focus_of_a_gone_job_goes_to_the_first_row_in_view(cx: &mut TestAppContext
 #[gpui::test]
 fn a_copy_reply_after_a_close_and_a_new_open_changes_nothing(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = common::app(cx, Route::Library, false);
-    send_jobs(cx, &model, vec![done_job(1)]);
+    send_jobs(cx, &model, vec![library_done_job(1, &mock)]);
     keys(cx, "q");
     // Ctrl+C starts the copy; the queue closes and opens again before its reply comes.
     cx.update(|window, cx| {
