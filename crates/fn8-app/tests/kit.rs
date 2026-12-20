@@ -1711,3 +1711,129 @@ fn a_settings_row_has_no_glyph_or_a_tip_above_it(cx: &mut TestAppContext) {
         .expect("the tip shows on focus");
     assert!(tip.bottom() <= glyph.y, "the tip opens above the glyph");
 }
+
+#[gpui::test]
+fn shift_enter_in_a_text_input_adds_no_line_break(cx: &mut TestAppContext) {
+    let input = cx.new(|cx| TextInput::new("Line", cx));
+    let field = input.clone();
+    let cx = open(cx, move |_, _| {
+        div().w(px(240.0)).child(field.clone()).into_any_element()
+    });
+    keys(cx, "tab");
+    cx.simulate_input("Ace");
+    keys(cx, "shift-enter");
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_string()),
+        "Ace",
+        "a line break went into the line"
+    );
+}
+
+#[gpui::test]
+fn a_number_field_keeps_the_typed_text_when_the_screen_sets_the_same_value(
+    cx: &mut TestAppContext,
+) {
+    use fn8_app::kit::number::{NumberField, NumberSpec};
+    common::init(cx);
+    let (field, cx) = cx.add_window_view(|window, cx| {
+        NumberField::new(
+            NumberSpec::new("Bitrate in Mbps", "Mbps")
+                .range(1.0, Some(200.0))
+                .fallback(20.0),
+            20.0,
+            window,
+            cx,
+        )
+    });
+    cx.update(|window, cx| {
+        let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    keys(cx, "ctrl-a");
+    cx.simulate_input("12");
+    // A screen calls `set_value` with the value that the field has on each notify.
+    cx.update(|_, cx| field.update(cx, |field, cx| field.set_value(20.0, cx)));
+    assert_eq!(
+        field.read_with(cx, |field, cx| field.text(cx).to_string()),
+        "12",
+        "the screen replaced the typed text"
+    );
+    // A new value shows.
+    cx.update(|_, cx| field.update(cx, |field, cx| field.set_value(40.0, cx)));
+    assert_eq!(
+        field.read_with(cx, |field, cx| field.text(cx).to_string()),
+        "40"
+    );
+}
+
+/// A view that holds a progress bar and counts its renders.
+struct ProgressOwner {
+    percent: Rc<Cell<f64>>,
+    renders: Rc<Cell<u32>>,
+}
+
+impl gpui::Render for ProgressOwner {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        self.renders.set(self.renders.get() + 1);
+        fn8_app::kit::root("owner", window, cx).child(div().w(px(200.0)).child(
+            fn8_app::kit::bars::ProgressBar::new("job", "Export progress", self.percent.get()),
+        ))
+    }
+}
+
+#[gpui::test]
+fn a_percent_step_draws_the_view_of_the_bar_once_and_nothing_after_it(cx: &mut TestAppContext) {
+    common::init(cx);
+    let (percent, renders) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(0)));
+    let (p, r) = (Rc::clone(&percent), Rc::clone(&renders));
+    let (view, cx) = cx.add_window_view(move |_, _| ProgressOwner {
+        percent: p,
+        renders: r,
+    });
+    cx.run_until_parked();
+    // 10 percent steps of an export with the motion off: 1 draw of the owner each.
+    let before = renders.get();
+    for step in 1..=10 {
+        percent.set(f64::from(step) * 10.0);
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        renders.get() - before,
+        10,
+        "the owner drew more than once a step"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        renders.get() - before,
+        10,
+        "the owner drew between the steps"
+    );
+    // With the motion on, 1 step moves the fill for 100 ms (`--dur-fast`), then stops.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let before = renders.get();
+    percent.set(50.0);
+    cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+    let mut frames = 0;
+    for _ in 0..30 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            break;
+        }
+        cx.run_until_parked();
+        frames += 1;
+    }
+    let drawn = renders.get() - before;
+    assert!(frames < 30, "the motion of the fill never ended");
+    assert!(drawn <= 9, "1 step drew the owner {drawn} times");
+    println!("motion on: 1 step drew the owner {drawn} times in {frames} frames");
+}

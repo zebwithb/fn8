@@ -264,6 +264,9 @@ struct FlushEdits {
     newest: HashMap<PathBuf, (u64, Option<ClipEdits>)>,
     /// The generation of the last write of each clip.
     written: HashMap<PathBuf, u64>,
+    /// The clips whose stored edits a subtitles job writes now ([`EditorState::hold_store`]):
+    /// no store writes them, so older edits never replace the lines of the job.
+    held: std::collections::HashSet<PathBuf>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -293,6 +296,24 @@ impl EditsFlush {
         }
     }
 
+    /// Hold (`true`) or free the stores of `path` (the thread of the window).
+    fn hold(&self, path: &Path, held: bool) {
+        let mut state = lock(&self.state);
+        if held {
+            state.held.insert(path.to_path_buf());
+        } else {
+            state.held.remove(path);
+        }
+    }
+
+    /// Drop the change of `path` that waits and its hold: the editor left a clip during a hold,
+    /// and the lines of the job stay as the job wrote them.
+    fn discard(&self, path: &Path) {
+        let mut state = lock(&self.state);
+        state.newest.remove(path);
+        state.held.remove(path);
+    }
+
     /// Write the newest edits of `path` that no write stored (the background executor).
     pub fn write(&self, app: &AppState, path: &Path) -> AppResult<()> {
         self.write_with(path, |path, edits| app.set_clip_edits(path, edits))
@@ -306,6 +327,9 @@ impl EditsFlush {
         let _io = lock(&self.io);
         let pending = {
             let state = lock(&self.state);
+            if state.held.contains(path) {
+                return Ok(());
+            }
             let written = state.written.get(path).copied().unwrap_or(0);
             state
                 .newest
@@ -334,10 +358,18 @@ impl EditsFlush {
         lock(&self.state).newest.len()
     }
 
-    /// The app ends: write each change that no write stored. Waits for a write in flight.
-    /// Returns the count of the clips that it wrote.
+    /// The app ends: write each change that no write stored, except the changes of a held
+    /// clip. Waits for a write in flight. Returns the count of the clips that it wrote.
     pub fn flush(&self, app: &AppState) -> usize {
-        let paths: Vec<PathBuf> = lock(&self.state).newest.keys().cloned().collect();
+        let paths: Vec<PathBuf> = {
+            let state = lock(&self.state);
+            state
+                .newest
+                .keys()
+                .filter(|path| !state.held.contains(*path))
+                .cloned()
+                .collect()
+        };
         paths
             .iter()
             .filter(|path| match self.write(app, path) {
@@ -609,13 +641,16 @@ impl EditorState {
         cx.notify();
     }
 
-    /// Open the clip at `path`: the edits of the clip before are stored now, and a new clip
-    /// starts with no card, no edits, no history, the playhead at 0, the workspace `Export`, no
-    /// selection, no target and no transcript. The lanes, the voices and the size of the
-    /// picture stay. The same path changes nothing.
+    /// Open the clip at `path`: the edits of the clip before are stored now (during a hold the
+    /// change that waits goes, so the lines of the job stay), and the clip starts with no card,
+    /// no edits, no history, the playhead at 0, the workspace `Export`, no selection, no target
+    /// and no transcript. The lanes, the voices and the size of the picture stay. The same
+    /// path opens again (the editor reads the clip again at each open).
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.path.as_ref() == Some(&path) {
-            return;
+        if self.held
+            && let Some(old) = self.path.as_deref()
+        {
+            self.flush.discard(old);
         }
         self.flush(cx).detach();
         let lanes = std::mem::take(&mut self.lanes);
@@ -853,11 +888,15 @@ impl EditorState {
             .call(cx, move |app| flush.write(app, &path))
     }
 
-    /// Hold the timed store while a subtitles job writes its lines into the stored edits, and
-    /// end the hold when the editor has read them (`syncingSubtitles`, spec section 18.12 rule
-    /// 4). [`Self::flush`] and the end of the app store also during a hold.
+    /// Hold the stores while a subtitles job writes its lines into the stored edits, and end
+    /// the hold when the editor has read them (`syncingSubtitles`, spec section 18.12 rule 4):
+    /// the timed store, [`Self::flush`], the store at a leave and the end of the app write
+    /// nothing for the clip during a hold, so older edits never replace the lines of the job.
     pub fn hold_store(&mut self, held: bool) {
         self.held = held;
+        if let Some(path) = self.path.as_deref() {
+            self.flush.hold(path, held);
+        }
     }
 
     /// The player reports its clock: the playhead moves (no seek). Only the observers of the

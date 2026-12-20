@@ -10,11 +10,13 @@
 //!
 //! `tests/model.rs` reads `crates/fn8-ui/src/app.rs`: a public method of `AppState` that
 //! reaches the PC and is neither in [`RealCall::ALL`] nor in [`REAL_READS`] fails the test. The
-//! source check of `tests/look.rs` runs [`gate_failures`] on each source file: each call of the
-//! method of a [`RealCall`] needs its `RealCall::<name>` in the same statement, and a file of a
-//! screen, of the kit or of the queue calls no free function of `fn8_ui` that reaches the PC
-//! ([`FREE_CALLS`]) and no call of GPUI that reaches the PC or shows something
-//! ([`GPUI_CALLS`]; the text input of the kit may use the clipboard).
+//! source check of `tests/look.rs` runs [`gate_failures`] on each source file: each use of the
+//! method of a [`RealCall`] (also by path or as a function value) needs its `RealCall::<name>`
+//! in the same statement, and a file of a screen, of the kit or of the queue names only the
+//! items of `fn8_ui` of [`FN8_UI_ALLOWED`], calls no free function of `fn8_ui` that reaches
+//! the PC ([`FREE_CALLS`]) and no call of GPUI that reaches the PC or shows something
+//! ([`GPUI_CALLS`]; the text input of the kit may use the clipboard). A comment and the text
+//! of a string count for nothing.
 
 /// A call of the app that reaches the real PC. See the module doc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -181,11 +183,77 @@ pub const REAL_READS: &[(&str, &str)] = &[
 /// instead ([`super::AppModel::drag_out`]; the shell opens the backend).
 pub const FREE_CALLS: [&str; 2] = ["drag_files(", "open_backend("];
 
+/// The items of `fn8_ui` that a screen, the kit and the queue may name (`fn8_ui::<item>`, also
+/// in a `use fn8_ui::{..}` group): the data types, the errors, the pure rules of `types`, and
+/// `AppState` for the closure of a call (its methods are gated by name). Each other item (a
+/// module such as `drag`, `window`, `log_export`, `games`, `system`, or a function such as
+/// `claim_instance`) may reach the PC, so a screen does not name it.
+pub const FN8_UI_ALLOWED: &[&str] = &[
+    "types",
+    "AppEvent",
+    "AppResult",
+    "AppState",
+    "UiEvent",
+    "UI_EVENT",
+    "DEV_VERSION",
+    "BackendError",
+    "ClipHighlight",
+    "ClipList",
+    "HighlightGame",
+    "HighlightsUsage",
+    "FindingGroup",
+    "FindingLevel",
+    "PcCheck",
+    "PcFinding",
+    "WindowsSettingsPage",
+    "LogExportError",
+    "AppInfo",
+    "ClipCopy",
+    "ClipFilter",
+    "ClipSort",
+    "DeletedClip",
+    "EditedVersion",
+    "ExportOutput",
+    "ExportPrediction",
+    "ExportPredictionRequest",
+    "ExportRequest",
+    "ExportState",
+    "ExportTarget",
+    "FileFacts",
+    "GameProgram",
+    "GameScan",
+    "GpuInfo",
+    "HotkeyTestResult",
+    "InputDevice",
+    "JobKind",
+    "LibraryClip",
+    "LogExport",
+    "MicHealth",
+    "QueuedExport",
+    "RunningProgram",
+    "SpeakerChange",
+    "SpeakerEdit",
+    "SplitSummary",
+    "StorageUsage",
+    "SubtitlesRequest",
+    "SubtitlesStart",
+    "SubtitlesStep",
+    "TestKey",
+    "TrackAudio",
+    "UpdateInfo",
+    "edits_match",
+    "has_edits",
+    "predict_export_budget",
+    "profile_encoding",
+    "screen_hash",
+];
+
 /// The methods of GPUI that reach the PC, show something outside the window, or change the
 /// window or the app (GPUI 0.3.0 `App` and `Window`). The text input of the kit
 /// (`kit/input.rs`) may use the 2 calls of the clipboard: Ctrl+C, Ctrl+X and Ctrl+V are the
-/// action of the user.
-pub const GPUI_CALLS: [&str; 33] = [
+/// action of the user. An entry with a receiver (`window.resize`) matches only with it: a
+/// `Vec::resize` of a screen is no call of GPUI.
+pub const GPUI_CALLS: [&str; 37] = [
     "open_url",
     "open_with_system",
     "reveal_path",
@@ -213,6 +281,10 @@ pub const GPUI_CALLS: [&str; 33] = [
     "activate",
     "activate_window",
     "open_window",
+    "remove_window",
+    "window.resize",
+    "http_client",
+    "screen_capture_sources",
     "play_system_bell",
     "request_attention",
     "minimize_window",
@@ -225,11 +297,15 @@ pub const GPUI_CALLS: [&str; 33] = [
 const CLIPBOARD: [&str; 2] = ["write_to_clipboard", "read_from_clipboard"];
 
 /// The failures of the gate in 1 source file `file` (its path from the crate folder, for
-/// example `src/screens/library/mod.rs`):
+/// example `src/screens/library/mod.rs`). The check reads the code with no comment (`//` and
+/// `/* */`) and no text of a string or char literal:
 ///
-/// - each call of the method of a [`RealCall`] (`.method(`) needs `RealCall::<name>` in the
-///   same statement (the call through [`super::AppModel::real`]); a comment does not count;
-/// - a file under `src/screens/` or `src/kit/`, and `src/shell/queue.rs`, calls no function of
+/// - each use of the method of a [`RealCall`] (a call `.method(`, a call by path
+///   `AppState::method(app, ..)`, a method passed as a function `.map(AppState::method)`)
+///   needs `RealCall::<name>` in the same statement (the call through
+///   [`super::AppModel::real`]);
+/// - a file under `src/screens/` or `src/kit/`, and `src/shell/queue.rs`, names no item of
+///   `fn8_ui` outside [`FN8_UI_ALLOWED`] (also no `use fn8_ui as ..`), calls no function of
 ///   [`FREE_CALLS`] and no method of [`GPUI_CALLS`] (`kit/input.rs` may use the clipboard).
 ///
 /// `model.rs` and `model/real.rs` hold the gate and are skipped.
@@ -238,13 +314,12 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
     if file.ends_with("src/model.rs") || file.ends_with("src/model/real.rs") {
         return Vec::new();
     }
-    let code = without_comments(source);
+    let code = code_only(source);
     let line_of = |at: usize| code[..at].matches('\n').count() + 1;
     let mut failures = Vec::new();
     for call in RealCall::ALL {
-        let method = format!(".{}(", call.method());
         let named = format!("RealCall::{}", call.name());
-        for (at, _) in code.match_indices(&method) {
+        for at in method_uses(&code, call.method()) {
             if !statement_at(&code, at).contains(&named) {
                 failures.push(format!(
                     "{file}:{}: `{}` with no `{named}` in its statement; call it through \
@@ -260,6 +335,14 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
         || file.ends_with("src/shell/queue.rs");
     if !screen {
         return failures;
+    }
+    for (at, item) in fn8_ui_items(&code) {
+        if !FN8_UI_ALLOWED.contains(&item.as_str()) {
+            failures.push(format!(
+                "{file}:{}: `fn8_ui` item `{item}` may reach the PC; use the model",
+                line_of(at)
+            ));
+        }
     }
     for name in FREE_CALLS {
         for (at, _) in code.match_indices(name) {
@@ -279,7 +362,12 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
         if CLIPBOARD.contains(&name) && file.ends_with("src/kit/input.rs") {
             continue;
         }
-        for (at, _) in code.match_indices(&format!(".{name}(")) {
+        let call = if name.contains('.') {
+            format!("{name}(")
+        } else {
+            format!(".{name}(")
+        };
+        for (at, _) in code.match_indices(&call) {
             failures.push(format!(
                 "{file}:{}: `{name}` of GPUI reaches the PC or shows something",
                 line_of(at)
@@ -289,30 +377,199 @@ pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
     failures
 }
 
-/// `source` with each `//` comment blanked (not in a string literal), so the line numbers stay.
-fn without_comments(source: &str) -> String {
-    source
-        .lines()
-        .map(|line| {
-            let mut quoted = false;
-            let mut escaped = false;
-            let bytes = line.as_bytes();
-            for (at, &byte) in bytes.iter().enumerate() {
-                match byte {
-                    b'\\' if quoted && !escaped => {
-                        escaped = true;
-                        continue;
-                    }
-                    b'"' if !escaped => quoted = !quoted,
-                    b'/' if !quoted && bytes.get(at + 1) == Some(&b'/') => return &line[..at],
-                    _ => {}
+/// A character of a Rust identifier.
+fn ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// The byte offsets of each use of the method `method` in `code`: `.method(`, and
+/// `Type::method` with no identifier character after it (a call by path or a method passed as
+/// a function). A path whose part before `::method` is a module (snake case, `fn8_view::pc_check`)
+/// is no method.
+fn method_uses(code: &str, method: &str) -> Vec<usize> {
+    let bytes = code.as_bytes();
+    let mut uses: Vec<usize> = code
+        .match_indices(&format!(".{method}("))
+        .map(|(at, _)| at)
+        .collect();
+    for (at, _) in code.match_indices(&format!("::{method}")) {
+        let end = at + 2 + method.len();
+        let start = bytes[..at]
+            .iter()
+            .rposition(|&c| !ident(c))
+            .map_or(0, |before| before + 1);
+        let on_type = bytes.get(start).is_some_and(u8::is_ascii_uppercase);
+        if on_type && bytes.get(end).is_none_or(|&c| !ident(c)) {
+            uses.push(at);
+        }
+    }
+    uses
+}
+
+/// Each item that `code` names in `fn8_ui` (the first part of each path after `fn8_ui::`, each
+/// part of a `use fn8_ui::{..}` group), with its offset. `fn8_ui` with no `::` after it (an
+/// alias, `self` in a group) gives the item `fn8_ui`, which no list allows.
+fn fn8_ui_items(code: &str) -> Vec<(usize, String)> {
+    let bytes = code.as_bytes();
+    let mut items = Vec::new();
+    for (at, _) in code.match_indices("fn8_ui") {
+        if at > 0 && ident(bytes[at - 1]) || bytes.get(at + 6).is_some_and(|&c| ident(c)) {
+            continue;
+        }
+        let Some(rest) = code[at + 6..].strip_prefix("::") else {
+            items.push((at, "fn8_ui".to_owned()));
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(group) = rest.strip_prefix('{') else {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            items.push((at, name));
+            continue;
+        };
+        // The top-level parts of the group up to its closing brace.
+        let mut depth = 0;
+        let mut part = String::new();
+        let mut parts = Vec::new();
+        for c in group.chars() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => break,
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(std::mem::take(&mut part));
+                    continue;
                 }
-                escaped = false;
+                _ => {}
             }
-            line
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+            part.push(c);
+        }
+        parts.push(part);
+        for part in parts {
+            let name: String = part
+                .trim()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            match name.as_str() {
+                "" => {}
+                "self" => items.push((at, "fn8_ui".to_owned())),
+                _ => items.push((at, name)),
+            }
+        }
+    }
+    items
+}
+
+/// `source` with each comment (`//`, `/* */`, also nested) and the text of each string and
+/// char literal blanked with spaces; the quotes, the line breaks and the byte offsets stay. So
+/// a name in a comment or in a text does not count.
+fn code_only(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let blank = |c: u8| if c == b'\n' { b'\n' } else { b' ' };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        match bytes[at] {
+            b'/' if next == Some(b'/') => {
+                while at < bytes.len() && bytes[at] != b'\n' {
+                    out.push(b' ');
+                    at += 1;
+                }
+            }
+            b'/' if next == Some(b'*') => {
+                let mut depth = 0;
+                while at < bytes.len() {
+                    if bytes[at..].starts_with(b"/*") {
+                        depth += 1;
+                        out.extend_from_slice(b"  ");
+                        at += 2;
+                    } else if bytes[at..].starts_with(b"*/") {
+                        depth -= 1;
+                        out.extend_from_slice(b"  ");
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        out.push(blank(bytes[at]));
+                        at += 1;
+                    }
+                }
+            }
+            b'r' if (at == 0 || !ident(bytes[at - 1])) && matches!(next, Some(b'"' | b'#')) => {
+                // A raw string: r"..", r#".."#.
+                let hashes = bytes[at + 1..].iter().take_while(|&&c| c == b'#').count();
+                if bytes.get(at + 1 + hashes) != Some(&b'"') {
+                    out.push(b'r');
+                    at += 1;
+                    continue;
+                }
+                out.push(b'r');
+                out.extend(std::iter::repeat_n(b'#', hashes));
+                out.push(b'"');
+                at += 2 + hashes;
+                let mut end = vec![b'"'];
+                end.extend(std::iter::repeat_n(b'#', hashes));
+                while at < bytes.len() && !bytes[at..].starts_with(&end) {
+                    out.push(blank(bytes[at]));
+                    at += 1;
+                }
+                let close = end.len().min(bytes.len() - at);
+                out.extend_from_slice(&bytes[at..at + close]);
+                at += close;
+            }
+            b'"' => {
+                out.push(b'"');
+                at += 1;
+                while at < bytes.len() {
+                    match bytes[at] {
+                        b'\\' => {
+                            out.push(b' ');
+                            if let Some(&c) = bytes.get(at + 1) {
+                                out.push(blank(c));
+                            }
+                            at += 2;
+                        }
+                        b'"' => {
+                            out.push(b'"');
+                            at += 1;
+                            break;
+                        }
+                        c => {
+                            out.push(blank(c));
+                            at += 1;
+                        }
+                    }
+                }
+            }
+            b'\'' if next == Some(b'\\') || bytes.get(at + 2) == Some(&b'\'') => {
+                // A char literal ('"', '\n'); a lifetime ('a) has no closing quote.
+                out.push(b'\'');
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'\'' {
+                    let step = if bytes[at] == b'\\' { 2 } else { 1 };
+                    for _ in 0..step.min(bytes.len() - at) {
+                        out.push(blank(bytes[at]));
+                        at += 1;
+                    }
+                }
+                if at < bytes.len() {
+                    out.push(b'\'');
+                    at += 1;
+                }
+            }
+            c => {
+                out.push(c);
+                at += 1;
+            }
+        }
+    }
+    out.truncate(bytes.len());
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// The statement of `code` around the byte `at`: back to a `;` or the `{` of a block, and on to
@@ -432,10 +689,11 @@ mod tests {
 
     #[test]
     fn a_screen_calls_no_free_function_and_no_gpui_call_that_reaches_the_pc() {
+        // The free function and the item of `fn8_ui` that is not allowed: 2 failures.
         let drag = "fn8_ui::drag::drag_files(hwnd, &files);";
-        assert_eq!(gate_failures("src/screens/library/mod.rs", drag).len(), 1);
+        assert_eq!(gate_failures("src/screens/library/mod.rs", drag).len(), 2);
         let backend = "let backend = fn8_ui::open_backend(false);";
-        assert_eq!(gate_failures("src/shell/queue.rs", backend).len(), 1);
+        assert_eq!(gate_failures("src/shell/queue.rs", backend).len(), 2);
         for call in [
             "cx.open_url(URL);",
             "cx.prompt_for_paths(options);",
@@ -452,5 +710,59 @@ mod tests {
     fn a_method_that_reaches_the_pc_must_be_known() {
         let app = "impl AppState {\n    pub fn read_config(&self) {\n        self.backend.read_config()\n    }\n    pub fn beep(&self) {\n        crate::system::beep();\n    }\n    pub fn install_update(&self) {\n        crate::system::install_update();\n    }\n}\n";
         assert_eq!(ungated_methods(app), vec!["beep".to_owned()]);
+    }
+
+    #[test]
+    fn no_comment_no_path_and_no_text_goes_past_the_gate() {
+        let file = "src/screens/library/mod.rs";
+        // A block comment and a string do not name the real call.
+        for bad in [
+            "/* RealCall::InstallUpdate */ model.call(cx, |app| app.install_update(true));",
+            "model.call(cx, |app| { let _ = \"RealCall::InstallUpdate\"; app.install_update(true) });",
+            // A call by path and a method passed as a function.
+            "model.call(cx, |app| fn8_ui::AppState::install_update(app, true));",
+            "model.call(cx, |app| AppState::open_log_folder(app));",
+            "let open = AppState::open_log_folder;",
+        ] {
+            assert!(!gate_failures(file, bad).is_empty(), "{bad}");
+        }
+        // A nested block comment ends where it ends: the call after it counts.
+        let nested = "/* a /* b */ c */ model.call(cx, |app| app.open_log_folder());";
+        assert_eq!(gate_failures(file, nested).len(), 1);
+        // The real call by path in its statement is fine.
+        let good = "model.real(RealCall::OpenLogFolder, cx, AppState::open_log_folder);";
+        assert!(gate_failures(file, good).is_empty(), "{good}");
+    }
+
+    #[test]
+    fn a_screen_names_only_the_allowed_items_of_fn8_ui() {
+        let file = "src/kit/card.rs";
+        for bad in [
+            "fn8_ui::window::show(hwnd);",
+            "fn8_ui::log_export::export(&folder);",
+            "let guard = fn8_ui::claim_instance();",
+            "use fn8_ui::{LibraryClip, drag};",
+            "use fn8_ui::{self, LibraryClip};",
+            "use fn8_ui as ui;",
+            "window.remove_window();",
+            "window.resize(size);",
+            "let client = cx.http_client();",
+            "let sources = cx.screen_capture_sources();",
+        ] {
+            assert!(!gate_failures(file, bad).is_empty(), "{bad}");
+        }
+        for good in [
+            "use fn8_ui::{AppResult, LibraryClip, types::ExportTarget};",
+            "let edited = fn8_ui::types::has_edits(&edits, 1000);",
+            "let mut columns = Vec::new(); columns.resize(4, 0);",
+            "let text = \"fn8_ui::drag\";",
+            // A module of the view logic with the name of a real call is no call.
+            "use fn8_view::pc_check;",
+            "let rows = fn8_view::pc_check::rows(&check);",
+        ] {
+            assert!(gate_failures(file, good).is_empty(), "{good}");
+        }
+        // The shell may open the window and the backend.
+        assert!(gate_failures("src/shell/mod.rs", "fn8_ui::window::show(hwnd);").is_empty());
     }
 }

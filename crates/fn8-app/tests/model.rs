@@ -813,6 +813,91 @@ fn a_close_writes_the_newest_config(cx: &mut TestAppContext) {
     assert_eq!(stored.capture.max_fps, 30, "B stays");
 }
 
+#[gpui::test]
+fn a_close_during_a_slow_write_waits_for_it_and_writes_the_newest_config(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    common::init(cx);
+    let mock = Arc::new(MockBackend::new());
+    let app = quiet_app(Arc::clone(&mock));
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    cx.run_until_parked();
+    let flush = model.read_with(cx, |model, _| model.config_flush());
+    // A: its write starts and is slow; B waits for it.
+    cx.update(|cx| {
+        model.update(cx, |model, cx| {
+            model.update_config(|c| c.capture.desktop = true, cx);
+            model.update_config(|c| c.capture.max_fps = 30, cx);
+        });
+    });
+    // Another job of the backend holds the backend for 300 ms (the mock calls the progress of
+    // an export with its lock held), so the write of A waits inside the backend: a slow disk.
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0)
+        .meta;
+    let task = fn8_ui::ExportTask {
+        request: fn8_ui::ExportRequest {
+            clip_path: clip.path.clone(),
+            edits: fn8_types::edit::ClipEdits::new(clip.duration_ms),
+            target: ExportTarget::Fit20Mb,
+            copy_to_clipboard: false,
+            keyframe_copy: false,
+            output: ExportOutput::Save,
+        },
+        settings: mock.read_config().expect("the config"),
+    };
+    let held = Arc::new(AtomicBool::new(false));
+    let released: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
+    let slow = {
+        let (mock, held, released) = (Arc::clone(&mock), Arc::clone(&held), Arc::clone(&released));
+        std::thread::spawn(move || {
+            let progress = |done: f32| {
+                if done == 0.0 {
+                    held.store(true, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(300));
+                    *released.lock().expect("a lock") = Some(Instant::now());
+                }
+            };
+            mock.run_export(&task, &progress, &AtomicBool::new(false))
+                .expect("the export");
+        })
+    };
+    while !held.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    // The window closes 100 ms into the write of A: the end of the app writes the newest
+    // config on its thread (`ConfigFlush::flush`, the config part of `shell::end_app`).
+    let close = {
+        let (app, flush) = (Arc::clone(&app), Arc::clone(&flush));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flush.flush(&app);
+            Instant::now()
+        })
+    };
+    // The thread of the window runs the write of A now; it waits inside the backend.
+    cx.run_until_parked();
+    let closed = close.join().expect("the close");
+    slow.join().expect("the slow job");
+    let released = released.lock().expect("a lock").expect("the hold ended");
+    assert!(
+        closed >= released,
+        "the close did not wait for the slow write"
+    );
+    cx.run_until_parked();
+    let stored = mock.read_config().expect("config");
+    assert!(stored.capture.desktop, "A is stored");
+    assert_eq!(stored.capture.max_fps, 30, "B is stored after the slow A");
+    let shown = model.read_with(cx, |model, cx| model.config(cx).cloned());
+    assert_eq!(
+        shown.map(|c| c.capture.max_fps),
+        Some(30),
+        "the window went back"
+    );
+}
+
 /// A mock backend with a config file in a new temp folder `name`, and the file.
 fn mock_with_file(name: &str) -> (Arc<MockBackend>, std::path::PathBuf) {
     let folder = std::env::temp_dir().join(format!("fn8-app-{name}-{}", std::process::id()));
@@ -2079,4 +2164,91 @@ fn the_status_keeps_the_time_when_the_recorder_went_into_an_error(cx: &mut TestA
         })
     });
     assert_eq!(error_at(cx), Some(first));
+}
+
+#[gpui::test]
+fn the_same_clip_opened_again_reads_its_card_its_edits_and_a_delete(cx: &mut TestAppContext) {
+    let EditorApp {
+        mock,
+        view,
+        state,
+        path,
+        cx,
+        ..
+    } = editor_app(cx);
+    // Back in the Library, the user renames the clip and stores other edits for it.
+    go(cx, &view, Route::Library);
+    mock.set_title(&path, Some("Ace on Haven".to_owned()))
+        .expect("a title");
+    let mut stored = state
+        .read_with(cx, |s, _| s.edits().cloned())
+        .expect("the edits");
+    stored.start_ms = 4000;
+    mock.set_clip_edits(&path, Some(&stored)).expect("stored");
+    go(cx, &view, Route::Editor { path: path.clone() });
+    let (title, start) = state.read_with(cx, |s, _| {
+        (
+            s.card().and_then(|card| card.meta.title.clone()),
+            s.edits().map(|edits| edits.start_ms),
+        )
+    });
+    assert_eq!(
+        title.as_deref(),
+        Some("Ace on Haven"),
+        "the card was not read again"
+    );
+    assert_eq!(start, Some(4000), "the edits were not read again");
+    // The clip goes while the user is in the Library: the editor shows it as gone.
+    go(cx, &view, Route::Library);
+    mock.delete_clip(&path).expect("a delete");
+    go(cx, &view, Route::Editor { path: path.clone() });
+    let editor = view
+        .read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
+        .expect("the editor")
+        .downcast::<EditorView>()
+        .expect("an editor view");
+    assert!(
+        editor.read_with(cx, |editor, _| editor.missing()),
+        "a gone clip shows"
+    );
+}
+
+#[gpui::test]
+fn a_hold_of_the_store_also_holds_the_store_at_the_leave_and_at_the_end(cx: &mut TestAppContext) {
+    let EditorApp {
+        mock,
+        app,
+        model,
+        view,
+        state,
+        path,
+        duration,
+        cx,
+    } = editor_app(cx);
+    // The job wrote its lines (here: no edits), and the editor holds its store while it reads
+    // them; an older change waits.
+    trim(cx, &state, 1000.0, duration);
+    cx.update(|_, cx| state.update(cx, |state, _| state.hold_store(true)));
+    go(cx, &view, Route::Library);
+    assert_eq!(
+        mock.clip_edits(&path).expect("the stored edits"),
+        None,
+        "the leave wrote older edits over the lines of the job"
+    );
+    let edits = model.read_with(cx, |model, _| model.edits_flush());
+    shell::end_app(&app, None, Some(&edits));
+    assert_eq!(
+        mock.clip_edits(&path).expect("the stored edits"),
+        None,
+        "the end of the app wrote older edits over the lines of the job"
+    );
+    // The hold ends: the change that waits is stored again.
+    cx.update(|_, cx| state.update(cx, |state, _| state.hold_store(false)));
+    edits.flush(&app);
+    assert_eq!(
+        mock.clip_edits(&path)
+            .expect("the stored edits")
+            .map(|edits| edits.start_ms),
+        Some(1000)
+    );
 }

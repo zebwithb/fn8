@@ -48,6 +48,9 @@ pub struct NumberSpec {
     max: Option<f64>,
     step: f64,
     decimals: usize,
+    /// Enter and the loss of the focus round the value to the grid of the step; `false`: to
+    /// the decimals only ([`NumberSpec::decimals`]).
+    on_grid: bool,
     fallback: f64,
     width: f32,
 }
@@ -63,6 +66,7 @@ impl NumberSpec {
             max: None,
             step: 1.0,
             decimals: 0,
+            on_grid: true,
             fallback: 1.0,
             width: WIDTH,
         }
@@ -80,6 +84,17 @@ impl NumberSpec {
     pub fn step(mut self, step: f64, decimals: usize) -> Self {
         self.step = step;
         self.decimals = decimals;
+        self.on_grid = true;
+        self
+    }
+
+    /// The field takes a value with up to `decimals` decimals that is not on the grid of the
+    /// step: Up and Down still move by the step (`step="1"` of a browser field whose
+    /// `onchange` does not round: the limit of the editor takes `12.5`, `Editor.svelte` line
+    /// 2187). The field shows the value with no trailing zero (`12.5`, `20`).
+    pub fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self.on_grid = false;
         self
     }
 
@@ -95,10 +110,14 @@ impl NumberSpec {
         self
     }
 
-    /// The value clamped to the limits and rounded to the step.
+    /// The value clamped to the limits and rounded to the step (or to the decimals of a field
+    /// of [`NumberSpec::decimals`]).
     pub fn clamp(&self, value: f64) -> f64 {
         let value = value.max(self.min);
         let value = self.max.map_or(value, |max| value.min(max));
+        if !self.on_grid {
+            return self.round_decimals(value);
+        }
         let rounded = (value / self.step).round() * self.step;
         // Rounding can leave the limits by less than 1 step; the limits win.
         let rounded = rounded.max(self.min);
@@ -145,9 +164,14 @@ impl NumberSpec {
         })
     }
 
-    /// The text of `value` with the decimals of the field (`0.035`, `20`).
+    /// The text of `value` with the decimals of the field (`0.035`, `20`); a field of
+    /// [`NumberSpec::decimals`] drops the trailing zeros (`12.5`, `20`).
     pub fn format(&self, value: f64) -> String {
-        format!("{:.*}", self.decimals, value)
+        let text = format!("{:.*}", self.decimals, value);
+        if self.on_grid || !text.contains('.') {
+            return text;
+        }
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
 
     fn round_decimals(&self, value: f64) -> f64 {
@@ -225,10 +249,12 @@ impl NumberField {
         self.input.read(cx).text()
     }
 
-    /// Show `value` (a change of the config). Sends no event.
+    /// Show `value` (a change of the config). Sends no event. The value that the field took
+    /// last changes nothing, so the text that the user types now stays (a screen may call it
+    /// on each notify).
     pub fn set_value(&mut self, value: f64, cx: &mut Context<Self>) {
         let value = self.spec.clamp(value);
-        if value == self.value && self.text(cx).as_ref() == self.spec.format(value) {
+        if value == self.value {
             return;
         }
         self.show(value, cx);
@@ -395,5 +421,22 @@ mod tests {
         assert!(!bitrate().accepts("-1"));
         assert!(floor().accepts("0.05"));
         assert!(!floor().accepts("0.0.5"));
+    }
+
+    #[test]
+    fn the_decimals_of_a_field_are_apart_from_its_step() {
+        // The limit of the editor: step 1, and `12.5` stays 12.5 (`Editor.svelte` line 2187).
+        let limit = NumberSpec::new("Limit in MB", "MB")
+            .range(1.0, Some(50.0))
+            .decimals(2)
+            .fallback(1.0);
+        assert!(limit.accepts("12.5"));
+        assert_eq!(limit.take("12.5"), 12.5);
+        assert_eq!(limit.take("12.345"), 12.35);
+        assert_eq!(limit.format(12.5), "12.5");
+        assert_eq!(limit.format(20.0), "20");
+        assert_eq!(limit.step_from("12.5", true), 13.0);
+        assert_eq!(limit.step_from("12.5", false), 12.0);
+        assert_eq!(limit.take("80"), 50.0);
     }
 }

@@ -159,28 +159,26 @@ impl Screen for EditorView {
         let path = path.clone();
         self.model
             .update(cx, |model, _| model.set_editor_clip(Some(path.clone())));
-        let again = self.state.read(cx).path() == Some(&path);
-        if again {
-            // Back to the same clip: the state stays; a clip of the list Highlights is held
-            // again.
-            if !self.shown {
-                self.shown = true;
-                let card = self.state.read(cx).card().cloned();
-                if let Some(card) = card.filter(listed) {
-                    self.hold(card.meta.path, cx);
-                }
-            }
+        if self.shown && self.state.read(cx).path() == Some(&path) {
+            // The same route while the editor shows: nothing to read.
             return;
         }
+        // Each open reads the clip again, also the clip that was open last (Svelte builds a
+        // new editor at each open): a rename, `Original` or a delete in the Library shows.
         self.shown = true;
         self.missing = false;
         self.release(cx);
         self.state
             .update(cx, |state, cx| state.open(path.clone(), cx));
-        // The card, then the hold of a clip of the list Highlights before the editor reads its
-        // file (spec 20.3 rule 7, 20.5), then the stored edits and the transcript.
+        // A store of the edits that waits lands first, then the card, then the hold of a clip
+        // of the list Highlights before the editor reads its file (spec 20.3 rule 7, 20.5),
+        // then the stored edits and the transcript.
         let read = path.clone();
+        let flush = self.model.read(cx).edits_flush();
         let task = self.model.read(cx).call(cx, move |app| {
+            if let Err(error) = flush.write(app, &read) {
+                tracing::warn!("cannot store the edits before the open: {error}");
+            }
             let card = app.get_clip(&read)?;
             let Some(card) = card else {
                 return Ok(None);
@@ -307,21 +305,6 @@ impl EditorView {
             self.app
                 .update(cx, |app, _| app.replace_route(Route::Editor { path: to }));
         }
-    }
-
-    /// Hold the clip at `path` again (back to the editor).
-    fn hold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.held = Some(path.clone());
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.hold_clip(&path));
-        cx.spawn(async move |_, _| {
-            if let Err(error) = task.await {
-                tracing::warn!("cannot hold the clip: {error}");
-            }
-        })
-        .detach();
     }
 
     /// End the hold of the held clip.

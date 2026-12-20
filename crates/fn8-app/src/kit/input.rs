@@ -771,12 +771,22 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // One line: a typed line break (Shift+Enter, the Enter of an input method) adds
+        // nothing, as in an HTML input.
+        let line: std::borrow::Cow<'_, str> = if new_text.contains(['\r', '\n']) {
+            new_text.replace(['\r', '\n'], "").into()
+        } else {
+            new_text.into()
+        };
+        if line.is_empty() && !new_text.is_empty() {
+            return;
+        }
         let range = range
             .as_ref()
             .map(|range| self.range_from_utf16(range))
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
-        self.replace_bytes(range, new_text, true, window, cx);
+        self.replace_bytes(range, &line, true, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
