@@ -74,6 +74,8 @@ pub struct Playback {
     /// True after [`Playback::release`] until the next seek: the frames of the decoder are
     /// stale.
     released: bool,
+    /// At the end the clip plays again from the start ([`Self::set_looping`]).
+    looping: bool,
     shown: u64,
     dropped: u64,
 }
@@ -108,6 +110,7 @@ impl Playback {
             pending: None,
             retired: Vec::new(),
             released: false,
+            looping: false,
             shown: 0,
             dropped: 0,
         };
@@ -216,6 +219,12 @@ impl Playback {
         self.anchor(seconds);
     }
 
+    /// At the end of the clip, play from the start with no pause (`true`), or pause at the end
+    /// (`false`, the default). A loop is a seek to 0: the first frame comes from the decoder.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+    }
+
     /// Sets the play rate (1.0 is the normal speed). The sound source gets the new rate.
     pub fn set_rate(&mut self, rate: f64) {
         let rate = if rate.is_finite() && rate > 0.0 {
@@ -297,8 +306,14 @@ impl Playback {
         }
         let position = self.timing.position();
         if self.playing && position >= self.info.duration {
-            self.pause();
+            if self.looping {
+                // The loop: the play goes on from the start, with no pause.
+                self.seek(0.0);
+            } else {
+                self.pause();
+            }
         }
+        let position = self.timing.position();
         let frame = self.info.frame_seconds();
         let due = position.min(self.info.duration) + frame / 2.0;
         let mut changed = false;

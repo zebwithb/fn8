@@ -17,11 +17,16 @@
 //! The names:
 //!
 //! - [`Player`] (a GPUI entity): `Player::open(path, area, window, cx) -> Result<Entity<Player>>`,
-//!   `play`, `pause`, `toggle`, `seek(seconds)`, `set_rate(rate)`, `position`, `duration`,
-//!   `is_playing`, `rate`, `image_time`, `info`, `stats` (with `PlayStats::dropped`),
-//!   `set_sound(source, output)`, `clear_sound`, and `release_pictures(window, cx)`, which
-//!   frees the pictures of a player that stays alive (WP-GP16; a dropped player needs no call).
-//! - [`video`]`(&player)`: the element ([`Video`], `Styled`). It fills its parent by default.
+//!   `Player::with_playback(playback, window, cx)` (a [`Playback`] that the background
+//!   executor opened), `play`, `pause`, `toggle`, `seek(seconds)`, `set_rate(rate)`,
+//!   `set_looping(on)`, `position`, `duration`, `is_playing`, `rate`, `image_time`, `info`,
+//!   `stats` (with `PlayStats::dropped`), `set_sound(source, output)`, `clear_sound`, and
+//!   `release_pictures(window, cx)`, which frees the pictures of a player that stays alive
+//!   (WP-GP16; a dropped player needs no call).
+//! - [`video`]`(&player)`: the element ([`Video`], `Styled`). It fills its parent by default;
+//!   `.cover()` fills its box with the picture and cuts it there. It keeps the view that drew
+//!   it: a change of the play and the frame of a paused seek draw that view again, also a
+//!   cached view that observes nothing (WP-GP18).
 //! - The editor skips a removed part and sets the speed of each part with `seek` and
 //!   `set_rate`, as `ui/src/lib/player.ts` does; the player itself knows no edits.
 //! - [`Playback`]: the same player with no window, for logic and tests; [`Player`] owns one.

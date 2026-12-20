@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, IntoElement, Render, RenderImage, TestAppContext, VisualTestContext, Window,
+    AppContext as _, Context, Entity, IntoElement, Render, RenderImage, TestAppContext,
+    VisualTestContext, Window,
 };
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
@@ -908,4 +909,158 @@ fn bench_clips() -> Vec<(&'static str, ClipSpec, (u32, u32))> {
         out.push(("1440p60 H.264", h1440, area));
     }
     out
+}
+
+/// A cached view that draws the picture of a player (the picture of the editor, a part with
+/// a fixed box: `AnyView::cached`). It observes nothing and counts its draws.
+struct Picture {
+    player: Entity<Player>,
+    draws: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Render for Picture {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws.fetch_add(1, Ordering::Relaxed);
+        video(&self.player)
+    }
+}
+
+/// A host view that draws [`Picture`] as a cached view, as the screens of the app do.
+struct CachedHost {
+    picture: Entity<Picture>,
+}
+
+impl Render for CachedHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut style = gpui::StyleRefinement::default();
+        style.size.width = Some(gpui::relative(1.).into());
+        style.size.height = Some(gpui::relative(1.).into());
+        gpui::AnyView::from(self.picture.clone()).cached(style)
+    }
+}
+
+/// WP-GP18 item 6.1: a paused seek from code shows its frame in a cached view that observes
+/// nothing (the frame arrives later from the decoder: the wake notifies the view that drew
+/// the picture), and a play from code starts the frames there.
+#[test]
+fn a_paused_seek_and_a_play_show_in_a_cached_view() {
+    let path = small(TestCodec::H264, 10);
+    let time = Arc::new(ManualTime::default());
+    let playback = Playback::open_with(&path, (320, 180), time.clone()).unwrap();
+    let draws = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut cx = TestAppContext::single();
+    let counted = Arc::clone(&draws);
+    let (host, cx) = cx.add_window_view(move |window, cx| {
+        let player = Player::with_playback(playback, window, cx);
+        CachedHost {
+            picture: cx.new(|_| Picture {
+                player,
+                draws: counted,
+            }),
+        }
+    });
+    let player = host.read_with(cx, |h, cx| h.picture.read(cx).player.clone());
+    player.read_with(cx, |p, _| p.playback().settle());
+    cx.run_until_parked();
+    assert_eq!(player.read_with(cx, |p, _| p.image_time()), Some(0.0));
+    let before = draws.load(Ordering::Relaxed);
+
+    player.update(cx, |p, cx| p.seek(5.0, cx));
+    player.read_with(cx, |p, _| p.playback().settle());
+    cx.run_until_parked();
+    let shown = player
+        .read_with(cx, |p, _| p.image_time())
+        .expect("a picture");
+    assert!(
+        (shown - 5.0).abs() < FRAME,
+        "the cached view shows the frame of {shown} s after a seek to 5 s"
+    );
+    assert!(
+        draws.load(Ordering::Relaxed) > before,
+        "the cached view drew"
+    );
+
+    // A play from code: the frames go on in the cached view.
+    player.update(cx, |p, cx| p.play(cx));
+    cx.run_until_parked();
+    for _ in 0..30 {
+        time.advance(FRAME);
+        player.read_with(cx, |p, _| p.playback().settle());
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    let played = player
+        .read_with(cx, |p, _| p.image_time())
+        .expect("a picture");
+    assert!(
+        played > 5.25,
+        "the play reached {played} s in the cached view"
+    );
+}
+
+/// WP-GP18 item 6.2: a looping player plays from the start at the end, with no pause; with
+/// no loop it pauses at the end.
+#[test]
+fn a_looping_player_plays_again_from_the_start() {
+    let path = small(TestCodec::H264, 2);
+    for looping in [true, false] {
+        let time = Arc::new(ManualTime::default());
+        let mut p = Playback::open_with(&path, (320, 180), time.clone()).unwrap();
+        p.set_looping(looping);
+        p.play();
+        // Past the end of the 2 s clip.
+        time.advance(2.1);
+        p.settle();
+        p.advance();
+        assert_eq!(
+            p.is_playing(),
+            looping,
+            "playing after the end, loop {looping}"
+        );
+        if looping {
+            assert!(p.position() < 0.5, "the loop is at {} s", p.position());
+            // The frames of the start come again.
+            p.settle();
+            p.advance();
+            let start = p.image_time().expect("a picture of the start");
+            assert!(start < 0.5, "the picture of the loop is at {start} s");
+        }
+    }
+}
+
+/// WP-GP18 item 6.2: `video(..).cover()` puts a picture of another shape over its box and
+/// cuts it there; the default puts it inside with bars.
+#[test]
+fn a_cover_picture_covers_its_box_and_a_fit_picture_lies_inside() {
+    use gpui::{Bounds, point, px, size};
+    let bounds = Bounds {
+        origin: point(px(10.0), px(20.0)),
+        size: size(px(160.0), px(90.0)),
+    };
+    // 4:3 in a 16:9 box.
+    let cover = crate::view::picture_bounds(bounds, (400, 300), true);
+    assert_eq!(cover.size, size(px(160.0), px(120.0)));
+    assert_eq!(cover.origin, point(px(10.0), px(5.0)));
+    let fit = crate::view::picture_bounds(bounds, (400, 300), false);
+    assert_eq!(fit.size, size(px(120.0), px(90.0)));
+    assert_eq!(fit.origin, point(px(30.0), px(20.0)));
+}
+
+/// The open of a clip runs on any thread: the window gets a [`Playback`] that another thread
+/// opened ([`Player::with_playback`]), with no wait for FFmpeg on the thread of the window.
+#[test]
+fn a_playback_opened_on_another_thread_plays_in_a_window() {
+    let path = small(TestCodec::H264, 10);
+    let playback = std::thread::spawn(move || Playback::open(&path, (320, 180)))
+        .join()
+        .expect("the thread of the open")
+        .expect("the open");
+    let mut cx = TestAppContext::single();
+    let (host, cx) = cx.add_window_view(|window, cx| Host {
+        player: Player::with_playback(playback, window, cx),
+    });
+    let player = host.read_with(cx, |h, _| h.player.clone());
+    player.read_with(cx, |p, _| p.playback().settle());
+    cx.run_until_parked();
+    assert!(player.read_with(cx, |p, _| p.image_time()).is_some());
 }
