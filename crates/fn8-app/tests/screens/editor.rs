@@ -2231,7 +2231,7 @@ async fn play(
     height: u32,
     clip: std::path::PathBuf,
     cx: &mut gpui::AsyncApp,
-) -> gpui::Result<Vec<PlaySecond>> {
+) -> gpui::Result<(Vec<PlaySecond>, [u64; 6])> {
     let (window, editor) = editor_window(width, height, true, cx).await?;
     let any: gpui::AnyWindowHandle = window.into();
     settled(any, cx).await?;
@@ -2259,6 +2259,8 @@ async fn play(
         })
     };
     let mut seconds = Vec::new();
+    let draws = |cx: &mut gpui::AsyncApp| window.update(cx, |_, _, cx| part_draws(&editor, cx));
+    let mut parts = [0; 6];
     let (mut before, mut frames) = stats(cx)?;
     let mut cpu = cpu_ms();
     let hz: u64 = std::env::var("FN8_EDITOR_PAINT_HZ")
@@ -2292,13 +2294,45 @@ async fn play(
             });
         }
         (before, frames, cpu) = (now, drawn, cpu_now);
+        if second + 1 == PLAY_WARM_UP {
+            parts = draws(cx)?;
+        }
+    }
+    let after = draws(cx)?;
+    for (part, now) in parts.iter_mut().zip(after) {
+        *part = now - *part;
     }
     window.update(cx, |_, _, cx| {
         let state = editor.read(cx).state().clone();
         state.update(cx, |state, cx| state.set_playing(false, cx));
     })?;
     any.update(cx, |_, window, _| window.remove_window())?;
-    Ok(seconds)
+    Ok((seconds, parts))
+}
+
+/// The names of [`part_draws`].
+const PARTS: [&str; 6] = ["rows", "tools", "heads", "header", "tabs", "tab Export"];
+
+/// The draws of the cached parts of the editor so far (acceptance 5): the rows, the tools row,
+/// the heads of the rows, the header, the tabs and the tab `Export`.
+fn part_draws(editor: &Entity<EditorView>, cx: &gpui::App) -> [u64; 6] {
+    let editor = editor.read(cx);
+    let timeline = editor.timeline().read(cx);
+    let (rows, tools, _) = timeline.draws(cx);
+    let panel = editor
+        .parts()
+        .panel
+        .clone()
+        .downcast::<fn8_app::screens::editor::panel::PanelPart>()
+        .map_or(0, |panel| panel.read(cx).draws());
+    [
+        rows,
+        tools,
+        timeline.head_draws(cx),
+        editor.header().read(cx).draws(),
+        editor.tabs().read(cx).draws(),
+        panel,
+    ]
 }
 
 /// The GPU run of the editor, in hidden windows only, under 60 s. `FN8_EDITOR_GPU=pictures`
@@ -2338,7 +2372,17 @@ fn gpu_editor() {
                 if mode == "play" {
                     for (width, height) in [(1280, 800), (2560, 1440)] {
                         match play(width, height, clip.clone(), cx).await {
-                            Ok(seconds) => {
+                            Ok((seconds, parts)) => {
+                                // Acceptance 5 on the GPU: the frames of the player draw no
+                                // cached part of the editor.
+                                for (name, drawn) in PARTS.iter().zip(parts) {
+                                    if drawn > 0 {
+                                        all.push(format!(
+                                            "play {width}x{height}: the {name} drew {drawn} times"
+                                        ));
+                                    }
+                                }
+                                println!("play {width}x{height}: the parts drew {parts:?} times");
                                 println!("play {width}x{height}: second, shown, dropped, window frames, paints, CPU ms");
                                 for (index, s) in seconds.iter().enumerate() {
                                     println!(
