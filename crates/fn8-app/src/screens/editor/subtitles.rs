@@ -415,6 +415,8 @@ impl SubtitlesPart {
             | EditorEvent::Picture
             | EditorEvent::Versions
             | EditorEvent::Order(_) => return,
+            // WP-GP18: the leave of the editor; this part acts on it in its round.
+            EditorEvent::Left => return,
         }
         if matches!(
             event,

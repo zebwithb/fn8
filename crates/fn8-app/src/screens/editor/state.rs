@@ -172,8 +172,15 @@ pub enum EditorOrder {
 /// What changed in the [`EditorState`]. Each method sends 1 event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorEvent {
-    /// Another clip opened (or its facts arrived).
+    /// Another clip opened (or its facts arrived). A part ends each drag in work here: the
+    /// next clip starts with no drag (the drag of the timeline, of a text item and of the
+    /// block of the subtitles).
     Clip,
+    /// The user left the editor ([`EditorState::leave`]): another screen shows. The shell
+    /// keeps the editor and its parts, so a part stops each observer, task and timer that acts
+    /// for the screen, and clears its notices and flags, until the next [`EditorEvent::Clip`]
+    /// of an open. [`EditorState::shown`] is `false` from then on.
+    Left,
     /// The open clip moved to a new path (`Keep` of a clip of the list Highlights): the state,
     /// the card and the store of the edits have the new path; the edits and the undo steps
     /// stay. `from` is the old path. The base code of the editor moves its hold and the clip of
@@ -422,6 +429,10 @@ pub struct EditorState {
     store: Option<Task<()>>,
     held: bool,
     opens: u64,
+    /// The editor shows: from [`Self::open`] to [`Self::leave`].
+    shown: bool,
+    /// Up by 1 at each change of the edits ([`Self::edits_revision`]).
+    edits_revision: u64,
 }
 
 impl EventEmitter<EditorEvent> for EditorState {}
@@ -470,6 +481,8 @@ impl EditorState {
             store: None,
             held: false,
             opens: 0,
+            shown: false,
+            edits_revision: 0,
         }
     }
 
@@ -483,6 +496,30 @@ impl EditorState {
     /// the path.
     pub fn opens(&self) -> u64 {
         self.opens
+    }
+
+    /// The editor shows: `true` from [`Self::open`] to [`Self::leave`]. The shell keeps the
+    /// editor and its parts after a leave, so an observer, a task or a reply of a part acts
+    /// only while this is true. It reads no state of the app view.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// The user left the editor (`EditorView::left`): [`Self::shown`] is `false`, and the
+    /// parts hear [`EditorEvent::Left`]. It draws nothing (no notify): the editor does not
+    /// show. A second leave does nothing.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if change(&mut self.shown, false) {
+            cx.emit(EditorEvent::Left);
+        }
+    }
+
+    /// The revision of the edits: up by 1 at each change of the edits (a commit, an undo, a
+    /// redo, the load of the stored edits, an open). A part that keeps a measure of the edits
+    /// keys it by this value, never by its own count of the events: an observer of the
+    /// playhead can run between a change and its [`EditorEvent::Edits`].
+    pub fn edits_revision(&self) -> u64 {
+        self.edits_revision
     }
 
     /// The card of the clip (`card` of `Editor.svelte`): the facts of its current version, its
@@ -676,6 +713,7 @@ impl EditorState {
         let playhead = self.playhead.clone();
         let workspace = self.workspace;
         let opens = self.opens + 1;
+        let edits_revision = self.edits_revision + 1;
         *self = Self {
             path: Some(path),
             lanes,
@@ -683,6 +721,8 @@ impl EditorState {
             picture,
             started,
             opens,
+            shown: true,
+            edits_revision,
             ..Self::new(self.model.clone(), cx)
         };
         self.playhead = playhead;
@@ -759,6 +799,7 @@ impl EditorState {
             .and_then(|edited| edited.target)
             .map(|target| render_key(self.versions.loaded_edits.as_ref(), duration, target));
         self.edits = Some(edits);
+        self.edits_revision += 1;
         self.changed(EditorEvent::Loaded, cx);
     }
 
@@ -865,6 +906,7 @@ impl EditorState {
     /// After a change of the edits: the event, the change for the end of the app, and the
     /// store after [`SAVE_DELAY`].
     fn after_step(&mut self, cx: &mut Context<Self>) {
+        self.edits_revision += 1;
         self.changed(EditorEvent::Edits, cx);
         self.record();
         self.store = Some(cx.spawn(async move |this, cx| {

@@ -385,6 +385,7 @@ impl Screen for EditorView {
         self.state.update(cx, |state, cx| {
             state.set_playing(false, cx);
             state.flush(cx).detach();
+            state.leave(cx);
         });
         // The player, its sound, its pictures, the timers of the timeline and a drag in work go.
         self.timeline
