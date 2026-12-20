@@ -57,6 +57,7 @@
 
 mod frame;
 pub mod queue;
+pub mod smoke;
 mod status_bar;
 mod top_bar;
 

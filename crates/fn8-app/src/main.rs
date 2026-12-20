@@ -9,6 +9,10 @@
 //! - `--stats`: 1 log line each second with the frames drawn, the CPU time, the private memory
 //!   and the size of the window. With `--demo`, the lines go to `fn8-demo.log` in the temp
 //!   folder of the user, a new file at each run.
+//! - `--smoke`: the release check on the real data of this PC in a hidden window, with no
+//!   recorder start, no single-instance claim and no setting change; it ends by itself with
+//!   exit code 0 or the code of its failure (`fn8_app::shell::smoke`). With `--stats`, also
+//!   the numbers of an idle window. Its log is `fn8-smoke.log` in the log folder of fn8.
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
@@ -28,9 +32,13 @@ fn log_panics() {
 fn main() {
     log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let stats = args.iter().any(|arg| arg == "--stats");
+    if args.iter().any(|arg| arg == "--smoke") {
+        std::process::exit(shell::smoke::run(stats));
+    }
     let launch = Launch {
         demo: args.iter().any(|arg| arg == "--demo"),
-        stats: args.iter().any(|arg| arg == "--stats"),
+        stats,
         flags: fn8_ui::Flags::parse(args.into_iter()),
     };
     // The real app claims the single instance (a second start brings this window to the front)

@@ -300,16 +300,27 @@ fn the_app_program_has_the_icon_and_the_manifest() {
     .expect("load fn8-ui.exe as resources");
     let icon_1 = resource(module, 1, GROUP_ICON);
     let icon_app = resource(module, APP_ICON_RESOURCE_ID, GROUP_ICON);
-    let manifest = resource(module, 1, MANIFEST).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let manifest =
+        resource(module, 1, MANIFEST).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     // SAFETY: the module of `LoadLibraryExW` above; no pointer into it lives on.
     unsafe { FreeLibrary(module) }.expect("FreeLibrary");
     // The 2 groups list the same pictures; only the IDs of their pictures differ.
-    let (icon_1, icon_app) = (icon_1.expect("no icon at ID 1"), icon_app.expect("no app icon"));
+    let (icon_1, icon_app) = (
+        icon_1.expect("no icon at ID 1"),
+        icon_app.expect("no app icon"),
+    );
     assert_eq!(icon_1.len(), icon_app.len(), "the 2 icons differ");
     assert_eq!(icon_1[..6], icon_app[..6], "the 2 icons differ");
     let manifest = manifest.expect("no manifest");
-    for part in ["PerMonitorV2", "Microsoft.Windows.Common-Controls", "asInvoker"] {
-        assert!(manifest.contains(part), "the manifest lacks {part}:\n{manifest}");
+    for part in [
+        "PerMonitorV2",
+        "Microsoft.Windows.Common-Controls",
+        "asInvoker",
+    ] {
+        assert!(
+            manifest.contains(part),
+            "the manifest lacks {part}:\n{manifest}"
+        );
     }
 }
 
