@@ -12,7 +12,10 @@
 //!
 //! A route that names a section with `test` or `change` gives the section the order once
 //! ([`Section::order`]; the save key is in the section `Save`). [`Section::shown`] tells a
-//! section that it shows or hides, so a mic meter runs only while its section shows.
+//! section that it shows or hides, so a mic meter runs only while its section shows;
+//! [`Section::left`] tells each built section that the user left Settings. The state of the
+//! key rows that 2 sections share is 1 entity of the frame ([`KeyRowsState`],
+//! [`Section::key_rows`]).
 //!
 //! The keys of a section (`A`, `/`, Ctrl+F, Ctrl+Z of Games; Ctrl+Z of Subtitles) come to
 //! [`Section::key`] while the section shows, also with the focus in the list of the sections;
@@ -34,15 +37,21 @@ mod subtitles;
 
 use std::collections::HashMap;
 
+use fn8_view::format::KeyRole;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     div, prelude::FluentBuilder as _, px,
 };
 
+pub use audio::AudioSection;
 pub use capture::CaptureSection;
-pub use save::SaveSection;
+pub use clip::ClipSection;
+pub use games::GamesSection;
+pub use highlights::HighlightsSection;
+pub use save::{KeyNotice, SaveSection};
+pub use storage::StorageSection;
 
 use crate::kit::{self, Help, InfoBar, MarkKind, ScrollArea, StyleExt as _, text};
 use crate::model::{AppModel, PartKind};
@@ -111,6 +120,23 @@ pub trait Section: Render + Sized {
         let _ = (shown, window, cx);
     }
 
+    /// The user left Settings (another screen shows), after [`Self::shown`] with `false`.
+    /// Each section that Settings built hears it once for each leave, also a section that
+    /// did not show: Svelte loses the state of the screen then (`Settings.svelte` unmounts),
+    /// so a kept section clears its notices, its open menus and its flags here. A section
+    /// that only hid (another section opened) does not hear it. The default does nothing.
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (window, cx);
+    }
+
+    /// The state of the key rows that the sections share ([`KeyRowsState`]: 1 key test at a
+    /// time for the save key, the long key and push to talk, and the last notice of each
+    /// row), right after [`Self::new`]. The section keeps the entity and observes it. The
+    /// default does nothing.
+    fn key_rows(&mut self, rows: Entity<KeyRowsState>, cx: &mut Context<Self>) {
+        let _ = (rows, cx);
+    }
+
     /// A key down while the section shows and the focus is in Settings (the section, its
     /// list), after each control and each binding had it: `true` takes the key (a window key
     /// of `GamesSection.svelte` line 333). `typing`: a text input has the focus, as `typing`
@@ -129,12 +155,20 @@ pub trait Section: Render + Sized {
     }
 }
 
-/// Builds the view of a section.
-type BuildSection = fn(&Entity<AppModel>, &Entity<AppView>, &mut Window, &mut App) -> AnyView;
+/// Builds the view of a section with the shared state of the key rows.
+type BuildSection = fn(
+    &Entity<AppModel>,
+    &Entity<AppView>,
+    &Entity<KeyRowsState>,
+    &mut Window,
+    &mut App,
+) -> AnyView;
 /// Gives an order to the view of a section.
 type OrderSection = fn(&AnyView, SectionOrder, &mut Window, &mut App);
 /// Tells the view of a section that it shows or hides.
 type ShowSection = fn(&AnyView, bool, &mut Window, &mut App);
+/// Tells the view of a section that the user left Settings.
+type LeftSection = fn(&AnyView, &mut Window, &mut App);
 /// Gives a key to the view of a section.
 type KeySection = fn(&AnyView, &KeyDownEvent, bool, &mut Window, &mut App) -> bool;
 
@@ -150,6 +184,7 @@ pub struct SectionEntry {
     build: BuildSection,
     order: OrderSection,
     shown: ShowSection,
+    left: LeftSection,
     key: KeySection,
 }
 
@@ -163,6 +198,7 @@ impl SectionEntry {
             build: build_section::<V>,
             order: order_section::<V>,
             shown: show_section::<V>,
+            left: left_section::<V>,
             key: key_section::<V>,
         }
     }
@@ -171,11 +207,23 @@ impl SectionEntry {
 fn build_section<V: Section>(
     model: &Entity<AppModel>,
     app: &Entity<AppView>,
+    rows: &Entity<KeyRowsState>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let (model, app) = (model.clone(), app.clone());
-    cx.new(|cx| V::new(model, app, window, cx)).into()
+    let (model, app, rows) = (model.clone(), app.clone(), rows.clone());
+    cx.new(|cx| {
+        let mut view = V::new(model, app, window, cx);
+        view.key_rows(rows, cx);
+        view
+    })
+    .into()
+}
+
+fn left_section<V: Section>(view: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.left(window, cx));
+    }
 }
 
 fn order_section<V: Section>(
@@ -278,6 +326,75 @@ pub fn fill_list(list: impl IntoElement) -> gpui::Div {
         )
 }
 
+/// The state of the key rows of Save and Audio together (`testing` and `notices` of
+/// `Settings.svelte`): 1 key test at a time for the save key, the long key and push to talk,
+/// and the last notice of each row. Settings holds 1 entity and gives it to each section
+/// ([`Section::key_rows`]). A leave of Settings clears the notices, and a test that ends after
+/// the leave shows no notice ([`KeyRowsState::visit`]). A test that runs stays `testing`
+/// until its end, also after a leave: 2 key tests never run at once.
+#[derive(Debug, Default)]
+pub struct KeyRowsState {
+    testing: Option<KeyRole>,
+    notices: HashMap<KeyRole, KeyNotice>,
+    visit: u64,
+}
+
+impl KeyRowsState {
+    /// The row whose key test runs.
+    pub fn testing(&self) -> Option<KeyRole> {
+        self.testing
+    }
+
+    /// The last notice of the row `role`.
+    pub fn notice(&self, role: KeyRole) -> Option<&KeyNotice> {
+        self.notices.get(&role)
+    }
+
+    /// The count of the leaves of Settings.
+    pub fn visit(&self) -> u64 {
+        self.visit
+    }
+
+    /// The key test of `role` starts: its notice goes. `None` while a test of any row runs
+    /// (nothing changes then); else the visit to give [`Self::end`].
+    pub fn start(&mut self, role: KeyRole, cx: &mut Context<Self>) -> Option<u64> {
+        if self.testing.is_some() {
+            return None;
+        }
+        self.testing = Some(role);
+        self.notices.remove(&role);
+        cx.notify();
+        Some(self.visit)
+    }
+
+    /// The key test of `role` that started in `visit` ended with `notice` (`None`: no notice,
+    /// for example a failed call). A notice of a test that ends after a leave does not show.
+    pub fn end(
+        &mut self,
+        role: KeyRole,
+        visit: u64,
+        notice: Option<KeyNotice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.testing = None;
+        if let Some(notice) = notice
+            && visit == self.visit
+        {
+            self.notices.insert(role, notice);
+        }
+        cx.notify();
+    }
+
+    /// The user left Settings: the notices go.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.visit += 1;
+        if !self.notices.is_empty() {
+            self.notices.clear();
+            cx.notify();
+        }
+    }
+}
+
 /// The Settings screen.
 pub struct SettingsView {
     model: Entity<AppModel>,
@@ -293,6 +410,8 @@ pub struct SettingsView {
     /// The scroll position of the pane: it outlives a change of the screen.
     pane: ScrollHandle,
     config_path: Option<SharedString>,
+    /// The state of the key rows that the sections share.
+    key_rows: Entity<KeyRowsState>,
     _observe: Subscription,
 }
 
@@ -342,6 +461,7 @@ impl Screen for SettingsView {
                 .collect(),
             pane: ScrollHandle::new(),
             config_path: None,
+            key_rows: cx.new(|_| KeyRowsState::default()),
             _observe: observe,
         }
     }
@@ -369,6 +489,16 @@ impl Screen for SettingsView {
 
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(None, window, cx);
+        let mut built: Vec<(usize, AnyView)> = self
+            .sections
+            .iter()
+            .map(|(index, view)| (*index, view.clone()))
+            .collect();
+        built.sort_by_key(|(index, _)| *index);
+        for (index, view) in built {
+            (self.list[index].left)(&view, window, cx);
+        }
+        self.key_rows.update(cx, |rows, cx| rows.leave(cx));
     }
 }
 
@@ -382,6 +512,11 @@ impl SettingsView {
     pub fn section_of(&self, name: &str) -> Option<&AnyView> {
         let index = self.list.iter().position(|entry| entry.name == name)?;
         self.sections.get(&index)
+    }
+
+    /// The state of the key rows that the sections share ([`KeyRowsState`]).
+    pub fn key_rows(&self) -> &Entity<KeyRowsState> {
+        &self.key_rows
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,7 +589,8 @@ impl SettingsView {
         if let Some(view) = self.sections.get(&self.section) {
             return view.clone();
         }
-        let view = (self.list[self.section].build)(&self.model, &self.app, window, cx);
+        let view =
+            (self.list[self.section].build)(&self.model, &self.app, &self.key_rows, window, cx);
         self.sections.insert(self.section, view.clone());
         view
     }
@@ -619,6 +755,10 @@ pub enum RowHelp<'a> {
     /// A help glyph with this tip above it (`up` of the Svelte `row`: a row at the bottom of
     /// the pane).
     Up(&'a str),
+    /// A help glyph with this tip below it and the focus handle of the section
+    /// (`Help::with_focus`): the section opens the tip from code with
+    /// `window.focus(&handle, cx)` (`Reads`, `HighlightsSection.svelte` line 53).
+    Focus(&'a str, &'a FocusHandle),
 }
 
 /// One row of a section (`.setting`): the name with its help glyph at the left, the control
@@ -638,16 +778,16 @@ pub fn row_with(
     let c = theme(cx).colors;
     let glyph = match help {
         RowHelp::None => None,
-        RowHelp::Tip(tip) | RowHelp::Up(tip) => {
+        RowHelp::Tip(tip) | RowHelp::Up(tip) | RowHelp::Focus(tip, _) => {
             let glyph = Help::new(
                 SharedString::from(format!("row-{id}-help")),
                 name.to_owned(),
                 tip.to_owned(),
             );
-            Some(if matches!(help, RowHelp::Up(_)) {
-                glyph.up()
-            } else {
-                glyph
+            Some(match help {
+                RowHelp::Up(_) => glyph.up(),
+                RowHelp::Focus(_, focus) => glyph.with_focus(focus.clone()),
+                _ => glyph,
             })
         }
     };
@@ -684,4 +824,75 @@ pub fn row_with(
                 .child(control),
         )
         .into_any_element()
+}
+
+/// An info bar or the update bar between 2 rows of a section, with the gap of a section:
+/// 8 px above and below (`.settings-group > .infobar` of `components.css`). `id` is its debug
+/// selector.
+pub fn spaced_bar(id: impl Into<String>, bar: impl IntoElement) -> Div {
+    let id: String = id.into();
+    div().debug_selector(|| id).my(px(size::SPACE_2)).child(bar)
+}
+
+/// The app of a test of a section file on a quiet model of the sample mock
+/// ([`crate::model::quiet_sample_app`]): the test names no item of `fn8_ui`, so the source
+/// check of the gate passes. The test module of a package reaches the 5 sections with no
+/// public slot of their own through the `pub use` lines above.
+#[cfg(test)]
+pub(crate) mod test_app {
+    use fn8_types::config::Config;
+    use gpui::{AppContext as _, Entity, Render, TestAppContext, VisualTestContext};
+
+    use crate::model::{AppModel, Startup, quiet_sample_app};
+    use crate::screens::settings::SettingsView;
+    use crate::shell::{AppView, Route, ScreenId};
+
+    /// The window of the app on a quiet model at Settings > `slug`, with the config changed by
+    /// `change` before the window opens, the model, and the view of the section `name` of type
+    /// `S`.
+    pub(crate) fn section_with<'a, S: Render>(
+        cx: &'a mut TestAppContext,
+        slug: &str,
+        name: &str,
+        change: impl FnOnce(&mut Config),
+    ) -> (&'a mut VisualTestContext, Entity<AppModel>, Entity<S>) {
+        cx.update(|cx| {
+            crate::kit::init(cx);
+            crate::shell::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let model = cx.new(|cx| AppModel::new(quiet_sample_app(), Startup::Quiet, cx));
+        cx.run_until_parked();
+        model.update(cx, |model, cx| model.update_config(change, cx));
+        cx.run_until_parked();
+        let route = Route::settings(Some(slug));
+        let view_model = model.clone();
+        let (view, cx) = cx
+            .add_window_view(move |window, cx| AppView::new(view_model, route, false, window, cx));
+        cx.run_until_parked();
+        let section = view
+            .read_with(cx, |view, cx| {
+                view.screen_view(ScreenId::Settings)
+                    .cloned()
+                    .and_then(|settings| settings.downcast::<SettingsView>().ok())
+                    .and_then(|settings| settings.read(cx).section_of(name).cloned())
+            })
+            .expect("the section")
+            .downcast::<S>()
+            .expect("the type of the section");
+        (cx, model, section)
+    }
+
+    #[gpui::test]
+    fn a_section_with_no_slot_of_its_own_opens_on_the_sample_app(cx: &mut TestAppContext) {
+        use crate::screens::settings::HighlightsSection;
+        let (cx, model, _) =
+            section_with::<HighlightsSection>(cx, "highlights", "Highlights", |config| {
+                config.highlights.cap_bytes = 2_000_000_000;
+            });
+        let cap = model.read_with(cx, |model, cx| {
+            model.config(cx).map(|config| config.highlights.cap_bytes)
+        });
+        assert_eq!(cap, Some(2_000_000_000), "the change reached the model");
+    }
 }

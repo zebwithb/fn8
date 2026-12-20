@@ -7,8 +7,9 @@
 //! of each lane in the order of the export, [`StretchCache`] the samples of a part at a speed
 //! other than 1x, and [`lane_gain`] the gain of a lane. The player (`fn8-player`) plays them.
 //! The decoded track comes from `Backend::decode_track` as `fn8_ui::types::TrackAudio`, with no
-//! byte form to parse. The limiter of the mix is `fn8_media::limit` with
-//! `fn8_media::LIMIT_CEILING` (-1 dBFS), the limiter of the export.
+//! byte form to parse. The limiter of the export is `fn8_media::limit` with
+//! `fn8_media::LIMIT_CEILING` (-1 dBFS); the player limits its mix block by block with
+//! [`PlayerLimiter`], with the same ceiling.
 
 use std::collections::HashMap;
 
@@ -287,6 +288,60 @@ impl StretchCache {
     }
 }
 
+/// The ceiling of the limiter of the player: -1 dBFS, the ceiling of the limiter of the export
+/// (`fn8_media::LIMIT_CEILING`, which `fn8-view` does not depend on).
+pub const LIMIT_CEILING: f32 = 0.891_250_9;
+
+/// The release time of [`PlayerLimiter`] in seconds (`fn8_media::LIMIT_RELEASE_SECONDS`).
+pub const LIMIT_RELEASE_SECONDS: f64 = 0.08;
+
+/// The limiter of the sound of the player: block by block, with no look-ahead (the player
+/// plays each block at once). Each sample stays at or below [`LIMIT_CEILING`]: the gain falls
+/// at once to the gain that a peak needs (instant attack) and rises again with a release of
+/// [`LIMIT_RELEASE_SECONDS`]. The export limits the whole sound with `fn8_media::limit`, which
+/// looks 5 ms ahead: both keep each sample at or below the same ceiling, and they differ only
+/// in the shape of the gain around a peak.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerLimiter {
+    gain: f32,
+}
+
+impl Default for PlayerLimiter {
+    fn default() -> Self {
+        Self { gain: 1.0 }
+    }
+}
+
+impl PlayerLimiter {
+    /// Limit the interleaved stereo `samples` of `rate` samples each second, then apply
+    /// `volume` (the volume of the player, 0 to 1). The state goes on into the next block.
+    pub fn apply(&mut self, samples: &mut [f32], rate: f64, volume: f32) {
+        let release = 1.0 - (-1.0 / (LIMIT_RELEASE_SECONDS * rate)).exp() as f32;
+        let (frames, _) = samples.as_chunks_mut::<2>();
+        for [left, right] in frames {
+            let peak = left.abs().max(right.abs());
+            let need = if peak > LIMIT_CEILING {
+                LIMIT_CEILING / peak
+            } else {
+                1.0
+            };
+            self.gain = if need < self.gain {
+                need
+            } else {
+                self.gain + (1.0 - self.gain) * release
+            };
+            let gain = self.gain.min(need) * volume;
+            *left *= gain;
+            *right *= gain;
+        }
+    }
+
+    /// The gain of the limiter now (1: no limit).
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +471,33 @@ mod tests {
         cache.clear();
         let silent = cache.get(0, &[vec![0.0; 16_000]], 0.0, RATE, &segment);
         assert!(silent[0].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn the_player_limiter_keeps_each_sample_under_the_ceiling_and_lets_go_again() {
+        let rate = 48_000.0;
+        let mut limiter = PlayerLimiter::default();
+        // A quiet block does not change.
+        let mut quiet = vec![0.5f32, -0.5, 0.25, -0.25];
+        limiter.apply(&mut quiet, rate, 1.0);
+        assert_eq!(quiet, vec![0.5, -0.5, 0.25, -0.25]);
+        // A loud block: each sample at or below the ceiling.
+        let mut loud: Vec<f32> = (0..9600)
+            .map(|i| if i % 2 == 0 { 1.6 } else { -1.2 })
+            .collect();
+        limiter.apply(&mut loud, rate, 1.0);
+        assert!(
+            loud.iter().all(|s| s.abs() <= LIMIT_CEILING + 1e-6),
+            "a sample over the ceiling"
+        );
+        assert!(limiter.gain() < 0.6);
+        // The gain rises again in the next blocks (80 ms release): 1 s of quiet sound.
+        let mut after = vec![0.1f32; 96_000];
+        limiter.apply(&mut after, rate, 1.0);
+        assert!(limiter.gain() > 0.99, "the gain is {}", limiter.gain());
+        // The volume of the player applies after the limit.
+        let mut half = vec![0.5f32, 0.5];
+        limiter.apply(&mut half, rate, 0.5);
+        assert!((half[0] - 0.25).abs() < 0.01);
     }
 }

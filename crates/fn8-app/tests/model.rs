@@ -2820,3 +2820,416 @@ fn a_reply_of_a_model_call_that_is_older_than_an_event_changes_nothing(cx: &mut 
         voice_before
     );
 }
+
+// ---------- WP-GP18: the base round after the screens ----------
+
+use fn8_app::model::{PcState, UpdateState};
+use fn8_app::screens::settings::{KeyNotice, KeyRowsState, RowHelp, row_with, spaced_bar};
+use fn8_ui::backend::MockKeyTest;
+
+/// The value of `task` after the executor ran it.
+fn ended<T: 'static>(cx: &mut VisualTestContext, task: gpui::Task<T>) -> Option<T> {
+    let got: Rc<RefCell<Option<T>>> = Rc::default();
+    let put = Rc::clone(&got);
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| {
+            *put.borrow_mut() = Some(task.await);
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    got.borrow_mut().take()
+}
+
+#[gpui::test]
+fn a_quiet_model_shows_the_pc_check_and_the_update_that_a_test_sets(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let older = fn8_ui::pc_check::sample_pc_check();
+    let running = PcState {
+        read: true,
+        check: Some(older.clone()),
+        running: true,
+        error: None,
+    };
+    cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_pc(running.clone(), cx)));
+    let pc = model.read_with(cx, |m, cx| m.pc(cx).clone());
+    assert!(
+        pc.running,
+        "the run of the mockup `settings-pc-check-running`"
+    );
+    assert_eq!(pc.check, Some(older), "the older result stays");
+    let found = fn8_ui::UpdateInfo {
+        version: "0.2.0".into(),
+        sha: "abc1234".into(),
+        built_at: "2026-12-20".into(),
+        notes: vec!["Faster export".into()],
+        package: None,
+    };
+    let update = UpdateState {
+        found: Some(found.clone()),
+        ..UpdateState::default()
+    };
+    cx.update(|_, cx| model.update(cx, |m, cx| m.set_sample_update(update, cx)));
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.update(cx).found.clone()),
+        Some(found)
+    );
+}
+
+#[gpui::test]
+fn a_quiet_model_gives_the_programs_and_the_picks_that_a_test_sets(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, true);
+    let medal = fn8_ui::RunningProgram {
+        exe: "medal.exe".into(),
+        window: true,
+    };
+    cx.update(|_, cx| {
+        model.update(cx, |m, _| {
+            m.set_sample_running_programs(Ok(vec![medal.clone()]));
+            m.set_sample_game_programs(Ok(Vec::new()));
+        })
+    });
+    let running = cx.update(|_, cx| model.update(cx, |m, cx| m.running_programs(cx)));
+    assert_eq!(ended(cx, running), Some(Ok(vec![medal])));
+    let programs = cx.update(|_, cx| model.update(cx, |m, cx| m.game_programs(cx)));
+    assert_eq!(ended(cx, programs).map(|p| p.map(|p| p.len())), Some(Ok(0)));
+
+    // A pick that a test set: both pickers give it, with no `Not in demo` and no picker.
+    let before = model.read_with(cx, |m, cx| m.snack_id(cx));
+    let folder = std::path::PathBuf::from(r"D:\Games");
+    cx.update(|_, cx| model.update(cx, |m, _| m.set_sample_pick(Some(folder.clone()))));
+    let pick = cx.update(|window, cx| model.update(cx, |m, cx| m.choose_folder(None, window, cx)));
+    let pick = pick.expect("a task with the pick");
+    assert_eq!(ended(cx, pick), Some(Ok(Some(folder.clone()))));
+    let program = cx.update(|window, cx| model.update(cx, |m, cx| m.choose_program(window, cx)));
+    assert_eq!(
+        ended(cx, program.expect("a task with the pick")),
+        Some(Ok(Some(folder)))
+    );
+    // A cancel.
+    cx.update(|_, cx| model.update(cx, |m, _| m.set_sample_pick(None)));
+    let cancel =
+        cx.update(|window, cx| model.update(cx, |m, cx| m.choose_folder(None, window, cx)));
+    assert_eq!(ended(cx, cancel.expect("a task")), Some(Ok(None)));
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.snack_id(cx)),
+        before,
+        "a pick of a test shows no snackbar"
+    );
+}
+
+#[gpui::test]
+fn the_demo_shows_sample_voices_and_a_test_has_none(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let voices = |cx: &mut VisualTestContext| {
+        let task = model.read_with(cx, |m, cx| m.call(cx, |app| app.list_voices()));
+        ended(cx, task).expect("the voices")
+    };
+    assert!(voices(cx).is_empty(), "a test keeps no voice");
+    cx.update(|_, cx| model.update(cx, |m, cx| m.show_demo_samples(cx)));
+    cx.run_until_parked();
+    let shown = voices(cx);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(shown.iter().all(|v| v.clips > 0 && v.last_unix_ms > 0));
+    assert!(model.read_with(cx, |m, cx| m.pc(cx).check.is_some()));
+}
+
+#[gpui::test]
+fn a_held_key_test_waits_and_the_mock_gives_each_answer(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = app(cx, Route::Library, false);
+    let test = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| model.update(cx, |m, cx| m.test_key(fn8_ui::TestKey::Save, cx)))
+    };
+    // Held: the task waits (`Waiting` of the first run) until the test lets it go.
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(true)));
+    let waiting = test(cx);
+    let got: Rc<RefCell<Option<bool>>> = Rc::default();
+    let put = Rc::clone(&got);
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| {
+            *put.borrow_mut() = Some(waiting.await.is_ok_and(|r| r.pressed));
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), None, "a held test has no answer");
+    cx.update(|_, cx| model.update(cx, |m, _| m.hold_key_tests(false)));
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), Some(true), "the test ran after the hold");
+    // The answers of the mock.
+    mock.set_key_test(MockKeyTest::NotPressed);
+    let missed = test(cx);
+    assert_eq!(
+        ended(cx, missed).map(|r| r.map(|r| r.pressed)),
+        Some(Ok(false))
+    );
+    mock.set_key_test(MockKeyTest::Held);
+    let held = test(cx);
+    assert!(
+        matches!(ended(cx, held), Some(Err(_))),
+        "another program holds the key"
+    );
+}
+
+#[gpui::test]
+fn a_key_test_writes_the_newest_config_first(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    // A change that waits behind a write in flight: the test reads the new key from the file.
+    change(cx, &model, |c| c.capture.desktop = !c.capture.desktop);
+    change(cx, &model, |c| {
+        c.hotkey.save_vk = 0x78;
+        c.hotkey.save_mods = 0;
+    });
+    let test = cx.update(|_, cx| model.update(cx, |m, cx| m.test_key(fn8_ui::TestKey::Save, cx)));
+    let name = ended(cx, test).map(|r| r.map(|r| r.key_name));
+    assert_eq!(name, Some(Ok("F9".to_owned())));
+}
+
+#[gpui::test]
+fn update_config_task_tells_whether_the_write_landed(cx: &mut TestAppContext) {
+    let (mock, file) = mock_with_file("config-task");
+    let (_, model, _, cx) = app_on(cx, Arc::clone(&mock), Route::Library, false);
+    let before = mock.read_config().expect("config").capture.desktop;
+    let task = cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config_task(|c| c.capture.desktop = !before, cx)
+        })
+    });
+    assert_eq!(ended(cx, task), Some(true), "a good write");
+    assert_eq!(mock.read_config().expect("config").capture.desktop, !before);
+    // Another program holds the file: the write fails, and the window shows the file again.
+    let part = file.with_extension("toml.part");
+    std::fs::create_dir_all(&part).expect("a folder in the way");
+    let task = cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.update_config_task(|c| c.capture.desktop = before, cx)
+        })
+    });
+    assert_eq!(ended(cx, task), Some(false), "a failed write");
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.config(cx).map(|c| c.capture.desktop)),
+        Some(!before),
+        "the window took the file back"
+    );
+    std::fs::remove_dir_all(file.parent().expect("the folder")).ok();
+}
+
+/// A section of Settings for the tests of the frame: it counts its leaves and keeps the key
+/// rows that Settings gave it.
+struct FrameSection {
+    lefts: u32,
+    rows: Option<Entity<KeyRowsState>>,
+}
+
+impl Section for FrameSection {
+    fn new(
+        _: Entity<AppModel>,
+        _: Entity<AppView>,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> Self {
+        Self {
+            lefts: 0,
+            rows: None,
+        }
+    }
+
+    fn left(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) {
+        self.lefts += 1;
+    }
+
+    fn key_rows(&mut self, rows: Entity<KeyRowsState>, _: &mut gpui::Context<Self>) {
+        self.rows = Some(rows);
+    }
+}
+
+impl gpui::Render for FrameSection {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+const FRAME_SECTIONS: &[SectionEntry] = &[
+    SectionEntry::of::<FrameSection>("Alpha"),
+    SectionEntry::of::<FrameSection>("Beta"),
+];
+
+/// The test section `name` of the window `view`.
+fn frame_section(
+    cx: &mut VisualTestContext,
+    view: &Entity<AppView>,
+    name: &str,
+) -> Entity<FrameSection> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of(name).cloned())
+    })
+    .expect("the section")
+    .downcast::<FrameSection>()
+    .expect("a test section")
+}
+
+#[gpui::test]
+fn each_section_hears_a_leave_of_settings_and_not_a_change_of_section(cx: &mut TestAppContext) {
+    cx.update(|cx| use_sections(FRAME_SECTIONS, cx));
+    let (_, _, view, cx) = app(cx, Route::settings(Some("alpha")), false);
+    click(cx, "section-beta");
+    let lefts = |cx: &mut VisualTestContext| {
+        (
+            frame_section(cx, &view, "Alpha").read_with(cx, |s, _| s.lefts),
+            frame_section(cx, &view, "Beta").read_with(cx, |s, _| s.lefts),
+        )
+    };
+    assert_eq!(lefts(cx), (0, 0), "a change of section is no leave");
+    go(cx, &view, Route::Library);
+    assert_eq!(lefts(cx), (1, 1), "each built section hears the leave");
+    go(cx, &view, Route::settings(Some("alpha")));
+    assert_eq!(lefts(cx), (1, 1));
+}
+
+#[gpui::test]
+fn the_sections_share_1_state_of_the_key_rows_and_a_leave_clears_its_notices(
+    cx: &mut TestAppContext,
+) {
+    use fn8_view::format::KeyRole;
+    cx.update(|cx| use_sections(FRAME_SECTIONS, cx));
+    let (_, _, view, cx) = app(cx, Route::settings(Some("alpha")), false);
+    click(cx, "section-beta");
+    let alpha = frame_section(cx, &view, "Alpha").read_with(cx, |s, _| s.rows.clone());
+    let beta = frame_section(cx, &view, "Beta").read_with(cx, |s, _| s.rows.clone());
+    let rows = alpha.expect("the key rows of Alpha");
+    assert_eq!(
+        Some(rows.entity_id()),
+        beta.map(|rows| rows.entity_id()),
+        "1 state for both sections"
+    );
+    let notice = || KeyNotice {
+        kind: fn8_app::kit::MarkKind::Ok,
+        title: "F8 works".into(),
+        detail: None,
+        tip: String::new(),
+        retry: false,
+    };
+    // 1 test at a time.
+    let visit = cx.update(|_, cx| rows.update(cx, |r, cx| r.start(KeyRole::Save, cx)));
+    let second = cx.update(|_, cx| rows.update(cx, |r, cx| r.start(KeyRole::Talk, cx)));
+    assert!(visit.is_some() && second.is_none(), "a second test waits");
+    cx.update(|_, cx| {
+        rows.update(cx, |r, cx| {
+            r.end(KeyRole::Save, visit.unwrap_or(0), Some(notice()), cx)
+        })
+    });
+    assert!(rows.read_with(cx, |r, _| r.notice(KeyRole::Save).is_some()));
+    // A test that ends after a leave shows nothing, and the leave clears the notices.
+    let late = cx.update(|_, cx| rows.update(cx, |r, cx| r.start(KeyRole::Long, cx)));
+    go(cx, &view, Route::Library);
+    assert!(rows.read_with(cx, |r, _| r.notice(KeyRole::Save).is_none()));
+    cx.update(|_, cx| {
+        rows.update(cx, |r, cx| {
+            r.end(KeyRole::Long, late.unwrap_or(0), Some(notice()), cx)
+        })
+    });
+    assert!(rows.read_with(cx, |r, _| {
+        r.notice(KeyRole::Long).is_none() && r.testing().is_none()
+    }));
+}
+
+#[gpui::test]
+fn a_spaced_bar_has_8_px_above_and_below(cx: &mut TestAppContext) {
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
+    let cx = common::open(cx, |_, _| {
+        gpui::div()
+            .flex()
+            .flex_col()
+            .child(gpui::div().h(px(20.0)).debug_selector(|| "above".into()))
+            .child(spaced_bar("bar", gpui::div().h(px(30.0))))
+            .child(gpui::div().h(px(20.0)).debug_selector(|| "below".into()))
+            .into_any_element()
+    });
+    cx.run_until_parked();
+    let above = cx.debug_bounds("above").expect("above");
+    let bar = cx.debug_bounds("bar").expect("the bar");
+    let below = cx.debug_bounds("below").expect("below");
+    assert_eq!(f32::from(bar.top() - above.bottom()), 8.0);
+    assert_eq!(f32::from(below.top() - bar.bottom()), 8.0);
+}
+
+#[gpui::test]
+fn a_row_with_a_focus_handle_opens_its_tip_from_code(cx: &mut TestAppContext) {
+    let handle: Rc<RefCell<Option<gpui::FocusHandle>>> = Rc::default();
+    let made = Rc::clone(&handle);
+    let cx = common::open(cx, move |_, cx| {
+        let focus = made
+            .borrow_mut()
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        row_with(
+            "reads",
+            "Reads",
+            RowHelp::Focus("fn8 reads the kill feed.", &focus),
+            fn8_app::kit::text("reads-value", "Own recording only"),
+            cx,
+        )
+    });
+    assert!(!tree(cx).contains("\"Tooltip\""), "no tip at rest");
+    let focus = handle.borrow().clone().expect("the handle");
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    assert_eq!(focused_name(cx).as_deref(), Some("Help: Reads"));
+    assert!(
+        tree(cx).contains("\"Tooltip\""),
+        "a focus from code opens the tip of the row"
+    );
+}
+
+#[gpui::test]
+fn the_editor_state_tells_its_leave_and_counts_each_change_of_the_edits(cx: &mut TestAppContext) {
+    let EditorApp {
+        view,
+        state,
+        duration,
+        cx,
+        ..
+    } = editor_app(cx);
+    let heard = cx.update(|_, cx| {
+        let state = state.clone();
+        cx.new(|cx| Part {
+            heard: Vec::new(),
+            _subscription: cx.subscribe(&state, |part: &mut Part, _, event, _| {
+                part.heard.push(event.clone())
+            }),
+        })
+    });
+    assert!(
+        state.read_with(cx, |s, _| s.shown()),
+        "the open editor shows"
+    );
+    let revision = |cx: &mut VisualTestContext| state.read_with(cx, |s, _| s.edits_revision());
+    let loaded = revision(cx);
+    trim(cx, &state, 1000.0, duration);
+    assert_eq!(revision(cx), loaded + 1, "a commit");
+    cx.update(|_, cx| state.update(cx, |s, cx| s.undo(cx)));
+    assert_eq!(revision(cx), loaded + 2, "an undo");
+    cx.update(|_, cx| state.update(cx, |s, cx| s.redo(cx)));
+    assert_eq!(revision(cx), loaded + 3, "a redo");
+    // The leave: `shown` is false, the parts hear `Left` once.
+    go(cx, &view, Route::Library);
+    assert!(!state.read_with(cx, |s, _| s.shown()));
+    let lefts = heard.read_with(cx, |p, _| {
+        p.heard.iter().filter(|e| **e == EditorEvent::Left).count()
+    });
+    assert_eq!(lefts, 1, "the parts heard the leave");
+    // A new open shows again and changes the revision.
+    let path = state
+        .read_with(cx, |s, _| s.path().cloned())
+        .expect("the clip");
+    go(cx, &view, Route::Editor { path });
+    assert!(state.read_with(cx, |s, _| s.shown()));
+    assert!(revision(cx) > loaded + 3, "an open");
+}
