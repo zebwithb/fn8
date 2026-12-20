@@ -530,6 +530,24 @@ fn the_list_is_1_tab_stop_with_up_down_and_del(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_held_del_removes_1_voice(cx: &mut TestAppContext) {
+    let (mock, _, _, cx) = open(cx, with_voices(&["Mira", "Alex", "Sam"]), "subtitles");
+    click(cx, "voice-0");
+    keys(cx, "delete");
+    assert_eq!(mock.voices().list().len(), 2);
+    // Windows repeats a held key as key-down events with `is_held`.
+    for _ in 0..5 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("delete").expect("a key"),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(mock.voices().list().len(), 2, "the repeats remove no voice");
+}
+
+#[gpui::test]
 fn del_removes_the_voice_of_the_row_whose_cross_has_the_focus(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex", "Sam"]), "subtitles");
     click(cx, "voice-0");

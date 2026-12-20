@@ -471,6 +471,13 @@ impl SubtitlesSection {
         match kit::key(event) {
             Some("down") => self.active = (self.active + 1).min(count - 1),
             Some("up") => self.active = self.active.saturating_sub(1),
+            // A held Del is 1 remove: Windows repeats the key, the focus stays on the row of
+            // the place, and each repeat would remove the next voice (the undo keeps only
+            // the last one).
+            Some("delete") if event.is_held => {
+                cx.stop_propagation();
+                return;
+            }
             Some("delete") => {
                 let voice = self.voices[self.active.min(count - 1)].clone();
                 self.remove_voice(&voice, window, cx);
