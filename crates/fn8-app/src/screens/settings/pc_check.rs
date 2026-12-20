@@ -15,8 +15,8 @@ use fn8_view::pc_check::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use super::app::local_now;
@@ -290,4 +290,3 @@ impl Render for PcCheckSection {
             )
     }
 }
-

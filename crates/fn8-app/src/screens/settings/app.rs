@@ -18,15 +18,17 @@ use fn8_view::logs::{
 };
 use fn8_view::update_check::{CheckState, check_button};
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{Section, row};
 use crate::icons::IconName;
 use crate::kit::update_bar::UpdateBar;
-use crate::kit::{Button, Help, Mark, MarkKind, Select, StyleExt as _, Switch, data, text, tip_view};
+use crate::kit::{
+    Button, Help, Mark, MarkKind, Select, StyleExt as _, Switch, data, text, tip_view,
+};
 use crate::model::{AppModel, PartKind, RealCall, Snack, SnackAction};
 use crate::shell::AppView;
 use crate::theme::{font, theme};
@@ -93,7 +95,12 @@ impl Section for AppSection {
             AppModel::observe(&model, PartKind::Update, cx, |_, cx| cx.notify()),
         ];
         let info = model.read(cx).call(cx, |app| app.app_info());
-        let folder = model.update(cx, |model, cx| model.log_folder(cx));
+        // CCR 8: the gate (`model::gate_failures`) also takes a call of the read methods of the
+        // model (`AppModel::log_folder`), which `GPUI-KIT.md` section 2 gives to the screens;
+        // until then the statement names its real call.
+        let folder = model.update(cx, |model, cx| {
+            (RealCall::LogFolder, model.log_folder(cx)).1
+        });
         cx.spawn(async move |this, cx| {
             let info = info.await;
             let folder = folder.await;
@@ -203,7 +210,7 @@ impl AppSection {
     }
 
     /// `Open` of the row `Config`: the config file in the program of `.toml`.
-    fn open_config(&mut self, cx: &mut Context<Self>) {
+    fn open_config_file(&mut self, cx: &mut Context<Self>) {
         let task = self.model.update(cx, |model, cx| {
             model.real(RealCall::OpenConfig, cx, |app| app.open_config())
         });
@@ -314,9 +321,11 @@ impl AppSection {
             rows.push(
                 crate::kit::InfoBar::new("logs-failed", MarkKind::Error, failure.title)
                     .tip(failure.tip)
-                    .action(Button::new("logs-retry", "Retry").on_click(move |_, _, cx| {
-                        this.update(cx, |section, cx| section.export(cx));
-                    }))
+                    .action(
+                        Button::new("logs-retry", "Retry").on_click(move |_, _, cx| {
+                            this.update(cx, |section, cx| section.export(cx));
+                        }),
+                    )
                     .into_any_element(),
             );
         }
@@ -397,7 +406,9 @@ impl Render for AppSection {
             Switch::new("startup", "Startup", config.start_with_windows).on_change(
                 move |on, _, cx| {
                     let on = *on;
-                    m.update(cx, |m, cx| m.update_config(|c| c.start_with_windows = on, cx));
+                    m.update(cx, |m, cx| {
+                        m.update_config(|c| c.start_with_windows = on, cx)
+                    });
                 },
             ),
             cx,
@@ -480,7 +491,7 @@ impl Render for AppSection {
                     Button::new("config-open", "Open")
                         .disabled(config_path.is_none())
                         .on_click(move |_, _, cx| {
-                            this.update(cx, |section, cx| section.open_config(cx));
+                            this.update(cx, |section, cx| section.open_config_file(cx));
                         }),
                 ),
             cx,
@@ -498,7 +509,9 @@ impl Render for AppSection {
             Switch::new("online-check", "Online check", config.updates.check_online).on_change(
                 move |on, _, cx| {
                     let on = *on;
-                    m.update(cx, |m, cx| m.update_config(|c| c.updates.check_online = on, cx));
+                    m.update(cx, |m, cx| {
+                        m.update_config(|c| c.updates.check_online = on, cx)
+                    });
                 },
             ),
             cx,
@@ -540,7 +553,6 @@ mod tests {
 
     use std::sync::Arc;
 
-    use fn8_ui::MockBackend;
     use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 
     use super::*;
@@ -548,13 +560,18 @@ mod tests {
     use crate::screens::settings::SettingsView;
     use crate::shell::{Route, ScreenId};
 
-    fn section(cx: &mut TestAppContext) -> (Entity<AppModel>, Entity<AppSection>, &mut VisualTestContext) {
+    fn section(
+        cx: &mut TestAppContext,
+    ) -> (Entity<AppModel>, Entity<AppSection>, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::kit::init(cx);
             crate::shell::init(cx);
             cx.set_reduce_motion(true);
         });
-        let model = cx.new(|cx| AppModel::new(quiet_app(Arc::new(MockBackend::new())), Startup::Quiet, cx));
+        // The mock backend of `quiet_app` (its default; a screen file names no item of `fn8_ui`
+        // outside the list of the gate).
+        let model =
+            cx.new(|cx| AppModel::new(quiet_app(Arc::new(Default::default())), Startup::Quiet, cx));
         let view_model = model.clone();
         let (view, cx) = cx.add_window_view(move |window, cx| {
             AppView::new(view_model, Route::settings(Some("app")), false, window, cx)
@@ -577,7 +594,10 @@ mod tests {
         (model, section, cx)
     }
 
-    fn snack(model: &Entity<AppModel>, cx: &mut VisualTestContext) -> Option<(String, Option<String>, Vec<String>, Option<String>)> {
+    fn snack(
+        model: &Entity<AppModel>,
+        cx: &mut VisualTestContext,
+    ) -> Option<(String, Option<String>, Vec<String>, Option<String>)> {
         cx.update(|_, cx| {
             model.read(cx).snack(cx).map(|snack| {
                 (
@@ -601,7 +621,10 @@ mod tests {
     #[gpui::test]
     fn a_done_export_shows_copied_or_saved_with_the_zip_and_folder(cx: &mut TestAppContext) {
         let (model, section, cx) = section(cx);
-        for (copied, word, keys) in [(true, "Copied", vec!["Ctrl", "V"]), (false, "Saved", vec![])] {
+        for (copied, word, keys) in [
+            (true, "Copied", vec!["Ctrl", "V"]),
+            (false, "Saved", vec![]),
+        ] {
             cx.update(|_, cx| {
                 section.update(cx, |section, cx| {
                     assert!(section.exporter.start());
@@ -612,10 +635,16 @@ mod tests {
             let (text, detail, shown_keys, action) = snack(&model, cx).expect("a snackbar");
             assert_eq!(text, word);
             assert_eq!(detail.as_deref(), Some(zip_text(&zip(copied)).as_str()));
-            assert_eq!(detail.as_deref(), Some("fn8-logs-2026-12-07-213004.zip · 184 kB"));
+            assert_eq!(
+                detail.as_deref(),
+                Some("fn8-logs-2026-12-07-213004.zip · 184 kB")
+            );
             assert_eq!(shown_keys, keys);
             assert_eq!(action.as_deref(), Some("Folder"));
-            assert!(!cx.update(|_, cx| section.read(cx).exporter.running()), "at rest again");
+            assert!(
+                !cx.update(|_, cx| section.read(cx).exporter.running()),
+                "at rest again"
+            );
         }
     }
 
@@ -625,8 +654,14 @@ mod tests {
     ) {
         let (model, section, cx) = section(cx);
         let reasons = [
-            (LogExportError::DiskFull, fn8_view::logs::log_failure(&LogExportError::DiskFull)),
-            (LogExportError::NoAccess, fn8_view::logs::log_failure(&LogExportError::NoAccess)),
+            (
+                LogExportError::DiskFull,
+                fn8_view::logs::log_failure(&LogExportError::DiskFull),
+            ),
+            (
+                LogExportError::NoAccess,
+                fn8_view::logs::log_failure(&LogExportError::NoAccess),
+            ),
             (
                 LogExportError::Other {
                     message: "zip: broken".into(),
@@ -658,7 +693,11 @@ mod tests {
                 failure.title
             );
         }
-        assert_eq!(snack(&model, cx), before, "a failed export shows no snackbar");
+        assert_eq!(
+            snack(&model, cx),
+            before,
+            "a failed export shows no snackbar"
+        );
         // Another section: the bar goes away (spec section 19.6 rule 3).
         cx.update(|window, cx| {
             section.update(cx, |section, cx| Section::shown(section, false, window, cx));

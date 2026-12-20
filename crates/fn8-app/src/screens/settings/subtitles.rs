@@ -38,7 +38,8 @@ use crate::theme::{font, size, theme};
 pub const TIP_AUTO: &str =
     "After each save, fn8 makes the subtitles when no game records and no export runs.";
 /// The help of `Auto subtitles` with no model on the disk.
-pub const TIP_AUTO_NO_MODEL: &str = "Download the model first, because automatic subtitles need it.";
+pub const TIP_AUTO_NO_MODEL: &str =
+    "Download the model first, because automatic subtitles need it.";
 /// The help of the row `Model` with the model on the disk.
 pub const TIP_MODEL_READY: &str =
     "The speech model runs on this PC, and Remove gives the disk space back.";
@@ -336,10 +337,9 @@ impl SubtitlesSection {
     fn remove_voice(&mut self, voice: &VoiceInfo, cx: &mut Context<Self>) {
         let id = voice.id.clone();
         let name = voice.name.clone();
-        let task = self
-            .model
-            .read(cx)
-            .call(cx, move |app| app.remove_voice(id).map(|_| app.list_voices()));
+        let task = self.model.read(cx).call(cx, move |app| {
+            app.remove_voice(id).map(|_| app.list_voices())
+        });
         self.voices_changed(task, "Voice removed", Some(name), cx);
     }
 
@@ -465,11 +465,12 @@ impl SubtitlesSection {
                 Which::Speech => tip_model(total_bytes),
                 Which::Voice => tip_voice_model(total_bytes),
             },
-            ModelState::None { download_bytes, .. }
-            | ModelState::Failed { download_bytes, .. } => match which {
-                Which::Speech => tip_model(download_bytes),
-                Which::Voice => tip_voice_model(download_bytes),
-            },
+            ModelState::None { download_bytes, .. } | ModelState::Failed { download_bytes, .. } => {
+                match which {
+                    Which::Speech => tip_model(download_bytes),
+                    Which::Voice => tip_voice_model(download_bytes),
+                }
+            }
         };
         let this = cx.entity();
         let control = div().flex().items_center().gap(px(6.0));
@@ -498,10 +499,7 @@ impl SubtitlesSection {
                 ),
             ModelState::Ready { disk_bytes } => control
                 .child(Mark::new(format!("{id}-ready"), MarkKind::Ok))
-                .child(data(
-                    format!("{id}-disk"),
-                    format!("{} MB", mb(disk_bytes)),
-                ))
+                .child(data(format!("{id}-disk"), format!("{} MB", mb(disk_bytes))))
                 .child(
                     Button::new(format!("{id}-remove"), "Remove").on_click(move |_, _, cx| {
                         this.update(cx, |section, cx| match which {
@@ -510,16 +508,15 @@ impl SubtitlesSection {
                         });
                     }),
                 ),
-            ModelState::None { download_bytes, .. }
-            | ModelState::Failed { download_bytes, .. } => control
-                .child(data(format!("{id}-size"), size(download_bytes)))
-                .child(
-                    Button::new(format!("{id}-download"), "Download").on_click(
+            ModelState::None { download_bytes, .. } | ModelState::Failed { download_bytes, .. } => {
+                control
+                    .child(data(format!("{id}-size"), size(download_bytes)))
+                    .child(Button::new(format!("{id}-download"), "Download").on_click(
                         move |_, _, cx| {
                             this.update(cx, |section, cx| section.download(which, cx));
                         },
-                    ),
-                ),
+                    ))
+            }
         };
         let row = row(id, name, &tip, control, cx);
         let ModelState::Failed {
@@ -538,17 +535,13 @@ impl SubtitlesSection {
             .flex_col()
             .child(row)
             .child(
-                InfoBar::new(
-                    format!("{id}-failed"),
-                    MarkKind::Error,
-                    "Download failed",
-                )
-                .tip(tip)
-                .action(
-                    Button::new(format!("{id}-retry"), "Retry").on_click(move |_, _, cx| {
-                        this.update(cx, |section, cx| section.download(which, cx));
-                    }),
-                ),
+                InfoBar::new(format!("{id}-failed"), MarkKind::Error, "Download failed")
+                    .tip(tip)
+                    .action(Button::new(format!("{id}-retry"), "Retry").on_click(
+                        move |_, _, cx| {
+                            this.update(cx, |section, cx| section.download(which, cx));
+                        },
+                    )),
             )
             .into_any_element()
     }
@@ -704,12 +697,16 @@ impl Render for SubtitlesSection {
             "auto-subtitles",
             "Auto subtitles",
             if ready { TIP_AUTO } else { TIP_AUTO_NO_MODEL },
-            Switch::new("auto-subtitles", "Auto subtitles", ready && config.subtitles.auto)
-                .disabled(!ready)
-                .on_change(move |on, _, cx| {
-                    let on = *on;
-                    m.update(cx, |m, cx| m.update_config(|c| c.subtitles.auto = on, cx));
-                }),
+            Switch::new(
+                "auto-subtitles",
+                "Auto subtitles",
+                ready && config.subtitles.auto,
+            )
+            .disabled(!ready)
+            .on_change(move |on, _, cx| {
+                let on = *on;
+                m.update(cx, |m, cx| m.update_config(|c| c.subtitles.auto = on, cx));
+            }),
             cx,
         ));
         if let Some(speech) = models.speech {

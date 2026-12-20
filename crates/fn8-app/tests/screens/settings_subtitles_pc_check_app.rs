@@ -62,22 +62,39 @@ fn event(model: &Entity<AppModel>, event: UiEvent, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The labels of the nodes of `role` in the order of the tree.
-fn labels(cx: &mut VisualTestContext, role: &str) -> Vec<String> {
+/// The labels of the nodes of `role` below the node `parent_role` named `parent`, in the order
+/// of the tree (`labels_in` of `tests/kit_shared.rs`).
+fn labels(cx: &mut VisualTestContext, parent_role: &str, parent: &str, role: &str) -> Vec<String> {
     let tree: serde_json::Value = serde_json::from_str(&tree(cx)).expect("JSON");
-    let nodes = tree["nodes"].as_object().expect("nodes");
-    let mut found: Vec<(u64, String)> = nodes
-        .iter()
-        .filter(|(_, node)| node["aria"]["role"].as_str() == Some(role))
-        .filter_map(|(id, node)| {
-            Some((
-                id.parse().ok()?,
-                node["aria"]["label"].as_str()?.to_owned(),
-            ))
+    let all = &tree["nodes"];
+    let start = all
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.iter())
+        .find(|(_, node)| {
+            node["aria"]["role"].as_str() == Some(parent_role)
+                && node["aria"]["label"].as_str() == Some(parent)
         })
-        .collect();
-    found.sort();
-    found.into_iter().map(|(_, label)| label).collect()
+        .map(|(key, _)| key.clone());
+    let mut out = Vec::new();
+    let mut stack: Vec<String> = start.into_iter().collect();
+    while let Some(key) = stack.pop() {
+        let node = &all[&key];
+        if node["aria"]["role"].as_str() == Some(role)
+            && let Some(label) = node["aria"]["label"].as_str()
+        {
+            out.push(label.to_owned());
+        }
+        if let Some(children) = node["children"].as_array() {
+            stack.extend(
+                children
+                    .iter()
+                    .rev()
+                    .filter_map(|child| child.as_str().map(str::to_owned)),
+            );
+        }
+    }
+    out
 }
 
 /// The stored config of the mock.
@@ -88,6 +105,13 @@ fn stored(mock: &MockBackend) -> fn8_types::config::Config {
 /// Let `ms` pass on the clock of the test.
 fn wait(cx: &mut VisualTestContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// The time of a menu to open or close, and a frame (`settle` of `tests/model.rs`).
+fn settle(cx: &mut VisualTestContext) {
+    wait(cx, 300);
+    cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
 
@@ -169,7 +193,10 @@ fn download_shows_the_model_and_turns_auto_subtitles_on(cx: &mut TestAppContext)
     click(cx, "auto-subtitles");
     assert!(!stored(&mock).subtitles.auto, "a disabled switch");
     click(cx, "model-download");
-    assert!(tree(cx).contains("\"Remove\""), "the mock model is ready at once");
+    assert!(
+        tree(cx).contains("\"Remove\""),
+        "the mock model is ready at once"
+    );
     assert!(matches!(
         cx.update(|_, cx| model.read(cx).models(cx).speech),
         Some(ModelState::Ready { .. })
@@ -181,7 +208,9 @@ fn download_shows_the_model_and_turns_auto_subtitles_on(cx: &mut TestAppContext)
 /// `Auto subtitles` on in the stored config and the model.
 fn auto_on(model: &Entity<AppModel>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
-        model.update(cx, |model, cx| model.update_config(|c| c.subtitles.auto = true, cx));
+        model.update(cx, |model, cx| {
+            model.update_config(|c| c.subtitles.auto = true, cx)
+        });
     });
     cx.run_until_parked();
 }
@@ -191,15 +220,22 @@ fn auto_shown(model: &Entity<AppModel>, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui::test]
-fn remove_then_ctrl_z_within_8_s_gives_the_model_and_auto_subtitles_back(
-    cx: &mut TestAppContext,
-) {
+fn remove_then_ctrl_z_within_8_s_gives_the_model_and_auto_subtitles_back(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, MockBackend::new(), "subtitles");
     auto_on(&model, cx);
     click(cx, "model-remove");
-    assert_eq!(snack(&model, cx).map(|s| s.0).as_deref(), Some("Model removed"));
-    assert!(!stored(&mock).subtitles.auto, "Remove turns Auto subtitles off");
-    assert!(!auto_shown(&model, cx), "the section reads the config again");
+    assert_eq!(
+        snack(&model, cx).map(|s| s.0).as_deref(),
+        Some("Model removed")
+    );
+    assert!(
+        !stored(&mock).subtitles.auto,
+        "Remove turns Auto subtitles off"
+    );
+    assert!(
+        !auto_shown(&model, cx),
+        "the section reads the config again"
+    );
     assert!(tree(cx).contains("\"Download\""));
     wait(cx, 7_000);
     keys(cx, "ctrl-z");
@@ -253,7 +289,10 @@ fn after_remove_another_change_keeps_auto_subtitles_off(cx: &mut TestAppContext)
     click(cx, "model-remove");
     click(cx, "remember-voices");
     let config = stored(&mock);
-    assert!(!config.subtitles.remember_voices, "the other change is written");
+    assert!(
+        !config.subtitles.remember_voices,
+        "the other change is written"
+    );
     assert!(!config.subtitles.auto, "and Auto subtitles stays off");
 }
 
@@ -296,7 +335,10 @@ fn no_voice_shows_no_voices_and_no_more(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_cross_of_a_voice_removes_it_with_undo(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex"]), "subtitles");
-    assert_eq!(labels(cx, "ListItem"), ["Alex, 0 clips", "Mira, 0 clips"]);
+    assert_eq!(
+        labels(cx, "List", "Voices", "ListItem"),
+        ["Alex, 0 clips", "Mira, 0 clips"]
+    );
     assert!(tree(cx).contains("\"0 clips · "), "the count and the day");
     // The rows are A to Z: Alex is row 0, Mira row 1.
     click(cx, "voice-1-remove");
@@ -304,13 +346,16 @@ fn the_cross_of_a_voice_removes_it_with_undo(cx: &mut TestAppContext) {
         snack(&model, cx),
         Some(("Voice removed".into(), Some("Mira".into())))
     );
-    assert_eq!(labels(cx, "ListItem"), ["Alex, 0 clips"]);
+    assert_eq!(labels(cx, "List", "Voices", "ListItem"), ["Alex, 0 clips"]);
     let undo = cx.update(|_, cx| model.read(cx).snack(cx).and_then(|s| s.action.clone()));
     let undo = undo.expect("Undo");
     cx.update(|window, cx| (undo.run)(window, cx));
     cx.run_until_parked();
     assert_eq!(mock.voices().list().len(), 2);
-    assert_eq!(labels(cx, "ListItem"), ["Alex, 0 clips", "Mira, 0 clips"]);
+    assert_eq!(
+        labels(cx, "List", "Voices", "ListItem"),
+        ["Alex, 0 clips", "Mira, 0 clips"]
+    );
 }
 
 #[gpui::test]
@@ -321,7 +366,11 @@ fn the_list_is_1_tab_stop_with_up_down_and_del(cx: &mut TestAppContext) {
     keys(cx, "down");
     assert_eq!(focused_name(cx).as_deref(), Some("Mira, 0 clips"));
     keys(cx, "up up");
-    assert_eq!(focused_name(cx).as_deref(), Some("Alex, 0 clips"), "the first row stays");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Alex, 0 clips"),
+        "the first row stays"
+    );
     keys(cx, "delete");
     assert_eq!(
         snack(&model, cx),
@@ -334,7 +383,9 @@ fn the_list_is_1_tab_stop_with_up_down_and_del(cx: &mut TestAppContext) {
 fn remove_all_removes_each_voice_with_the_count(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = open(cx, with_voices(&["Mira", "Alex"]), "subtitles");
     click(cx, "voices-more-button");
+    settle(cx);
     click(cx, "voices-more-menu-item-0");
+    settle(cx);
     assert_eq!(
         snack(&model, cx),
         Some(("Voices removed".into(), Some("2".into())))
@@ -384,7 +435,10 @@ fn the_first_run_shows_checking_and_running(cx: &mut TestAppContext) {
     assert!(shown.contains("\"Checking\""));
     assert!(shown.contains(TIP_LAST_RUN));
     assert!(shown.contains(TIP_FOUND));
-    assert!(!shown.contains("\"Findings by level\""), "no cell before the first result");
+    assert!(
+        !shown.contains("\"Findings by level\""),
+        "no cell before the first result"
+    );
     assert!(shown.contains("\"Running\""));
     // A click on `Running` does nothing: no run, no `Not in demo`.
     click(cx, "pc-run");
@@ -395,16 +449,22 @@ fn the_first_run_shows_checking_and_running(cx: &mut TestAppContext) {
 fn the_findings_show_the_worst_first_with_the_words_of_the_levels(cx: &mut TestAppContext) {
     let (_, model, _, cx) = open(cx, MockBackend::new(), "pc-check");
     let check = three_levels();
-    event(&model, UiEvent::PcCheck { check: check.clone() }, cx);
+    event(
+        &model,
+        UiEvent::PcCheck {
+            check: check.clone(),
+        },
+        cx,
+    );
     let sorted: Vec<String> = sort_findings(&check.findings)
         .into_iter()
         .map(|f| f.name)
         .collect();
-    let items = labels(cx, "ListItem");
+    let items = labels(cx, "List", "Findings", "ListItem");
     assert_eq!(items, sorted, "the order of fn8_view::pc_check");
     assert_eq!(items[0], "Save key taken by another program");
     // The marks of the list and the cells are named by the words of the levels.
-    let marks = labels(cx, "Image");
+    let marks = labels(cx, "Group", "PC check", "Image");
     for level in LEVELS {
         assert!(marks.iter().any(|m| m == level.word), "{}", level.word);
     }
@@ -428,14 +488,23 @@ fn no_finding_shows_nothing_found(cx: &mut TestAppContext) {
     event(&model, UiEvent::PcCheck { check }, cx);
     let shown = tree(cx);
     assert!(shown.contains("\"Nothing found\""));
-    assert!(shown.contains("\"Findings by level\""), "the 3 cells show at all times");
+    assert!(
+        shown.contains("\"Findings by level\""),
+        "the 3 cells show at all times"
+    );
     assert_eq!(count_nodes(cx, "ListItem", None), 0);
 }
 
 #[gpui::test]
 fn run_and_open_go_through_the_gate(cx: &mut TestAppContext) {
     let (_, model, _, cx) = open(cx, MockBackend::new(), "pc-check");
-    event(&model, UiEvent::PcCheck { check: three_levels() }, cx);
+    event(
+        &model,
+        UiEvent::PcCheck {
+            check: three_levels(),
+        },
+        cx,
+    );
     click(cx, "pc-run");
     assert_eq!(
         snack(&model, cx),
@@ -451,7 +520,13 @@ fn run_and_open_go_through_the_gate(cx: &mut TestAppContext) {
 #[gpui::test]
 fn change_key_opens_save_on_the_change_of_the_key(cx: &mut TestAppContext) {
     let (_, model, view, cx) = open(cx, MockBackend::new(), "pc-check");
-    event(&model, UiEvent::PcCheck { check: three_levels() }, cx);
+    event(
+        &model,
+        UiEvent::PcCheck {
+            check: three_levels(),
+        },
+        cx,
+    );
     click(
         cx,
         "pc-list-save_key_taken:Save key taken by another program-action",
@@ -516,7 +591,13 @@ fn last_f8_shows_each_text_of_fn8_view(cx: &mut TestAppContext) {
     ];
     for result in results {
         let status = status_with(result.clone());
-        event(&model, UiEvent::Status { status: Some(status.clone()) }, cx);
+        event(
+            &model,
+            UiEvent::Status {
+                status: Some(status.clone()),
+            },
+            cx,
+        );
         let press = press_view(Some(&status), 1_765_000_000_000, 0);
         let shown = tree(cx);
         let word = press.word.expect("a word");
@@ -536,7 +617,9 @@ fn the_logs_row_shows_the_folder_and_its_buttons_go_through_the_gate(cx: &mut Te
     let (_, model, _, cx) = open(cx, MockBackend::new(), "app");
     let folder = fn8_ui::backend::sample_log_folder().display().to_string();
     let shown = tree(cx);
-    assert!(shown.contains(&fn8_view::logs::short_path(&folder)), "the folder");
+    // The tree is JSON: the path has its backslashes escaped there.
+    let path = serde_json::to_string(&fn8_view::logs::short_path(&folder)).expect("JSON");
+    assert!(shown.contains(&path), "the folder");
     assert!(shown.contains(fn8_view::logs::LOGS_TIP));
     click(cx, "logs-open");
     assert_eq!(
@@ -550,7 +633,10 @@ fn the_logs_row_shows_the_folder_and_its_buttons_go_through_the_gate(cx: &mut Te
     );
     let shown = tree(cx);
     assert!(shown.contains("\"Export logs\""));
-    assert!(!shown.contains("\"Exporting\""), "the button is at rest again");
+    assert!(
+        !shown.contains("\"Exporting\""),
+        "the button is at rest again"
+    );
 }
 
 #[gpui::test]
@@ -567,10 +653,15 @@ fn theme_motion_preview_startup_and_online_check_write_the_config(cx: &mut TestA
     let (mock, _, _, cx) = open(cx, MockBackend::new(), "app");
     let before = stored(&mock);
     click(cx, "theme");
+    settle(cx);
     click(cx, "theme-menu-item-1");
+    settle(cx);
     assert_eq!(stored(&mock).ui.theme, fn8_types::config::Theme::Light);
     for (switch, read) in [
-        ("motion", (|c: &fn8_types::config::Config| c.ui.motion) as fn(&_) -> bool),
+        (
+            "motion",
+            (|c: &fn8_types::config::Config| c.ui.motion) as fn(&_) -> bool,
+        ),
         ("preview", |c| c.ui.preview),
         ("startup", |c| c.start_with_windows),
         ("online-check", |c| c.updates.check_online),
@@ -581,9 +672,9 @@ fn theme_motion_preview_startup_and_online_check_write_the_config(cx: &mut TestA
 }
 
 #[gpui::test]
-fn the_app_rows_are_in_the_order_of_the_spec(cx: &mut TestAppContext) {
+fn the_app_rows_are_in_the_order_of_settings_svelte(cx: &mut TestAppContext) {
     let (_, _, _, cx) = open(cx, MockBackend::new(), "app");
-    let buttons = labels(cx, "Button");
+    let buttons = labels(cx, "Group", "App", "Button");
     let helps: Vec<&String> = buttons.iter().filter(|b| b.starts_with("Help: ")).collect();
     let order = [
         "Help: Startup",
@@ -625,7 +716,13 @@ fn each_section_is_idle_with_no_input(cx: &mut TestAppContext) {
         });
         let (_, model, _, cx) = open(cx, mock, slug);
         cx.update(|_, cx| cx.set_reduce_motion(false));
-        event(&model, UiEvent::PcCheck { check: three_levels() }, cx);
+        event(
+            &model,
+            UiEvent::PcCheck {
+                check: three_levels(),
+            },
+            cx,
+        );
         cx.simulate_accessibility_activation();
         cx.run_until_parked();
         // The motions and the timers of the first frames end first.
