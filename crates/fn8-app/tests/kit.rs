@@ -3275,7 +3275,7 @@ mod key_recorder_keys {
     use std::rc::Rc;
     use std::time::Duration;
 
-    use fn8_app::kit::key_recorder::{KeyRecorder, KeyRecorderEvent, KeyState, POLL};
+    use fn8_app::kit::key_recorder::{KeyRecorder, KeyRecorderEvent, KeyState, POLL, down_vk};
     use fn8_types::config::{
         KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, VK_XBUTTON1, VK_XBUTTON2,
     };
@@ -3491,13 +3491,20 @@ mod key_recorder_keys {
     #[gpui::test]
     fn a_held_key_does_not_take_the_place_of_the_pressed_key(cx: &mut TestAppContext) {
         let mut rig = rig(cx);
-        // W held for the game, A pressed: A.
+        // W held for the game, A pressed: A. And the other way: the name picks the key, not
+        // the order of the key codes.
         assert_eq!(rig.press(&[0x57, 0x41], "a"), Some(KeyChord::new(0x41, 0)));
+        assert_eq!(rig.press(&[0x41, 0x57], "w"), Some(KeyChord::new(0x57, 0)));
         // W held, an OEM key pressed: ignored, not W.
         assert_eq!(rig.press(&[0x57, VK_OEM_MINUS], "-"), None);
         // An OEM key alone: ignored.
         assert_eq!(rig.press(&[VK_OEM_MINUS], "-"), None);
-        assert!(!rig.listening());
+        // A German layout: Shift+6 has the name `&`, which is Shift+7 of a US layout. With W
+        // held, or with 7 held or rolled after it, the press is ignored: never Shift+7.
+        assert_eq!(rig.press(&[0x57, 0x36, VK_SHIFT], "&"), None);
+        assert_eq!(rig.press(&[0x36, 0x37, VK_SHIFT], "&"), None);
+        // Ctrl+Pause with W held: the name of `VK_CANCEL` is a control character, no key.
+        assert_eq!(down_vk("\u{3}", &|vk| vk == 0x57), None);
     }
 
     #[gpui::test]

@@ -34,14 +34,21 @@
 //! keys: F1 to F24, A to Z, 0 to 9, Insert, Delete, PrintScreen, Scroll Lock and Pause. The
 //! numpad keys and the other character keys are ignored, as in Svelte. One difference: Svelte
 //! stores the key of the US layout at the place of the key (`KeyboardEvent.code`), this one
-//! the virtual key, which fn8 hears. They differ only for the letters that a layout moves
-//! (Y and Z of a German layout, A, Q, W, Z and M of a French layout): there Svelte stores a
-//! key that fn8 does not hear for the key that the user pressed.
+//! the virtual key, which fn8 hears. They differ for the letters that a layout moves (Y and Z
+//! of a German layout, A, Q, W, Z and M of a French layout): there Svelte stores a key that
+//! fn8 does not hear for the key that the user pressed. Numpad 0 and Numpad `.` with NumLock
+//! off are Insert and Delete for Windows and for fn8: they are stored so.
+//!
+//! A second character key that is down (a key that the user holds, a fast roll of 2 keys)
+//! makes the press unsure. The recorder then stores a key only when the name of the press is
+//! that key itself (`w`, `5`); a shifted character or a letter of another script is ignored,
+//! and the user presses again. It never stores a key from a guess.
 //!
 //! GPUI 0.3.0 gives no key-down for PrintScreen, Scroll Lock and Pause (`gpui_platform_windows`
 //! `events.rs` `parse_immutable` has no name for them, and `MapVirtualKeyW` gives no
-//! character). So while the recorder listens, and only then, a timer reads the state of these
-//! 3 keys each [`POLL`]. The timer asks for no frame, and it stops with the listening.
+//! character). So while the recorder listens and the window is active, and only then, a timer
+//! reads the state of these 3 keys each [`POLL`]. The timer asks for no frame, and it stops
+//! with the listening and while the window is not active.
 //!
 //! The test platform of GPUI has no Windows keyboard: there, with no [`KeyState`] of the
 //! test, [`key_vk`] maps the names of a US layout to the keys, and the timer does not run.
@@ -90,15 +97,24 @@ fn key_state(cx: &App) -> Option<KeyState> {
     None
 }
 
-/// The key `vk` is down: in the key state of the thread (the key of the message that GPUI
-/// handles now) or on the keyboard now (PrintScreen sends no key-down message).
+/// The key `vk` is down. A key of a key message: the key state of the thread, which is the
+/// state at the message that GPUI handles now (a key that goes down after that message does
+/// not count). PrintScreen, Scroll Lock and Pause send no key-down message that GPUI passes
+/// on: the keyboard now, or a press since the last read (a tap shorter than [`POLL`]).
 #[cfg(windows)]
 fn windows_key_down(vk: u16) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
-    let vk = i32::from(vk);
+    let polled = POLLED_KEYS.iter().any(|&(read, _)| read == vk);
+    let code = i32::from(vk);
     // SAFETY: both calls only read the key state of the calling thread and of the keyboard;
     // they take no pointer.
-    unsafe { GetKeyState(vk) < 0 || GetAsyncKeyState(vk) < 0 }
+    unsafe {
+        if polled {
+            (GetAsyncKeyState(code) as u16 & 0x8001) != 0
+        } else {
+            GetKeyState(code) < 0
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -136,19 +152,27 @@ fn accepted_character_key(vk: u16) -> bool {
 /// keys that are down, or `None` for a key that the save key cannot use (ignored).
 ///
 /// F1 to F24, Insert and Delete come from the name. For a name of 1 character, the stored key
-/// is the character key that is down. When several are down (a key that the user holds), the
-/// name of a US layout picks one of them; with no match the press is ignored.
+/// is the character key that is down. When several are down (a key that the user holds, a
+/// roll of 2 keys), only a name that is its own key (a letter or a digit of a US layout, with
+/// no Shift in the name) picks one of them; each other press is ignored.
 pub fn down_vk(key: &str, down: &dyn Fn(u16) -> bool) -> Option<u16> {
     let mut chars = key.chars();
-    if chars.next().is_none() || chars.next().is_some() {
+    let (Some(c), None) = (chars.next(), chars.next()) else {
         return key_vk(key).map(|(vk, _)| vk);
+    };
+    // `VK_CANCEL` (Ctrl+Pause, Ctrl+Scroll Lock) has a control character as its name: it is
+    // no character key. The timer takes it.
+    if c.is_control() {
+        return None;
     }
     let mut pressed = character_keys().filter(|&vk| down(vk));
     let first = pressed.next()?;
     let Some(second) = pressed.next() else {
         return accepted_character_key(first).then_some(first);
     };
-    let (named, _) = key_vk(key)?;
+    let (named, 0) = key_vk(key)? else {
+        return None;
+    };
     (named == first || named == second || pressed.any(|vk| vk == named)).then_some(named)
 }
 
@@ -258,6 +282,7 @@ pub struct KeyRecorder {
     /// The button `Change`: it gets the focus back after the listening.
     change: FocusHandle,
     _focus_out: Subscription,
+    _activation: Subscription,
 }
 
 impl EventEmitter<KeyRecorderEvent> for KeyRecorder {}
@@ -279,6 +304,9 @@ impl KeyRecorder {
                 this.listen(false, window, cx);
             }
         });
+        // The timer of the 3 keys runs only in an active window.
+        let activation =
+            cx.observe_window_activation(window, |this, window, cx| this.sync_poll(window, cx));
         Self {
             id: id.into(),
             name: name.map(|name| name.to_owned().into()),
@@ -292,6 +320,7 @@ impl KeyRecorder {
             focus,
             change: cx.focus_handle(),
             _focus_out: focus_out,
+            _activation: activation,
         }
     }
 
@@ -342,17 +371,7 @@ impl KeyRecorder {
         self.held = 0;
         if on {
             self.key_state = key_state(cx);
-            self.poll = self.key_state.is_some().then(|| {
-                cx.spawn_in(window, async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(POLL).await;
-                        let go_on = this.update_in(cx, |this, window, cx| this.poll(window, cx));
-                        if !go_on.unwrap_or(false) {
-                            break;
-                        }
-                    }
-                })
-            });
+            self.sync_poll(window, cx);
             window.focus(&self.focus, cx);
         } else {
             self.key_state = None;
@@ -363,6 +382,36 @@ impl KeyRecorder {
         }
         cx.emit(KeyRecorderEvent::Listening(on));
         cx.notify();
+    }
+
+    /// The timer of PrintScreen, Scroll Lock and Pause runs while the recorder listens with a
+    /// key state in an active window, and only then (no timer wakes the app while the user is
+    /// in a game).
+    fn sync_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(KeyState(down)) = self
+            .key_state
+            .clone()
+            .filter(|_| self.listening && window.is_window_active())
+        else {
+            self.poll = None;
+            return;
+        };
+        if self.poll.is_some() {
+            return;
+        }
+        // A press of before this start does not count: 1 read forgets it.
+        for (read, _) in POLLED_KEYS {
+            down(read);
+        }
+        self.poll = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let go_on = this.update_in(cx, |this, window, cx| this.poll(window, cx));
+                if !go_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// 1 read of PrintScreen, Scroll Lock and Pause; `false` when the timer must stop. A key

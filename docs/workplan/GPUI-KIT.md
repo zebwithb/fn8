@@ -287,7 +287,7 @@ The theme is in `src/theme.rs`: `theme(cx).colors`, `font::BODY` and the other s
 
 ## 8. The packages and their files
 
-No file is in 2 rows, and no row needs a file of another row of the same wave: the controls that 2 or more screens use are the row of WP-GP0K, which runs before the screen packages. WP-GP14 runs last, after the screens.
+No file is in 2 rows, and no row needs a file of another row of the same wave: the controls that 2 or more screens use are the row of WP-GP0K, which runs before the screen packages. WP-GP14 runs last, after the screens. One exception: `kit/key_recorder.rs`, which WP-GP26 (order 4) takes over after WP-GP9.
 
 | Order | Package | Screen files | Kit files | Test module |
 |---|---|---|---|---|
