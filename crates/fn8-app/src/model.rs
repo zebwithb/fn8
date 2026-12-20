@@ -671,6 +671,19 @@ pub struct AppModel {
     /// The game scan of a quiet model ([`AppModel::set_sample_games`]); `None`: the sample
     /// games of the mock.
     sample_games: Option<AppResult<fn8_ui::GameScan>>,
+    /// The programs that run, of a quiet model ([`AppModel::set_sample_running_programs`]);
+    /// `None`: the sample programs of the mock.
+    sample_running: Option<AppResult<Vec<fn8_ui::RunningProgram>>>,
+    /// The items of `Add game` of a quiet model ([`AppModel::set_sample_game_programs`]);
+    /// `None`: the sample programs of the mock.
+    sample_game_programs: Option<AppResult<Vec<fn8_ui::GameProgram>>>,
+    /// The answer of the pickers of a quiet model ([`AppModel::set_sample_pick`]). `None`: no
+    /// answer was set, and the gate blocks the picker; `Some(None)`: the user cancelled.
+    sample_pick: Option<Option<PathBuf>>,
+    /// The key tests of a quiet model wait ([`AppModel::hold_key_tests`]): the tests that wait.
+    held_key_tests: Option<Vec<OneshotSender<()>>>,
+    /// The tasks of [`AppModel::update_config_task`]: the generation that each one waits for.
+    write_waiters: Vec<(u64, OneshotSender<bool>)>,
     /// The timer that ends the info bar `Buffer restarts`.
     restart_notice: Option<Task<()>>,
     /// The marks of the window that outlive the app ([`AppModel::first_time`]).
@@ -693,6 +706,12 @@ pub fn quiet_app(backend: Arc<MockBackend>) -> Arc<AppState> {
             Err("no microphone in a test or the demo".to_owned())
         }))
     })
+}
+
+/// [`quiet_app`] on a new mock with the sample clips and config: the app of a test of a screen
+/// file, which names no item of `fn8_ui` outside the list of the gate.
+pub fn quiet_sample_app() -> Arc<AppState> {
+    quiet_app(Arc::new(MockBackend::new()))
 }
 
 impl AppModel {
@@ -755,6 +774,11 @@ impl AppModel {
             edits_flush: Arc::default(),
             restart_changes: RestartChanges::default(),
             sample_games: None,
+            sample_running: None,
+            sample_game_programs: None,
+            sample_pick: None,
+            held_key_tests: None,
+            write_waiters: Vec::new(),
             restart_notice: None,
             marks: UiMarks::new(startup),
             _events: listen,
@@ -1280,9 +1304,21 @@ impl AppModel {
         })
     }
 
-    /// `--demo`: the PC check shows the sample result when the backend has none, so Settings
-    /// > PC check is not a run with no end. A test keeps no result unless it sets one.
+    /// `--demo`: the sample data of the demo ([`Self::show_demo_samples`]). The shell calls it;
+    /// it switches to [`Self::show_demo_samples`] in its round.
     pub fn show_sample_pc_check(&mut self, cx: &mut Context<Self>) {
+        self.show_demo_samples(cx);
+    }
+
+    /// `--demo`: the PC check shows the sample result when the backend has none, so the
+    /// section `PC check` of Settings is not a run with no end, and the section `Subtitles`
+    /// shows sample voices with clips and a day (`fn8_ui::backend::add_sample_voices`) when
+    /// the mock has none. A test keeps no result and no voice unless it sets them. A real
+    /// model changes nothing.
+    pub fn show_demo_samples(&mut self, cx: &mut Context<Self>) {
+        if !self.is_quiet() {
+            return;
+        }
         self.set_pc(
             |pc| {
                 pc.read = true;
@@ -1291,6 +1327,30 @@ impl AppModel {
             },
             cx,
         );
+        self.call(cx, |app| {
+            if let Err(error) = fn8_ui::backend::add_sample_voices(app.backend().voices()) {
+                tracing::warn!("no sample voices: {error}");
+            }
+        })
+        .detach();
+    }
+
+    /// A test or a picture of a quiet model sets the PC check part: for example an older
+    /// result with `running` (the mockup `settings-pc-check-running`), which only the real
+    /// [`Self::run_pc_check`] reaches. A real model changes nothing.
+    pub fn set_sample_pc(&mut self, pc: PcState, cx: &mut Context<Self>) {
+        if self.is_quiet() {
+            self.pc.update(cx, |part, cx| part.set(pc, cx));
+        }
+    }
+
+    /// A test or a picture of a quiet model sets the update part: `Update ready` (a found
+    /// update) or `Downloading` (a download of `Install`), which only the real checker and the
+    /// real updater reach. A real model changes nothing.
+    pub fn set_sample_update(&mut self, update: UpdateState, cx: &mut Context<Self>) {
+        if self.is_quiet() {
+            self.update.update(cx, |part, cx| part.set(update, cx));
+        }
     }
 
     /// The user closes the window (the thread of the window): see
@@ -1319,12 +1379,63 @@ impl AppModel {
     }
 
     /// The row `Mic level` asks for the level of the microphone (`on`), or stops it. The app
-    /// reads the window state after it read the config.
+    /// reads the window state after it read the config. An ask writes the newest config first
+    /// (a change of `Microphone`, `Mic device` or `Noise filter` that waits for its write), so
+    /// the meter opens the microphone that the window shows.
     pub fn watch_mic(&self, on: bool, cx: &App) -> Task<AppResult<()>> {
         let shown = Arc::clone(&self.shown);
+        let flush = self.config_flush();
         self.call(cx, move |app| {
+            if on {
+                flush.flush(app);
+            }
             app.watch_mic(on, move || shown.load(Ordering::Acquire))
         })
+    }
+
+    /// The key test of the row of `key` (`testKey` of `Settings.svelte`, `check` of
+    /// `FirstRun.svelte`): the backend writes the newest config (the backend reads the key from
+    /// the file), then waits for the next press of the key. While a test of a quiet model
+    /// holds the key tests ([`Self::hold_key_tests`]), the task waits (`Waiting` of the first
+    /// run). The answer of the mock comes from `MockBackend::set_key_test`.
+    pub fn test_key(
+        &mut self,
+        key: fn8_ui::TestKey,
+        cx: &mut Context<Self>,
+    ) -> Task<AppResult<fn8_ui::HotkeyTestResult>> {
+        let flush = self.config_flush();
+        let run = move |app: &AppState| {
+            flush.flush(app);
+            app.test_hotkey(key)
+        };
+        let Some(held) = self.held_key_tests.as_mut() else {
+            return self.call(cx, run);
+        };
+        let (sender, receiver) = oneshot();
+        held.push(sender);
+        cx.spawn(async move |this, cx| {
+            receiver.await;
+            let task = this
+                .update(cx, |model, cx| model.call(cx, run))
+                .map_err(|_| "the window closed".to_owned())?;
+            task.await
+        })
+    }
+
+    /// A test or a picture of a quiet model holds each key test (`true`): [`Self::test_key`]
+    /// gives a task that waits, so the first run stays in `Waiting`. `false` lets the tests
+    /// that wait run. A real model never holds them.
+    pub fn hold_key_tests(&mut self, hold: bool) {
+        if !self.is_quiet() {
+            return;
+        }
+        if hold {
+            self.held_key_tests.get_or_insert_with(Vec::new);
+        } else if let Some(waiting) = self.held_key_tests.take() {
+            for sender in waiting {
+                sender.send(());
+            }
+        }
     }
 
     /// Start the recorder (`Start` of the top bar), then read the status. A quiet model
@@ -1381,13 +1492,19 @@ impl AppModel {
     }
 
     /// The scan of the index of Settings > Games ([`RealCall::ScanGames`]); the sample games in
-    /// a quiet model, or the scan that a test set ([`Self::set_sample_games`]).
+    /// a quiet model, or the scan that a test set ([`Self::set_sample_games`]). The real scan
+    /// reads `games.folders` from the file, so it writes the newest config first: a folder
+    /// that the user just added or removed is in the scan.
     pub fn scan_games(&mut self, cx: &mut Context<Self>) -> Task<AppResult<fn8_ui::GameScan>> {
         let sample = self
             .sample_games
             .clone()
             .unwrap_or_else(|| Ok(fn8_ui::backend::sample_game_scan()));
-        self.real_read(RealCall::ScanGames, sample, cx, |app| app.scan_games())
+        let flush = self.config_flush();
+        self.real_read(RealCall::ScanGames, sample, cx, move |app| {
+            flush.flush(app);
+            app.scan_games()
+        })
     }
 
     /// A test of a quiet model sets what [`Self::scan_games`] gives: a scan with no game or a
@@ -1397,27 +1514,52 @@ impl AppModel {
     }
 
     /// The items of the menu `Add game` ([`RealCall::GamePrograms`]); sample programs in a
-    /// quiet model.
+    /// quiet model, or the programs that a test set ([`Self::set_sample_game_programs`]). The
+    /// real read writes the newest config first, as [`Self::scan_games`].
     pub fn game_programs(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Task<AppResult<Vec<fn8_ui::GameProgram>>> {
-        let sample = Ok(fn8_ui::backend::sample_game_programs());
-        self.real_read(RealCall::GamePrograms, sample, cx, |app| {
+        let sample = self
+            .sample_game_programs
+            .clone()
+            .unwrap_or_else(|| Ok(fn8_ui::backend::sample_game_programs()));
+        let flush = self.config_flush();
+        self.real_read(RealCall::GamePrograms, sample, cx, move |app| {
+            flush.flush(app);
             app.game_programs()
         })
     }
 
+    /// A test of a quiet model sets what [`Self::game_programs`] gives: other programs, none,
+    /// or an error (`Err(text)`). The real app reads the PC and never uses it.
+    pub fn set_sample_game_programs(&mut self, programs: AppResult<Vec<fn8_ui::GameProgram>>) {
+        self.sample_game_programs = Some(programs);
+    }
+
     /// The programs that run, for `F8 clash` ([`RealCall::RunningPrograms`]); sample programs
-    /// with no clash in a quiet model.
+    /// with no clash in a quiet model, or the programs that a test set
+    /// ([`Self::set_sample_running_programs`]).
     pub fn running_programs(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Task<AppResult<Vec<fn8_ui::RunningProgram>>> {
-        let sample = Ok(fn8_ui::backend::sample_running_programs());
+        let sample = self
+            .sample_running
+            .clone()
+            .unwrap_or_else(|| Ok(fn8_ui::backend::sample_running_programs()));
         self.real_read(RealCall::RunningPrograms, sample, cx, |app| {
             app.running_programs()
         })
+    }
+
+    /// A test of a quiet model sets what [`Self::running_programs`] gives (for example
+    /// `medal.exe` for `F8 clash`, or an error). The real app reads the PC and never uses it.
+    pub fn set_sample_running_programs(
+        &mut self,
+        programs: AppResult<Vec<fn8_ui::RunningProgram>>,
+    ) {
+        self.sample_running = Some(programs);
     }
 
     /// The log folder of the row `Logs` ([`RealCall::LogFolder`]); the folder of the sample
@@ -1466,13 +1608,17 @@ impl AppModel {
 
     /// The folder picker of Windows, owned by `window`, from `start` ([`RealCall::PickFolder`]).
     /// It runs on the background executor, not on the thread of the window. `None` in a quiet
-    /// model; the task gives `None` when the user cancelled.
+    /// model, unless a test set the answer ([`Self::set_sample_pick`]); the task gives `None`
+    /// when the user cancelled.
     pub fn choose_folder(
         &mut self,
         start: Option<std::path::PathBuf>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Task<AppResult<Option<std::path::PathBuf>>>> {
+        if let Some(pick) = self.sample_pick_task() {
+            return Some(pick);
+        }
         let owner = crate::shell::window_handle(window);
         self.real(RealCall::PickFolder, cx, move |app| {
             app.pick_folder(fn8_ui::HWND(owner as *mut _), start)
@@ -1486,10 +1632,29 @@ impl AppModel {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Task<AppResult<Option<std::path::PathBuf>>>> {
+        if let Some(pick) = self.sample_pick_task() {
+            return Some(pick);
+        }
         let owner = crate::shell::window_handle(window);
         self.real(RealCall::PickProgram, cx, move |app| {
             app.pick_program(fn8_ui::HWND(owner as *mut _))
         })
+    }
+
+    /// A test of a quiet model sets the answer of both pickers: `Some(path)` (the user picked
+    /// it) or `None` (the user cancelled). [`Self::choose_folder`] and
+    /// [`Self::choose_program`] then give a task with that answer and show no `Not in demo`;
+    /// no picker opens. A real model never uses it.
+    pub fn set_sample_pick(&mut self, pick: Option<PathBuf>) {
+        if self.is_quiet() {
+            self.sample_pick = Some(pick);
+        }
+    }
+
+    /// The answer that a test set for a picker of a quiet model.
+    fn sample_pick_task(&self) -> Option<Task<AppResult<Option<PathBuf>>>> {
+        let pick = self.sample_pick.clone().filter(|_| self.is_quiet())?;
+        Some(Task::ready(Ok(pick)))
     }
 
     /// The drag of the files of `paths` out of `window` ([`RealCall::DragFiles`]): the files of
@@ -1584,6 +1749,36 @@ impl AppModel {
         }
     }
 
+    /// [`Self::update_config`] with the result of its write (`save` of `Settings.svelte`
+    /// returns `false` on a failed write): the task gives `true` when the config with this
+    /// change is on the disk, and `false` when the write failed (the window shows the config of
+    /// the file then, as after [`Self::update_config`]) or no config was read yet. A change
+    /// that changes nothing gives the result of the write that runs or waits. Keep or await
+    /// the task; a dropped task changes nothing.
+    pub fn update_config_task(
+        &mut self,
+        change: impl FnOnce(&mut Config),
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        if self.config(cx).is_none() {
+            return Task::ready(false);
+        }
+        self.update_config(change, cx);
+        self.newest_write(cx)
+    }
+
+    /// The result of the write of the newest config that the window shows: `true` when it is
+    /// on the disk, `false` when its write failed. For a change of
+    /// [`Self::update_config_restarting`]: call it right after the change.
+    pub fn newest_write(&mut self, cx: &mut Context<Self>) -> Task<bool> {
+        if self.writes.in_flight.is_none() {
+            return Task::ready(true);
+        }
+        let (sender, receiver) = oneshot();
+        self.write_waiters.push((self.writes.local, sender));
+        cx.spawn(async move |_, _| receiver.await.unwrap_or(false))
+    }
+
     /// A write stored a change that restarts the buffer: show `Buffer restarts` for
     /// [`RESTART_NOTICE`] from now while the recorder buffers (a newer one starts the time
     /// again).
@@ -1638,6 +1833,7 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) {
         let (newest, next) = self.writes.ended(generation);
+        let wrote = result.is_ok();
         let mut state = self.config.read(cx).get().clone();
         match result {
             Ok(written) => {
@@ -1657,6 +1853,17 @@ impl AppModel {
             }
         }
         self.config.update(cx, |part, cx| part.set(state, cx));
+        // The tasks of `update_config_task`: a good write stores each change up to its
+        // generation; a failed write with a newer write after it leaves them to that write.
+        if wrote || next.is_none() {
+            let (ended, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.write_waiters)
+                .into_iter()
+                .partition(|(waits_for, _)| *waits_for <= generation);
+            self.write_waiters = waiting;
+            for (_, sender) in ended {
+                sender.send(wrote);
+            }
+        }
         if !self.config_not_saved(cx) {
             if self.restart_changes.written(generation) {
                 self.restart_written(cx);
@@ -2297,6 +2504,75 @@ pub fn local_offset_min() -> i32 {
     fn8_ui::pc_facts::now_and_offset().1
 }
 
+/// The offset of the local time from UTC in minutes that was in force at `unix_ms` (ms since
+/// 1970, UTC): summer time for a date in summer, winter time for a date in winter, in the time
+/// zone of the PC. A screen that shows the local time or the day of a stored time (a card of
+/// the Library, `Last F8`) takes the offset of that time, as `new Date(ms)` of the Svelte app;
+/// [`local_offset_min`] is the offset of now. A time that Windows cannot convert (before 1601)
+/// gives the offset of now.
+pub fn local_offset_min_at(unix_ms: i64) -> i32 {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+
+    let seconds = unix_ms.div_euclid(1000);
+    let (days, of_day) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let (year, month, day) = civil_from_days(days);
+    let Ok(year) = u16::try_from(year) else {
+        return local_offset_min();
+    };
+    let utc = SYSTEMTIME {
+        wYear: year,
+        wMonth: month as u16,
+        wDayOfWeek: 0,
+        wDay: day as u16,
+        wHour: (of_day / 3600) as u16,
+        wMinute: (of_day / 60 % 60) as u16,
+        wSecond: (of_day % 60) as u16,
+        wMilliseconds: 0,
+    };
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: both pointers are to live structures of the right type for the call; `None`
+    // takes the time zone of the PC. The call only reads `utc` and fills `local`.
+    if unsafe { SystemTimeToTzSpecificLocalTime(None, &utc, &mut local) }.is_err() {
+        return local_offset_min();
+    }
+    let local_seconds = days_from_civil(
+        i64::from(local.wYear),
+        u32::from(local.wMonth),
+        u32::from(local.wDay),
+    ) * 86_400
+        + i64::from(local.wHour) * 3600
+        + i64::from(local.wMinute) * 60
+        + i64::from(local.wSecond);
+    ((local_seconds - seconds) / 60) as i32
+}
+
+/// The days since 1970-01-01 of a date of the Gregorian calendar.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let month = i64::from(month);
+    let of_year =
+        (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + of_cycle - 719_468
+}
+
+/// The date of the Gregorian calendar of the day `days` since 1970-01-01.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let of_era = z - era * 146_097;
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let mp = (5 * of_year + 2) / 153;
+    let day = (of_year - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 /// The shared part of an event channel: the queue and the waker of the receiver.
 #[derive(Default)]
 struct Shared {
@@ -2351,6 +2627,68 @@ impl Future for Next<'_> {
                 Poll::Pending
             }
         }
+    }
+}
+
+/// The 1 value of a [`oneshot`] channel and the waker of its receiver.
+struct Slot<T> {
+    value: Option<T>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+/// The sending half of a [`oneshot`] channel. A drop with no send ends the receiver with
+/// `None`.
+struct OneshotSender<T>(Arc<Mutex<Slot<T>>>);
+
+/// The receiving half of a [`oneshot`] channel: a future of the value (`None`: the sender
+/// dropped with no value).
+struct OneshotReceiver<T>(Arc<Mutex<Slot<T>>>);
+
+/// A channel for 1 value: a task waits for an answer that the model gives later (a write of
+/// the config, the end of a held key test).
+fn oneshot<T>() -> (OneshotSender<T>, OneshotReceiver<T>) {
+    let slot = Arc::new(Mutex::new(Slot {
+        value: None,
+        closed: false,
+        waker: None,
+    }));
+    (OneshotSender(Arc::clone(&slot)), OneshotReceiver(slot))
+}
+
+impl<T> OneshotSender<T> {
+    /// Give the receiver `value`.
+    fn send(self, value: T) {
+        lock(&self.0).value = Some(value);
+    }
+}
+
+impl<T> Drop for OneshotSender<T> {
+    fn drop(&mut self) {
+        let waker = {
+            let mut slot = lock(&self.0);
+            slot.closed = true;
+            slot.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl<T> Future for OneshotReceiver<T> {
+    type Output = Option<T>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let mut slot = lock(&self.0);
+        if let Some(value) = slot.value.take() {
+            return Poll::Ready(Some(value));
+        }
+        if slot.closed {
+            return Poll::Ready(None);
+        }
+        slot.waker = Some(cx.waker().clone());
+        Poll::Pending
     }
 }
 
@@ -2599,6 +2937,82 @@ mod tests {
             );
             assert_eq!(model.update(cx).download, None);
         });
+    }
+
+    /// WP-GP18 item 3.3: an ask of the mic meter writes the newest config first, so the meter
+    /// opens the microphone that the window shows, also while the write of that change waits.
+    #[gpui::test]
+    fn the_mic_meter_opens_the_microphone_of_the_newest_config(cx: &mut gpui::TestAppContext) {
+        let asked: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let record = Arc::clone(&asked);
+        let mock = Arc::new(MockBackend::new());
+        let app = AppState::with_mic(Arc::clone(&mock) as _, None, move |_| {
+            MicWatch::new(Box::new(move |wanted, _| {
+                lock(&record).push(wanted.device);
+                Err("no microphone in a test".to_owned())
+            }))
+        });
+        let model = cx.new(|cx| AppModel::new(app, Startup::Quiet, cx));
+        cx.run_until_parked();
+        // The new microphone is the newest change, and no write stored it yet: the change
+        // waits behind a write in flight in the app (here: the flush knows it, the file not).
+        let newer = model.read_with(cx, |model, cx| {
+            let mut config = model.config(cx).cloned().expect("the config");
+            config.audio.microphone = true;
+            config.audio.microphone_device = Some("Mic B".to_owned());
+            config
+        });
+        model.update(cx, |model, _| model.flush.changed(1, &newer));
+        let task = model.read_with(cx, |model, cx| model.watch_mic(true, cx));
+        cx.run_until_parked();
+        drop(task);
+        assert_eq!(
+            lock(&asked).last().cloned(),
+            Some(Some("Mic B".to_owned())),
+            "the meter opened the microphone of an older config"
+        );
+        assert_eq!(
+            mock.read_config().expect("config").audio.microphone_device,
+            Some("Mic B".to_owned())
+        );
+    }
+
+    /// WP-GP18 item 8: the offset of a time of winter and of summer. In a zone with summer time
+    /// they differ by its bias; in each zone the offset of now is that of `local_now`.
+    #[test]
+    fn the_offset_of_a_stored_time_is_the_offset_of_its_date() {
+        use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        // 2026-01-15 12:00 UTC and 2026-07-15 12:00 UTC.
+        let january = 1_768_478_400_000;
+        let july = 1_784_116_800_000;
+        assert_eq!(
+            days_from_civil(2026, 1, 15) * 86_400_000 + 43_200_000,
+            january
+        );
+        assert_eq!(civil_from_days(days_from_civil(2026, 7, 15)), (2026, 7, 15));
+        let winter = local_offset_min_at(january);
+        let summer = local_offset_min_at(july);
+        assert_eq!(
+            local_offset_min_at(january),
+            winter,
+            "the same time, the same offset"
+        );
+        let mut zone = TIME_ZONE_INFORMATION::default();
+        // SAFETY: the call fills `zone`, a live structure of the right type.
+        unsafe { GetTimeZoneInformation(&mut zone) };
+        let summer_time = zone.DaylightDate.wMonth != 0 && zone.DaylightBias != 0;
+        if summer_time {
+            // The north has summer time in July, the south in January.
+            assert_eq!(
+                (summer - winter).abs(),
+                -zone.DaylightBias,
+                "winter {winter}, summer {summer}"
+            );
+        } else {
+            assert_eq!(summer, winter, "a zone with no summer time");
+        }
+        let (now, offset) = local_now();
+        assert_eq!(local_offset_min_at(now), offset);
     }
 
     #[gpui::test]
