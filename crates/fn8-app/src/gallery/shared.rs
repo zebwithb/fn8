@@ -467,16 +467,15 @@ fn update_state(download: Option<DownloadState>) -> UpdateState {
 /// The live update bar: `Install` starts a fake download, `Cancel` stops it.
 struct UpdateLive {
     state: UpdateState,
-    installing: bool,
     download: Option<Task<()>>,
 }
 
 impl UpdateLive {
     fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.installing {
+        if self.state.installing {
             return;
         }
-        self.installing = true;
+        self.state.installing = true;
         self.state.download = Some(DownloadState {
             done_bytes: 0,
             total_bytes: DOWNLOAD_BYTES,
@@ -503,7 +502,7 @@ impl UpdateLive {
         let done = download.done_bytes >= download.total_bytes;
         if done {
             self.state.download = None;
-            self.installing = false;
+            self.state.installing = false;
             snack("Install")(window, cx);
         }
         cx.notify();
@@ -513,7 +512,7 @@ impl UpdateLive {
     fn cancel(&mut self, cx: &mut Context<Self>) {
         self.download = None;
         self.state.download = None;
-        self.installing = false;
+        self.state.installing = false;
         cx.notify();
     }
 }
@@ -529,8 +528,7 @@ impl Render for UpdateLive {
                 &self.state,
                 move |window, cx| install.update(cx, |this, cx| this.install(window, cx)),
                 move |_, cx| cancel.update(cx, |this, cx| this.cancel(cx)),
-            )
-            .installing(self.installing),
+            ),
         )
     }
 }
@@ -553,11 +551,13 @@ fn update_states() -> Vec<AnyElement> {
             BAR_WIDTH,
             UpdateBar::new(
                 "k-update-installing",
-                &update_state(None),
+                &UpdateState {
+                    installing: true,
+                    ..update_state(None)
+                },
                 snack("Install"),
                 snack("Cancel"),
-            )
-            .installing(true),
+            ),
         ),
     ]
 }
@@ -763,7 +763,6 @@ fn views(window: &mut Window, cx: &mut App) -> Views {
         }),
         update: cx.new(|_| UpdateLive {
             state: update_state(None),
-            installing: false,
             download: None,
         }),
         speaker: cx.new(|cx| SpeakerLive::new(window, cx)),

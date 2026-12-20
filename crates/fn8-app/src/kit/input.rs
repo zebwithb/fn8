@@ -20,8 +20,8 @@ use gpui::{
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString,
-    StatefulInteractiveElement as _, Style, Styled as _, TextRun, UTF16Selection, Window, actions,
-    div, fill, point, prelude::FluentBuilder as _, px, relative, size as area,
+    StatefulInteractiveElement as _, Style, Styled as _, Subscription, TextRun, UTF16Selection,
+    Window, actions, div, fill, point, prelude::FluentBuilder as _, px, relative, size as area,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -77,6 +77,8 @@ actions!(
         Redo,
         /// Enter: the input submits.
         Submit,
+        /// Esc: the input tells its owner (a rename ends with no change).
+        Cancel,
     ]
 );
 
@@ -112,6 +114,13 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
+        // With the Keys list or the queue open, Esc closes the popup first (`App.svelte` line
+        // 64): the binding of the input does not match then.
+        KeyBinding::new(
+            "escape",
+            Cancel,
+            Some(&format!("{CONTEXT} && !{}", super::POPUP)),
+        ),
     ]);
 }
 
@@ -122,6 +131,11 @@ pub enum TextInputEvent {
     Changed(SharedString),
     /// Enter.
     Submitted(SharedString),
+    /// Esc. The key goes on to the bindings after it and to the key listeners of the owner.
+    Cancelled,
+    /// The input lost the focus (a click elsewhere, Tab), with its text: a rename field ends
+    /// as the `onblur` of the Svelte fields does.
+    Blurred(SharedString),
 }
 
 /// The start of the grapheme before `offset` in `text`.
@@ -196,6 +210,9 @@ pub struct TextInput {
     max_chars: Option<usize>,
     /// The text sits at the right edge of the box ([`Self::set_align_end`]).
     align_end: bool,
+    /// The loss of the focus sends [`TextInputEvent::Blurred`]; made in the first frame (it
+    /// needs the window).
+    blur: Option<Subscription>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -228,6 +245,7 @@ impl TextInput {
             filter: None,
             max_chars: None,
             align_end: false,
+            blur: None,
         }
     }
 
@@ -529,6 +547,15 @@ impl TextInput {
         if !self.disabled {
             cx.emit(TextInputEvent::Submitted(self.content.clone()));
         }
+    }
+
+    /// Esc: the owner hears it, and the key goes on (a menu of the owner, the speaker name, the
+    /// shell when no popup is open).
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.disabled {
+            cx.emit(TextInputEvent::Cancelled);
+        }
+        cx.propagate();
     }
 
     fn on_mouse_down(
@@ -1100,6 +1127,11 @@ impl gpui::Element for TextLine {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme(cx).colors;
+        if self.blur.is_none() {
+            self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
+                cx.emit(TextInputEvent::Blurred(this.content.clone()));
+            }));
+        }
         let focused = self.focus.is_focused(window);
         let ring = focus_ring(&self.focus, size::LINE, Look::Rest, window, cx);
         let border = if self.disabled {
@@ -1143,6 +1175,7 @@ impl Render for TextInput {
                     .on_action(cx.listener(Self::undo))
                     .on_action(cx.listener(Self::redo))
                     .on_action(cx.listener(Self::submit))
+                    .on_action(cx.listener(Self::cancel))
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

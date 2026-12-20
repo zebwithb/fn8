@@ -20,15 +20,17 @@
 //! The shell gives each screen a focus handle in [`Screen::new`]. The screen draws its root
 //! with [`screen_root`]: the handle and the key context `Screen <name>`. Each time the screen
 //! opens, the shell gives it the focus, so the keys reach the screen and the shell after a
-//! change of the screen. A plain key of a screen (`F`, `Del`, Space, `J`) is an action with a
-//! binding of [`screen_key`]: it reaches the screen only while no text input and no menu has
-//! the focus, and a key that a focused control takes ([`CONTROL_KEYS`]) reaches the control,
-//! not the screen.
+//! change of the screen. The focus comes back to the screen when the focused control goes away
+//! or turns off, and after a click in the top bar or the status bar, so the keys of the screen
+//! never stop. A plain key of a screen (`F`, `Del`, Space, `J`) is an action with a binding
+//! of [`screen_key`]: it reaches the screen only while no text input and no menu has the
+//! focus and no popup of the shell is open ([`kit::POPUP`]), and a key that a focused control
+//! takes ([`PRESS_KEYS`], [`CONTROL_KEYS`]) reaches the control, not the screen.
 //!
 //! The keys of the shell: Ctrl+1 (the Library), Ctrl+, (Settings), `?` (the Keys list), `Q`
-//! (the queue) and Esc (close the Keys list). The plain keys skip a text input; no key of the
-//! shell reaches a [`kit::KEY_CAPTURE`] control (a menu, a key recorder). The first run has
-//! none of them.
+//! (the queue) and Esc (close the Keys list or the queue). The plain keys skip a text input; no
+//! key of the shell reaches a [`kit::KEY_CAPTURE`] control (a menu, a key recorder). The first
+//! run has none of them.
 //!
 //! # Kept views
 //!
@@ -63,9 +65,9 @@ use fn8_types::ipc::Screen as IpcScreen;
 use fn8_ui::{AppEvent, AppState, CloseAction};
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Render,
-    SharedString, Stateful, StyleRefinement, Styled as _, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, MouseButton, ParentElement as _,
+    Render, SharedString, Stateful, StyleRefinement, Styled as _, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::IconName;
@@ -223,21 +225,31 @@ pub fn screen_context(name: &str) -> KeyContext {
 }
 
 /// The keys that a focused kit control takes for itself (`Editor.svelte` line 1329: a button,
-/// a switch, a segmented control, a slider, a select, the list tabs). A control sets the key
-/// context [`kit::CONTROL`] while it has the focus, and a binding of a screen for one of these
-/// keys does not match then ([`screen_keys`]).
+/// a switch, a segmented control, a slider, a select, the list tabs). A control that takes the
+/// arrows sets the key context [`kit::CONTROL`] while it has the focus, and a binding of a
+/// screen for one of these keys does not match then ([`screen_keys`]).
 pub const CONTROL_KEYS: [&str; 10] = [
     "space", "enter", "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
 ];
 
-/// The context of a binding of the key `keystroke` of the screen `name`:
+/// The keys of [`CONTROL_KEYS`] that a focused control that only presses ([`kit::PRESS`]: a
+/// button, an icon button, a help glyph, a switch) holds back too (`Editor.svelte` lines 1350
+/// to 1355: Space, Enter, Up and Down do nothing on a control; Left, Right, Page Up and Page
+/// Down act).
+pub const PRESS_KEYS: [&str; 4] = ["space", "enter", "up", "down"];
+
+/// The context of a binding of the key `keystroke` of the screen `name`. No form matches while
+/// the Keys list or the queue is open ([`kit::POPUP`]):
 ///
-/// - a key with Ctrl or Alt (`ctrl-c`): `name && !KeyCapture`, so it works also from a text
-///   input (a text input binds its own Ctrl keys deeper, and they win there);
-/// - a key of [`CONTROL_KEYS`] (Space, Enter, the arrows, Home, End, Page Up, Page Down, also
-///   with Shift): `name && !TextInput && !KeyCapture && !Control`, so a focused control keeps it;
-/// - each other plain key (`f`, `delete`, `j`): `name && !TextInput && !KeyCapture`, so it
-///   works also while a button has the focus, as in the Svelte app.
+/// - a key with Ctrl or Alt (`ctrl-c`): `name && !KeyCapture && !Popup`, so it works also from
+///   a text input (a text input binds its own Ctrl keys deeper, and they win there);
+/// - Space, Enter, Up and Down ([`PRESS_KEYS`], also with Shift): `name && !TextInput &&
+///   !KeyCapture && !Popup && !Control && !Press`, so each focused control keeps them;
+/// - Left, Right, Home, End, Page Up and Page Down (the rest of [`CONTROL_KEYS`]): `name &&
+///   !TextInput && !KeyCapture && !Popup && !Control`, so a control that takes the arrows keeps
+///   them, and a button does not (Left seeks while `Play` has the focus);
+/// - each other plain key (`f`, `delete`, `j`): `name && !TextInput && !KeyCapture && !Popup`,
+///   so it works also while a button has the focus, as in the Svelte app.
 pub fn screen_keys(name: &str, keystroke: &str) -> String {
     let last = keystroke.split(' ').next_back().unwrap_or(keystroke);
     let parts: Vec<&str> = last.split('-').collect();
@@ -245,16 +257,22 @@ pub fn screen_keys(name: &str, keystroke: &str) -> String {
     let command = parts[..parts.len().saturating_sub(1)]
         .iter()
         .any(|modifier| matches!(*modifier, "ctrl" | "alt" | "cmd" | "super" | "platform"));
+    let (capture, popup) = (kit::KEY_CAPTURE, kit::POPUP);
     if command {
-        format!("{name} && !{}", kit::KEY_CAPTURE)
+        format!("{name} && !{capture} && !{popup}")
+    } else if PRESS_KEYS.contains(&key) {
+        format!(
+            "{name} && !TextInput && !{capture} && !{popup} && !{} && !{}",
+            kit::CONTROL,
+            kit::PRESS
+        )
     } else if CONTROL_KEYS.contains(&key) {
         format!(
-            "{name} && !TextInput && !{} && !{}",
-            kit::KEY_CAPTURE,
+            "{name} && !TextInput && !{capture} && !{popup} && !{}",
             kit::CONTROL
         )
     } else {
-        format!("{name} && !TextInput && !{}", kit::KEY_CAPTURE)
+        format!("{name} && !TextInput && !{capture} && !{popup}")
     }
 }
 
@@ -464,6 +482,10 @@ impl AppView {
                 let model = model.clone();
                 move |visibility, _, cx| model.read(cx).set_window_shown(visibility.is_visible())
             }),
+            // The focused control went away or turned off (a button that a click turned off,
+            // a part that is no longer drawn): the open screen has the focus again, so its keys
+            // and the keys of the shell go on.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_screen(window, cx)),
         ];
         let close_model = model.clone();
         window.on_window_should_close(cx, move |window, cx| {
@@ -598,17 +620,12 @@ impl AppView {
             // no element any more.
             window.focus(focus, cx);
         }
-        let data = self
-            .model
-            .read(cx)
-            .screen_data(cx)
-            .data
-            .get(&entry.id)
-            .cloned();
+        let (mode, data, folder) = self.screen_item(entry.id, cx);
         self.top_bar
             .update(cx, |bar, cx| bar.set_active(entry.id, cx));
         self.status_bar.update(cx, |bar, cx| {
-            bar.set_screen(entry.mode, !entry.keys.is_empty(), data, cx);
+            bar.set_screen(!entry.keys.is_empty(), cx);
+            bar.set_item(mode, data, folder, cx);
         });
         cx.notify();
     }
@@ -618,17 +635,50 @@ impl AppView {
         self.last_settings = Some(section);
     }
 
-    /// The data or the keys of a screen changed: the status bar and the Keys list follow.
-    fn follow_screen_data(&mut self, cx: &mut Context<Self>) {
-        let screen = self.route.screen();
-        let data = self
-            .model
-            .read(cx)
-            .screen_data(cx)
-            .data
+    /// Replace the route of the open screen with no open and no leave (`history.replaceState`
+    /// of `keepNow`): the editor follows its clip after `Keep` moved it. A route of another
+    /// screen changes nothing.
+    pub fn replace_route(&mut self, route: Route) {
+        if route.screen() == self.route.screen() {
+            self.route = route;
+        }
+    }
+
+    /// Give the focus to the open screen (the focus of its root): after a click in the top
+    /// bar or the status bar, and when the focused control went away.
+    fn focus_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.focus.get(&self.route.screen()) {
+            window.focus(focus, cx);
+        }
+    }
+
+    /// The word, the data item and the folder of the data item of `screen` in the status bar
+    /// ([`AppModel::set_screen_mode`], [`AppModel::set_screen_data`],
+    /// [`AppModel::set_screen_folder`]).
+    fn screen_item(
+        &self,
+        screen: ScreenId,
+        cx: &App,
+    ) -> (SharedString, Option<SharedString>, Option<PathBuf>) {
+        let data = self.model.read(cx).screen_data(cx);
+        let mode = data
+            .modes
             .get(&screen)
-            .cloned();
-        self.status_bar.update(cx, |bar, cx| bar.set_data(data, cx));
+            .cloned()
+            .unwrap_or_else(|| entry(screen).mode.into());
+        (
+            mode,
+            data.data.get(&screen).cloned(),
+            data.folders.get(&screen).cloned(),
+        )
+    }
+
+    /// The data, the word or the keys of a screen changed: the status bar and the Keys list
+    /// follow.
+    fn follow_screen_data(&mut self, cx: &mut Context<Self>) {
+        let (mode, data, folder) = self.screen_item(self.route.screen(), cx);
+        self.status_bar
+            .update(cx, |bar, cx| bar.set_item(mode, data, folder, cx));
         if self.model.read(cx).popups(cx).keys {
             cx.notify();
         }
@@ -733,6 +783,8 @@ impl Render for AppView {
         let keys_model = self.model.clone();
         let queue_model = self.model.clone();
         let close_model = self.model.clone();
+        let (top_click, status_click) = (cx.entity(), cx.entity());
+        let popup = popups.keys || popups.queue;
         kit::root("app", window, cx)
             .on_action(move |_: &GoLibrary, window, cx| {
                 library.update(cx, |app, cx| {
@@ -768,13 +820,23 @@ impl Render for AppView {
                     }
                 });
             })
+            // A click in the top bar or the status bar gives the focus back to the screen, so
+            // its keys go on (the Svelte app takes them on the window).
             .child(
-                AnyView::from(self.top_bar.clone()).cached(
-                    StyleRefinement::default()
-                        .flex_none()
-                        .w_full()
-                        .h(px(theme::size::TOPBAR_HEIGHT)),
-                ),
+                div()
+                    .flex_none()
+                    .w_full()
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        top_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                    })
+                    .child(
+                        AnyView::from(self.top_bar.clone()).cached(
+                            StyleRefinement::default()
+                                .flex_none()
+                                .w_full()
+                                .h(px(theme::size::TOPBAR_HEIGHT)),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -785,7 +847,9 @@ impl Render for AppView {
                     .flex_1()
                     .min_h_0()
                     .children(screen.map(|screen| {
+                        // While the Keys list or the queue is open, no key of the screen acts.
                         div()
+                            .when(popup, |el| el.key_context(kit::POPUP))
                             .flex()
                             .flex_col()
                             .flex_1()
@@ -793,12 +857,20 @@ impl Render for AppView {
                             .child(screen.cached(StyleRefinement::default().size_full()))
                     }))
                     .child(
-                        AnyView::from(self.status_bar.clone()).cached(
-                            StyleRefinement::default()
-                                .flex_none()
-                                .w_full()
-                                .h(px(theme::size::STATUSBAR_HEIGHT)),
-                        ),
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                                status_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                            })
+                            .child(
+                                AnyView::from(self.status_bar.clone()).cached(
+                                    StyleRefinement::default()
+                                        .flex_none()
+                                        .w_full()
+                                        .h(px(theme::size::STATUSBAR_HEIGHT)),
+                                ),
+                            ),
                     )
                     .when(popups.keys, |el| {
                         el.child(

@@ -97,6 +97,7 @@ pub struct EditorParts {
 /// The editor screen.
 pub struct EditorView {
     model: Entity<AppModel>,
+    app: Entity<AppView>,
     focus: FocusHandle,
     state: Entity<EditorState>,
     parts: EditorParts,
@@ -128,17 +129,16 @@ impl Screen for EditorView {
             subtitles: part::<subtitles::SubtitlesPart>(&model, &app, &state, window, cx),
             speakers: part::<speakers::SpeakersPart>(&model, &app, &state, window, cx),
         };
-        // The layout follows the open tab and the workspace.
-        let subscription = cx.subscribe(&state, |_, _, event, cx| {
-            if matches!(
-                event,
-                EditorEvent::Workspace | EditorEvent::Loaded | EditorEvent::Edits
-            ) {
-                cx.notify();
-            }
+        // The layout follows the open tab and the workspace; a kept clip moves the hold, the
+        // clip of the shell and the route.
+        let subscription = cx.subscribe(&state, |this, _, event, cx| match event {
+            EditorEvent::Workspace | EditorEvent::Loaded | EditorEvent::Edits => cx.notify(),
+            EditorEvent::Moved { from } => this.moved(from, cx),
+            _ => {}
         });
         Self {
             model,
+            app,
             focus,
             state,
             parts,
@@ -287,6 +287,26 @@ impl EditorView {
                 Err(error) => tracing::warn!("cannot read the transcript: {error}"),
             }
         });
+    }
+
+    /// `Keep` moved the open clip from `from` ([`EditorEvent::Moved`]): the hold, the clip of
+    /// the shell and the route follow the new path (`heldPath = kept.path` and the address of
+    /// `keepNow`, `Editor.svelte` lines 1050 to 1055).
+    fn moved(&mut self, from: &std::path::Path, cx: &mut Context<Self>) {
+        let Some(to) = self.state.read(cx).path().cloned() else {
+            return;
+        };
+        if self.held.as_deref() == Some(from) {
+            // The backend holds the new path after its move (`ClipHolds::resume`).
+            self.held = Some(to.clone());
+        }
+        if self.shown {
+            let shown = to.clone();
+            self.model
+                .update(cx, |model, _| model.set_editor_clip(Some(shown)));
+            self.app
+                .update(cx, |app, _| app.replace_route(Route::Editor { path: to }));
+        }
     }
 
     /// Hold the clip at `path` again (back to the editor).

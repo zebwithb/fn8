@@ -1605,3 +1605,109 @@ fn an_info_bar_shows_tip_lines_and_a_mark_has_its_own_name(cx: &mut TestAppConte
         "the tip of the bar has the lines"
     );
 }
+
+#[gpui::test]
+fn a_help_glyph_and_a_button_take_a_focus_from_the_screen(cx: &mut TestAppContext) {
+    // `Reads` of Settings > Highlights opens its tip from code at the first use; `Quick cut`
+    // of the editor sees the keyboard focus on its button.
+    let handles: Rc<std::cell::RefCell<Option<(gpui::FocusHandle, gpui::FocusHandle)>>> =
+        Rc::default();
+    let made = Rc::clone(&handles);
+    let cx = open(cx, move |_, cx| {
+        let (help, button) = made
+            .borrow_mut()
+            .get_or_insert_with(|| (cx.focus_handle(), cx.focus_handle()))
+            .clone();
+        div()
+            .p(px(80.0))
+            .flex()
+            .gap(px(40.0))
+            .child(Help::new("reads", "Reads", "fn8 reads the kill feed.").with_focus(help))
+            .child(Button::new("quick", "Quick cut").with_focus(button))
+            .into_any_element()
+    });
+    let (help, button) = handles.borrow().clone().expect("the handles");
+    assert!(!tree(cx).contains("\"Tooltip\""), "no tip at rest");
+    cx.update(|window, cx| window.focus(&help, cx));
+    cx.run_until_parked();
+    assert!(
+        tree(cx).contains("fn8 reads the kill feed."),
+        "a focus from code opens the tip"
+    );
+    cx.update(|window, cx| window.focus(&button, cx));
+    cx.run_until_parked();
+    assert_eq!(focused_name(cx).as_deref(), Some("Quick cut"));
+}
+
+#[gpui::test]
+fn a_text_input_tells_esc_and_the_loss_of_the_focus(cx: &mut TestAppContext) {
+    let events = calls::<TextInputEvent>();
+    let seen = Rc::clone(&events);
+    let input = cx.new(|cx| TextInput::new("Title", cx));
+    cx.update(|cx| {
+        cx.subscribe(&input, move |_, event: &TextInputEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    let field = input.clone();
+    let cx = open(cx, move |_, _| {
+        div()
+            .flex()
+            .child(div().w(px(240.0)).child(field.clone()))
+            .child(Button::new("after", "After"))
+            .into_any_element()
+    });
+    // The test window is active, as the window of the owner: a loss of the focus tells the
+    // owner.
+    cx.update(|window, _| window.activate_window());
+    keys(cx, "tab");
+    cx.simulate_input("Ace");
+    keys(cx, "escape");
+    assert_eq!(
+        events.borrow().last(),
+        Some(&TextInputEvent::Cancelled),
+        "Esc tells the owner"
+    );
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("After"));
+    assert_eq!(
+        events.borrow().last(),
+        Some(&TextInputEvent::Blurred("Ace".into())),
+        "the loss of the focus tells the owner with the text"
+    );
+}
+
+#[gpui::test]
+fn a_settings_row_has_no_glyph_or_a_tip_above_it(cx: &mut TestAppContext) {
+    use fn8_app::screens::settings::{RowHelp, row_with};
+    let cx = open(cx, |_, cx| {
+        div()
+            .pt(px(200.0))
+            .w(px(600.0))
+            .child(row_with(
+                "plain",
+                "Plain",
+                RowHelp::None,
+                text("v", "On"),
+                cx,
+            ))
+            .child(row_with(
+                "up",
+                "Above",
+                RowHelp::Up("The tip opens above."),
+                text("w", "On"),
+                cx,
+            ))
+            .into_any_element()
+    });
+    assert_eq!(common::count_nodes(cx, "Button", Some("Help: Plain")), 0);
+    assert_eq!(common::count_nodes(cx, "Button", Some("Help: Above")), 1);
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Help: Above"));
+    let glyph = common::center(cx, "row-up-help");
+    let tip = cx
+        .debug_bounds("row-up-help-tip")
+        .expect("the tip shows on focus");
+    assert!(tip.bottom() <= glyph.y, "the tip opens above the glyph");
+}

@@ -5,9 +5,9 @@
 //! `Update ready` with the version, the notes in the tooltip of the help glyph (5 lines or
 //! fewer, [`fn8_view::format::note_lines`]) and `Install`. While the download of `Install`
 //! runs, it is `Downloading` with the progress (`12.4/31.8 MB`,
-//! [`fn8_view::format::download_text`]) and `Cancel`. `Install` stays off from the click until
-//! the reply ([`UpdateBar::installing`]): the screen keeps that state, as the Svelte component
-//! does.
+//! [`fn8_view::format::download_text`]) and `Cancel`. `Install` stays off while
+//! [`UpdateState::installing`] is true: the model keeps that state from the click until the
+//! failure or the cancel (`installing` of the Svelte component), so a screen keeps none.
 //!
 //! The screen calls `AppModel::install` and the cancel of the model in the callbacks; the bar
 //! calls nothing itself.
@@ -33,7 +33,6 @@ type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct UpdateBar {
     id: ElementId,
     state: UpdateState,
-    installing: bool,
     on_install: OnClick,
     on_cancel: OnClick,
 }
@@ -49,15 +48,14 @@ impl UpdateBar {
         Self {
             id: id.into(),
             state: state.clone(),
-            installing: false,
             on_install: Rc::new(on_install),
             on_cancel: Rc::new(on_cancel),
         }
     }
 
-    /// `Install` was clicked and has no reply yet: the button is off.
-    pub fn installing(mut self, installing: bool) -> Self {
-        self.installing = installing;
+    /// No effect: the bar reads [`UpdateState::installing`] of the model. It stays so that a
+    /// screen written for the first form of the bar still builds.
+    pub fn installing(self, _installing: bool) -> Self {
         self
     }
 }
@@ -89,14 +87,15 @@ impl RenderOnce for UpdateBar {
             .map(SharedString::from)
             .collect();
         let install = self.on_install;
+        let installing = self.state.installing;
         InfoBar::new(self.id.clone(), MarkKind::Info, "Update ready")
             .detail(version)
             .tip_lines(lines)
             .action(
                 Button::new(child_id(&self.id, "install"), "Install")
                     .kind(ButtonKind::Primary)
-                    .disabled(self.installing)
-                    .when(!self.installing, |button| {
+                    .disabled(installing)
+                    .when(!installing, |button| {
                         button.on_click(move |_, window, cx| install(window, cx))
                     }),
             )

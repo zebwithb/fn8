@@ -819,28 +819,19 @@ fn the_findings_show_the_worst_first_with_their_buttons(cx: &mut TestAppContext)
 #[gpui::test]
 fn the_update_bar_shows_ready_installing_and_the_download(cx: &mut TestAppContext) {
     let state = Rc::new(RefCell::new(UpdateState::default()));
-    let installing = Rc::new(Cell::new(false));
     let installs = Rc::new(Cell::new(0));
     let cancels = Rc::new(Cell::new(0));
-    let (shown, busy, i, c) = (
-        Rc::clone(&state),
-        Rc::clone(&installing),
-        Rc::clone(&installs),
-        Rc::clone(&cancels),
-    );
+    let (shown, i, c) = (Rc::clone(&state), Rc::clone(&installs), Rc::clone(&cancels));
     let cx = open(cx, move |_, _| {
         let (i, c) = (Rc::clone(&i), Rc::clone(&c));
         div()
             .w(px(600.0))
-            .child(
-                UpdateBar::new(
-                    "up",
-                    &shown.borrow(),
-                    move |_, _| i.set(i.get() + 1),
-                    move |_, _| c.set(c.get() + 1),
-                )
-                .installing(busy.get()),
-            )
+            .child(UpdateBar::new(
+                "up",
+                &shown.borrow(),
+                move |_, _| i.set(i.get() + 1),
+                move |_, _| c.set(c.get() + 1),
+            ))
             .into_any_element()
     });
     assert!(find(cx, "Status", None).is_empty(), "no update: no bar");
@@ -869,8 +860,8 @@ fn the_update_bar_shows_ready_installing_and_the_download(cx: &mut TestAppContex
     }
     keys(cx, "enter");
     assert_eq!(installs.get(), 2, "a click and Enter install");
-    // From the click to the reply: Install is off.
-    installing.set(true);
+    // From the click to the failure or the cancel the model says `installing`: Install is off.
+    state.borrow_mut().installing = true;
     cx.update(|window, _| window.refresh());
     click(cx, "up-install");
     assert_eq!(installs.get(), 2);

@@ -59,6 +59,7 @@ use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use fn8_types::config::{BufferMode, Config};
+use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_ui::mic_level::MicWatch;
 use fn8_ui::{
@@ -191,8 +192,10 @@ pub fn failure_text(error: &str) -> &'static str {
 }
 
 /// The snackbar of a done job (`doneSnack`, spec section 16.9): `Copied` with `Folder` when
-/// the clipboard has the result, else `Saved` (`New` for a new clip) with `Copy`.
-fn done_snack(
+/// the clipboard has the result, else `Saved` (`New` for a new clip) with `Copy`. The model
+/// shows it for each job that no screen claimed; a screen that claimed a job
+/// ([`AppModel::claim_job`]) and shows its end itself takes it from here.
+pub fn done_snack(
     job: &QueuedExport,
     made: &LibraryClip,
     copied: bool,
@@ -382,6 +385,9 @@ pub struct StatusState {
     /// The recorder left with no `Exit`, and a new recorder starts: the top bar shows
     /// `Restarting` for [`RESTART_WAIT`].
     pub restarts: bool,
+    /// The time (ms since 1970, UTC) when the recorder last went into the state `error`
+    /// (`app.errorAt`): the info bar of the Library shows it (`Library.svelte` line 874).
+    pub error_at: Option<i64>,
 }
 
 /// The config and the state of its last write.
@@ -391,6 +397,10 @@ pub struct ConfigState {
     pub config: Option<Config>,
     /// The last write of the config failed (the info bar `Settings not saved`).
     pub not_saved: bool,
+    /// A change that restarts the buffer was written while the recorder buffered: Settings
+    /// shows the info bar `Buffer restarts` for [`RESTART_NOTICE`]
+    /// ([`AppModel::update_config_restarting`], `restarts` of `Settings.svelte`).
+    pub restarts: bool,
 }
 
 /// The open snackbar and its ID: a new snackbar gets a new ID.
@@ -613,6 +623,13 @@ pub struct AppModel {
     editor_clip: Option<PathBuf>,
     /// The stored edits of the editor that the end of the app writes.
     edits_flush: Arc<EditsFlush>,
+    /// The generation of the oldest change that restarts the buffer and that no write stored
+    /// yet ([`AppModel::update_config_restarting`]).
+    restart_change: Option<u64>,
+    /// The timer that ends the info bar `Buffer restarts`.
+    restart_notice: Option<Task<()>>,
+    /// The marks of the window that outlive the app ([`AppModel::first_time`]).
+    marks: UiMarks,
     _events: Task<()>,
 }
 
@@ -690,6 +707,9 @@ impl AppModel {
             cancel_requested: false,
             editor_clip: None,
             edits_flush: Arc::default(),
+            restart_change: None,
+            restart_notice: None,
+            marks: UiMarks::new(startup),
             _events: listen,
         };
         model.load(cx);
@@ -735,6 +755,17 @@ impl AppModel {
     /// The recorder left with no `Exit`, and a new recorder starts.
     pub fn recorder_restarts(&self, cx: &App) -> bool {
         self.status.read(cx).get().restarts
+    }
+
+    /// The time (ms since 1970, UTC) when the recorder last went into the state `error`
+    /// (`app.errorAt`), for the info bar of the Library.
+    pub fn error_at(&self, cx: &App) -> Option<i64> {
+        self.status.read(cx).get().error_at
+    }
+
+    /// The info bar `Buffer restarts` shows ([`Self::update_config_restarting`]).
+    pub fn buffer_restarts(&self, cx: &App) -> bool {
+        self.config.read(cx).get().restarts
     }
 
     /// The config, or `None` until the first read ends.
@@ -808,7 +839,8 @@ impl AppModel {
         self.screens.read(cx).get()
     }
 
-    /// Set the data item of the status bar of `screen` (`None`: no data).
+    /// Set the data item of the status bar of `screen` (`None`: no data). The item is plain
+    /// data: a folder of [`Self::set_screen_folder`] goes.
     pub fn set_screen_data(
         &mut self,
         screen: ScreenId,
@@ -816,11 +848,65 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) {
         let mut next = self.screens.read(cx).get().clone();
+        next.folders.remove(&screen);
         match data {
             Some(data) => next.data.insert(screen, data),
             None => next.data.remove(&screen),
         };
         self.screens.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// Make the data item of the status bar of `screen` the folder `folder`: its path as data,
+    /// and a click (or Enter, Space) opens it in File Explorer through the backend (the clip
+    /// folder of the Library, `Library.svelte` line 992). `None`: no data item.
+    pub fn set_screen_folder(
+        &mut self,
+        screen: ScreenId,
+        folder: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.screens.read(cx).get().clone();
+        match folder {
+            Some(folder) => {
+                next.data
+                    .insert(screen, folder.display().to_string().into());
+                next.folders.insert(screen, folder);
+            }
+            None => {
+                next.data.remove(&screen);
+                next.folders.remove(&screen);
+            }
+        }
+        self.screens.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// Set the word of `screen` in the status bar while its state changes it (`Select` in the
+    /// Library with a selection, `Subtitles` in the workspace of the editor). `None`: the word
+    /// of its entry ([`crate::shell::ScreenEntry::mode`]).
+    pub fn set_screen_mode(
+        &mut self,
+        screen: ScreenId,
+        mode: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.screens.read(cx).get().clone();
+        match mode {
+            Some(mode) => next.modes.insert(screen, mode),
+            None => next.modes.remove(&screen),
+        };
+        self.screens.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// Open `folder` in File Explorer through the backend (`openFolder`); a failure shows
+    /// `Failed`. The mock of a test and of the demo only records it.
+    pub fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let task = self.call(cx, move |app| app.open_folder(&folder));
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                this.update(cx, |model, cx| model.fail(&error, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     /// Set the keys of the Keys list of `screen` while its state changes them (`None`: the
@@ -1029,9 +1115,13 @@ impl AppModel {
 
     /// `Install` of the update bar ([`RealCall::InstallUpdate`]). `online` (the release on
     /// GitHub): the download state exists at once and shows the progress. The app exits when
-    /// the updater starts. A failure shows `Failed`; a cancel ([`Self::cancel_install`]) shows
-    /// nothing.
+    /// the updater starts. [`UpdateState::installing`] is true from the call to its failure or
+    /// its cancel, and a second call while it is true does nothing. A failure shows
+    /// `Update failed`; a cancel ([`Self::cancel_install`]) shows nothing.
     pub fn install(&mut self, online: bool, cx: &mut Context<Self>) {
+        if self.update(cx).installing {
+            return;
+        }
         let Some(task) = self.real(RealCall::InstallUpdate, cx, move |app| {
             app.install_update(online)
         }) else {
@@ -1043,11 +1133,12 @@ impl AppModel {
     /// The install of `task` started.
     fn install_started(&mut self, online: bool, task: Task<AppResult<()>>, cx: &mut Context<Self>) {
         self.cancel_requested = false;
+        let mut next = self.update.read(cx).get().clone();
+        next.installing = true;
         if online {
-            let mut next = self.update.read(cx).get().clone();
             next.download = Some(DownloadState::default());
-            self.update.update(cx, |part, cx| part.set(next, cx));
         }
+        self.update.update(cx, |part, cx| part.set(next, cx));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |model, cx| model.install_ended(result, cx))
@@ -1062,11 +1153,13 @@ impl AppModel {
         let cancelled = std::mem::take(&mut self.cancel_requested);
         let mut next = self.update.read(cx).get().clone();
         next.download = None;
+        next.installing = false;
         self.update.update(cx, |part, cx| part.set(next, cx));
         if let Err(error) = result
             && !cancelled
         {
-            self.fail(&error, cx);
+            tracing::warn!("{error}");
+            self.show_snack(Snack::new(Some(IconName::Cross), "Update failed"), cx);
         }
     }
 
@@ -1145,7 +1238,9 @@ impl AppModel {
 
     /// Run the real call `call` with `job` on the background executor (module doc, rule 7).
     /// `None` in a quiet model: the job does not run, and the snackbar `Not in demo` names
-    /// the action.
+    /// the action. A read that a screen makes when it opens ([`RealCall::is_read`]) shows no
+    /// snackbar; its method of the model ([`Self::scan_games`] and the others) gives the
+    /// sample data of the demo.
     pub fn real<T, F>(&mut self, call: RealCall, cx: &mut Context<Self>, job: F) -> Option<Task<T>>
     where
         T: Send + 'static,
@@ -1157,16 +1252,98 @@ impl AppModel {
         Some(self.call(cx, job))
     }
 
+    /// A read of the real PC: `job` in the real app, `sample` in a quiet model (no snackbar).
+    fn real_read<T, F>(
+        &mut self,
+        call: RealCall,
+        sample: T,
+        cx: &mut Context<Self>,
+        job: F,
+    ) -> Task<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&AppState) -> T + Send + 'static,
+    {
+        match self.real(call, cx, job) {
+            Some(task) => task,
+            None => Task::ready(sample),
+        }
+    }
+
+    /// The scan of the index of Settings > Games ([`RealCall::ScanGames`]); the sample games in
+    /// a quiet model.
+    pub fn scan_games(&mut self, cx: &mut Context<Self>) -> Task<AppResult<fn8_ui::GameScan>> {
+        let sample = Ok(fn8_ui::backend::sample_game_scan());
+        self.real_read(RealCall::ScanGames, sample, cx, |app| app.scan_games())
+    }
+
+    /// The items of the menu `Add game` ([`RealCall::GamePrograms`]); sample programs in a
+    /// quiet model.
+    pub fn game_programs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<AppResult<Vec<fn8_ui::GameProgram>>> {
+        let sample = Ok(fn8_ui::backend::sample_game_programs());
+        self.real_read(RealCall::GamePrograms, sample, cx, |app| {
+            app.game_programs()
+        })
+    }
+
+    /// The programs that run, for `F8 clash` ([`RealCall::RunningPrograms`]); sample programs
+    /// with no clash in a quiet model.
+    pub fn running_programs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<AppResult<Vec<fn8_ui::RunningProgram>>> {
+        let sample = Ok(fn8_ui::backend::sample_running_programs());
+        self.real_read(RealCall::RunningPrograms, sample, cx, |app| {
+            app.running_programs()
+        })
+    }
+
+    /// The log folder of the row `Logs` ([`RealCall::LogFolder`]); the folder of the sample
+    /// user in a quiet model.
+    pub fn log_folder(&mut self, cx: &mut Context<Self>) -> Task<AppResult<PathBuf>> {
+        let sample = Ok(fn8_ui::backend::sample_log_folder());
+        self.real_read(RealCall::LogFolder, sample, cx, |app| app.log_folder())
+    }
+
     /// A quiet model blocks each real call: it shows `Not in demo` with the name of the
-    /// action. `true`: blocked.
+    /// action, except for a read ([`RealCall::is_read`]). `true`: blocked.
     fn blocks(&mut self, call: RealCall, cx: &mut Context<Self>) -> bool {
         if self.startup == Startup::Real {
             return false;
         }
         tracing::info!("the demo makes no real call: {}", call.method());
-        let mut snack = Snack::new(Some(IconName::Info), "Not in demo");
-        snack.detail = Some(call.label().into());
-        self.show_snack(snack, cx);
+        if !call.is_read() {
+            let mut snack = Snack::new(Some(IconName::Info), "Not in demo");
+            snack.detail = Some(call.label().into());
+            self.show_snack(snack, cx);
+        }
+        true
+    }
+
+    /// `true` the first time that the window asks for `mark` (for example
+    /// `highlights.introduced`: the first use of `Save highlights` opens the tooltip of
+    /// `Reads`, `HighlightsSection.svelte` line 24): it is set from then on, also after a
+    /// restart of the app (`localStorage` of the Svelte app). The real app keeps the marks in
+    /// [`UiMarks::FILE`] in the data folder of fn8; a quiet model keeps them in memory only.
+    /// Before the first read of the file ends it gives `false` and sets nothing.
+    pub fn first_time(&mut self, mark: &str, cx: &mut Context<Self>) -> bool {
+        let Some(write) = self.marks.set(mark) else {
+            return false;
+        };
+        if let Some((path, text)) = write {
+            cx.background_spawn(async move {
+                if let Some(folder) = path.parent()
+                    && let Err(error) =
+                        std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, text))
+                {
+                    tracing::warn!("cannot write the marks of the window: {error}");
+                }
+            })
+            .detach();
+        }
         true
     }
 
@@ -1262,7 +1439,7 @@ impl AppModel {
             part.set(
                 ConfigState {
                     config: Some(next.clone()),
-                    not_saved: state.not_saved,
+                    ..state
                 },
                 cx,
             );
@@ -1272,6 +1449,50 @@ impl AppModel {
         if let Some(write) = write {
             self.write_config(write, cx);
         }
+    }
+
+    /// [`Self::update_config`] for a change that restarts the buffer (`update(change, true)` of
+    /// `Settings.svelte`: the length, the resolution, the encoder, the games): when the write
+    /// of the change ends well while the recorder buffers, [`ConfigState::restarts`] is true
+    /// for [`RESTART_NOTICE`] (the info bar `Buffer restarts` of Settings > Clip and Games).
+    pub fn update_config_restarting(
+        &mut self,
+        change: impl FnOnce(&mut Config),
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.writes.local;
+        self.update_config(change, cx);
+        if self.writes.local != before && self.restart_change.is_none() {
+            self.restart_change = Some(self.writes.local);
+        }
+    }
+
+    /// The write of `generation` stored a change that restarts the buffer: show `Buffer
+    /// restarts` while the recorder buffers.
+    fn restart_written(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.restart_change.is_none_or(|first| first > generation) {
+            return;
+        }
+        self.restart_change = None;
+        let buffering = matches!(
+            self.status(cx),
+            Some(Some(status)) if status.state == RecorderState::Buffering
+        );
+        if !buffering {
+            return;
+        }
+        self.set_restarts(true, cx);
+        self.restart_notice = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESTART_NOTICE).await;
+            this.update(cx, |model, cx| model.set_restarts(false, cx))
+                .ok();
+        }));
+    }
+
+    fn set_restarts(&mut self, restarts: bool, cx: &mut Context<Self>) {
+        let mut next = self.config.read(cx).get().clone();
+        next.restarts = restarts;
+        self.config.update(cx, |part, cx| part.set(next, cx));
     }
 
     /// The newest config and the writes, for the end of the app: the shell writes the newest
@@ -1322,6 +1543,11 @@ impl AppModel {
             }
         }
         self.config.update(cx, |part, cx| part.set(state, cx));
+        if self.config_not_saved(cx) {
+            self.restart_change = None;
+        } else {
+            self.restart_written(generation, cx);
+        }
         if let Some(next) = next {
             self.write_config(next, cx);
         } else if std::mem::take(&mut self.reload_waiting) {
@@ -1362,12 +1588,12 @@ impl AppModel {
                 }
                 // The file is the newest state: a close writes no older change.
                 self.flush.taken_back(generation);
-                let not_saved = self.config_not_saved(cx);
+                let state = self.config.read(cx).get().clone();
                 self.config.update(cx, |part, cx| {
                     part.set(
                         ConfigState {
                             config: Some(config),
-                            not_saved,
+                            ..state
                         },
                         cx,
                     );
@@ -1687,11 +1913,19 @@ impl AppModel {
                 }
             }));
         }
+        let error = matches!(&status, Some(s) if s.state == RecorderState::Error);
+        let was_error = matches!(&before.status, Some(Some(s)) if s.state == RecorderState::Error);
+        let error_at = if error && !was_error {
+            Some(unix_ms_now())
+        } else {
+            before.error_at
+        };
         self.status.update(cx, |part, cx| {
             part.set(
                 StatusState {
                     status: Some(status),
                     restarts,
+                    error_at,
                 },
                 cx,
             );
@@ -1748,6 +1982,7 @@ impl AppModel {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.read_config_now(cx);
         self.refresh_status(cx);
+        self.read_marks(cx);
         // The models and the last PC check: the backend gives them (the mock in a quiet model).
         let shared = self.call(cx, |app| {
             (app.subtitle_model(), app.voice_model(), app.last_pc_check())
@@ -1794,6 +2029,79 @@ impl AppModel {
             .ok();
         })
         .detach();
+    }
+
+    /// Read the marks of the window from their file (the real app; a quiet model has them at
+    /// once).
+    fn read_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.marks.path.clone() else {
+            return;
+        };
+        let task = cx.background_spawn(async move { std::fs::read_to_string(path) });
+        cx.spawn(async move |this, cx| {
+            let text = task.await.unwrap_or_default();
+            this.update(cx, |model, _| model.marks.loaded(&text)).ok();
+        })
+        .detach();
+    }
+}
+
+/// The info bar `Buffer restarts` shows this long (`RESTART_NOTICE_MS` of `Settings.svelte`).
+pub const RESTART_NOTICE: Duration = Duration::from_secs(4);
+
+/// The time now in ms since 1970 (UTC).
+fn unix_ms_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+/// The marks of the window that outlive the app ([`AppModel::first_time`]).
+#[derive(Debug, Default)]
+pub struct UiMarks {
+    /// The file of the real app; `None` in a quiet model (memory only).
+    path: Option<PathBuf>,
+    /// The file was read (a quiet model: at once).
+    ready: bool,
+    marks: std::collections::BTreeSet<String>,
+}
+
+impl UiMarks {
+    /// The file of the marks in the data folder of fn8 (`%LOCALAPPDATA%\fn8`): 1 mark on each
+    /// line.
+    pub const FILE: &str = "ui-marks.txt";
+
+    fn new(startup: Startup) -> Self {
+        let path = (startup == Startup::Real)
+            .then(|| std::env::var_os("LOCALAPPDATA"))
+            .flatten()
+            .map(|data| PathBuf::from(data).join("fn8").join(Self::FILE));
+        Self {
+            ready: path.is_none(),
+            path,
+            marks: Default::default(),
+        }
+    }
+
+    /// The text of the file arrived.
+    fn loaded(&mut self, text: &str) {
+        self.marks.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
+        );
+        self.ready = true;
+    }
+
+    /// Set `mark`: `None` when it was set already or the file was not read yet, else the
+    /// write of the file (`None` inside: memory only).
+    fn set(&mut self, mark: &str) -> Option<Option<(PathBuf, String)>> {
+        if !self.ready || !self.marks.insert(mark.to_owned()) {
+            return None;
+        }
+        let text: String = self.marks.iter().map(|mark| format!("{mark}\n")).collect();
+        Some(self.path.clone().map(|path| (path, text)))
     }
 }
 
@@ -2061,6 +2369,10 @@ mod tests {
                 Some(DownloadState::default()),
                 "the download state exists at once"
             );
+            assert!(model.update(cx).installing, "Install is off at once");
+            // A second Install while one runs does nothing: no snackbar of the gate.
+            model.install(true, cx);
+            assert!(model.snack(cx).is_none(), "a second install ran");
             // A check during the download finds nothing: the found update stays.
             model.checker.start(1);
             model.checker.finish(Ok(None));
@@ -2072,23 +2384,85 @@ mod tests {
         cx.run_until_parked();
         model.read_with(cx, |model, cx| {
             assert_eq!(model.update(cx).download, None);
+            assert!(!model.update(cx).installing, "Install is on again");
             assert!(model.snack(cx).is_none(), "a cancel shows no Failed");
         });
-        // A failed download shows Failed.
+        // A failed install of a local package (no download) shows `Update failed`
+        // (`UpdateBar.svelte` line 22), and Install is on again.
         model.update(cx, |model, cx| {
-            let task = cx.background_spawn(async { Err("the network is down".to_owned()) });
-            model.install_started(true, task, cx);
+            let task = cx.background_spawn(async { Err("the package is damaged".to_owned()) });
+            model.install_started(false, task, cx);
+            assert!(model.update(cx).installing);
+            assert_eq!(
+                model.update(cx).download,
+                None,
+                "a local package downloads nothing"
+            );
         });
         cx.run_until_parked();
         model.read_with(cx, |model, cx| {
+            assert!(!model.update(cx).installing, "Install is on again");
             assert_eq!(
                 model
                     .snack(cx)
                     .map(|snack| snack.text.to_string())
                     .as_deref(),
-                Some("Failed")
+                Some("Update failed")
             );
         });
+    }
+
+    #[gpui::test]
+    fn buffer_restarts_shows_after_a_written_change_while_the_recorder_buffers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The sample status of the mock buffers.
+        let (_, model) = quiet(cx);
+        let restarts = |model: &Entity<AppModel>, cx: &mut gpui::TestAppContext| {
+            model.read_with(cx, |model, cx| model.config.read(cx).get().restarts)
+        };
+        // A change that does not restart the buffer shows nothing.
+        model.update(cx, |model, cx| {
+            model.update_config(|c| c.capture.cursor = !c.capture.cursor, cx)
+        });
+        cx.run_until_parked();
+        assert!(!restarts(&model, cx));
+        model.update(cx, |model, cx| {
+            model.update_config_restarting(|c| c.clip.seconds = 60, cx);
+            assert!(
+                !model.config.read(cx).get().restarts,
+                "only after the write"
+            );
+        });
+        cx.run_until_parked();
+        assert!(restarts(&model, cx), "Buffer restarts after the write");
+        cx.executor().advance_clock(RESTART_NOTICE);
+        cx.run_until_parked();
+        assert!(!restarts(&model, cx), "it ends after 4 s");
+    }
+
+    #[gpui::test]
+    fn a_mark_of_the_window_is_new_once(cx: &mut gpui::TestAppContext) {
+        let (_, model) = quiet(cx);
+        model.update(cx, |model, cx| {
+            assert!(model.first_time("highlights.introduced", cx));
+            assert!(!model.first_time("highlights.introduced", cx));
+            assert!(model.first_time("another.mark", cx));
+        });
+    }
+
+    #[test]
+    fn the_marks_of_the_real_app_come_from_their_file() {
+        let mut marks = UiMarks {
+            path: Some(PathBuf::from("ui-marks.txt")),
+            ready: false,
+            marks: Default::default(),
+        };
+        assert_eq!(marks.set("a"), None, "nothing before the read");
+        marks.loaded("highlights.introduced\r\n\n");
+        assert_eq!(marks.set("highlights.introduced"), None, "set in the file");
+        let write = marks.set("b").expect("a new mark").expect("a file");
+        assert_eq!(write.1, "b\nhighlights.introduced\n");
     }
 
     #[gpui::test]

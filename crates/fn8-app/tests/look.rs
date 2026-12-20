@@ -23,14 +23,14 @@ use gpui::{
 /// The sizes of the checks.
 const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (2560.0, 1440.0)];
 
-/// The failures of the tree and the scene of the window, and with `walk`, of each Tab stop.
+/// The failures of the tree and the scene of the window, and with `walk`, of each Tab stop. The
+/// picture areas that a screen declares (`kit::picture_area`) may have color.
 fn failures(name: &str, walk: bool, cx: &mut VisualTestContext) -> Vec<String> {
     let tree = common::tree(cx);
-    let quads = cx.update(|window, _| window.painted_quads());
-    let underlines = cx.update(|window, _| window.painted_underlines());
+    let (quads, underlines, areas) = scene(cx);
     let mut failures: Vec<String> = shot::tree_failures(&tree)
         .into_iter()
-        .chain(shot::scene_failures(&quads, &underlines))
+        .chain(shot::scene_failures_in(&quads, &underlines, &areas))
         .collect();
     // The top bar and the status bar draw at least 3 quads: fewer is an empty view.
     if quads.len() < 3 {
@@ -110,19 +110,30 @@ impl Render for Bad {
     }
 }
 
+/// The painted scene of a frame that drew each view again, and the picture areas of it.
+fn scene(cx: &mut VisualTestContext) -> (Vec<gpui::Quad>, Vec<gpui::Underline>, Vec<shot::Area>) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        (
+            window.painted_quads(),
+            window.painted_underlines(),
+            fn8_app::kit::picture_areas(window, cx),
+        )
+    })
+}
+
 /// The failures of the scene, the tree and the Tab stops of a view of `bad`.
 fn bad_failures(cx: &mut TestAppContext, bad: fn() -> gpui::AnyElement) -> Vec<String> {
     common::init(cx);
     let (_, window) = cx.add_window_view(move |_, _| Bad(bad));
     window.run_until_parked();
     let tree = common::tree(window);
-    let quads = window.update(|window, _| window.painted_quads());
-    let underlines = window.update(|window, _| window.painted_underlines());
+    let (quads, underlines, areas) = scene(window);
     let mut failures: Vec<String> = shot::tree_failures(&tree)
         .into_iter()
-        .chain(shot::scene_failures(&quads, &underlines))
+        .chain(shot::scene_failures_in(&quads, &underlines, &areas))
         .collect();
-    common::keys(window, "tab");
     failures.extend(shot::focus_failures(&common::tree(window)));
     failures
 }
@@ -149,6 +160,38 @@ fn the_checks_fail_on_a_fill_with_a_hue(cx: &mut TestAppContext) {
     });
     assert!(
         failures.iter().any(|f| f.contains("fill has a hue")),
+        "{failures:?}"
+    );
+}
+
+#[gpui::test]
+fn a_declared_picture_area_may_have_color_and_nothing_else(cx: &mut TestAppContext) {
+    // A red quad inside a picture area (a thumbnail, the video, the color wheel) passes, a blue
+    // quad next to it fails, and a radius inside the area still fails.
+    let failures = bad_failures(cx, || {
+        div()
+            .flex()
+            .child(
+                div()
+                    .relative()
+                    .size(px(40.0))
+                    .child(div().size_full().bg(gpui::red()))
+                    .child(fn8_app::kit::picture_area()),
+            )
+            .child(div().size(px(40.0)).bg(gpui::blue()))
+            .child(
+                div()
+                    .relative()
+                    .size(px(40.0))
+                    .child(div().size_full().bg(gpui::white()).rounded(px(4.0)))
+                    .child(fn8_app::kit::picture_area()),
+            )
+            .into_any_element()
+    });
+    let hues: Vec<&String> = failures.iter().filter(|f| f.contains("hue")).collect();
+    assert_eq!(hues.len(), 1, "only the quad outside fails: {failures:?}");
+    assert!(
+        failures.iter().any(|f| f.contains("not square")),
         "{failures:?}"
     );
 }

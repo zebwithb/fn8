@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, App, Bounds, Context, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, RenderOnce, Role, SharedString, Stateful,
+    Anchor, App, Bounds, Context, Div, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -27,6 +27,7 @@ fn tip_box(id: ElementId, text: SharedString, lines: Vec<SharedString>, cx: &App
     let c = theme(cx).colors;
     let theme = theme(cx);
     div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .role(Role::Tooltip)
         .aria_label(if lines.is_empty() {
@@ -94,7 +95,9 @@ pub enum Placement {
 }
 
 /// The help glyph `?` with its tooltip. The tooltip shows on hover and on focus, Esc hides it
-/// and keeps the focus.
+/// and keeps the focus. A screen opens the tooltip from code with a focus handle of its own
+/// ([`Help::with_focus`], then `window.focus(&handle, cx)`: `Reads` of Settings > Highlights at
+/// the first use, `HighlightsSection.svelte` line 53).
 #[derive(IntoElement)]
 pub struct Help {
     id: ElementId,
@@ -104,6 +107,7 @@ pub struct Help {
     placement: Placement,
     up: bool,
     force_open: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl Help {
@@ -122,6 +126,7 @@ impl Help {
             placement: Placement::Start,
             up: false,
             force_open: false,
+            focus: None,
         }
     }
 
@@ -154,12 +159,22 @@ impl Help {
         self.up = true;
         self
     }
+
+    /// Use `focus` as the focus handle of the glyph: focusing it from code opens the tooltip,
+    /// as a focus of the keyboard does.
+    pub fn with_focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
+    }
 }
 
 impl RenderOnce for Help {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
-        let focus = use_focus(&self.id, window, cx);
+        let focus = match self.focus.clone() {
+            Some(focus) => focus,
+            None => use_focus(&self.id, window, cx),
+        };
         let state =
             window.use_keyed_state(child_id(&self.id, "state"), cx, |_, _| HelpState::default());
         let focused = focus.is_focused(window);
@@ -215,10 +230,10 @@ impl RenderOnce for Help {
                 });
             })
             .key_context({
-                // A glyph is a button: a key of a screen for Space or Enter skips it.
+                // A glyph is a button: a key of a screen for Space, Enter, Up or Down skips it.
                 let mut context = gpui::KeyContext::default();
                 context.add(HELP_CONTEXT);
-                context.add(super::CONTROL);
+                context.add(super::PRESS);
                 context
             })
             .on_action(move |_: &super::HideTip, _, cx| {

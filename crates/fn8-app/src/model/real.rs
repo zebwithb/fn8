@@ -151,6 +151,19 @@ impl RealCall {
             RealCall::DragFiles => "Drag",
         }
     }
+
+    /// A read that a screen makes when it opens (`scan_games`, `game_programs`,
+    /// `running_programs`, `log_folder`): a quiet model shows no `Not in demo` for it, and its
+    /// method of the model gives sample data (`AppModel::scan_games` and the others).
+    pub const fn is_read(self) -> bool {
+        matches!(
+            self,
+            RealCall::ScanGames
+                | RealCall::GamePrograms
+                | RealCall::RunningPrograms
+                | RealCall::LogFolder
+        )
+    }
 }
 
 /// The public methods of `fn8_ui::AppState` that read the PC but change nothing, show nothing

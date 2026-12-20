@@ -129,7 +129,7 @@ impl RenderOnce for Switch {
             .gap(px(size::SPACE_2))
             .when(!self.disabled, |el| {
                 let on_change = self.on_change.clone();
-                el.key_context(super::CONTROL)
+                el.key_context(super::PRESS)
                     .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .when_some(on_change, |el, on_change| {

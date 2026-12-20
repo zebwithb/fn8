@@ -118,17 +118,39 @@ pub fn picture_failures(rgba: &[u8]) -> Vec<String> {
 /// The quads of a painted scene with a radius above 0, a fill or a border with a hue, or a
 /// fill that is not 1 color; and the underlines with a hue.
 pub fn scene_failures(quads: &[Quad], underlines: &[Underline]) -> Vec<String> {
+    scene_failures_in(quads, underlines, &[])
+}
+
+/// [`scene_failures`] with the picture areas `allowed` (device px, `kit::picture_areas`): a
+/// quad or an underline inside one of them may have a hue or a gradient; a radius above 0
+/// still fails.
+pub fn scene_failures_in(
+    quads: &[Quad],
+    underlines: &[Underline],
+    allowed: &[Area],
+) -> Vec<String> {
     let zero = ScaledPixels(0.0);
+    let inside = |bounds: &Bounds<ScaledPixels>| {
+        let (x, y) = (bounds.origin.x.0, bounds.origin.y.0);
+        let (w, h) = (bounds.size.width.0, bounds.size.height.0);
+        allowed.iter().any(|&(ax, ay, aw, ah)| {
+            let (ax, ay, aw, ah) = (ax as f32, ay as f32, aw as f32, ah as f32);
+            x >= ax && y >= ay && x + w <= ax + aw && y + h <= ay + ah
+        })
+    };
     let mut failures: Vec<String> = quads
         .iter()
         .filter_map(|quad| {
             let radii = &quad.corner_radii;
+            let picture = inside(&quad.bounds);
             let fault = if radii.top_left > zero
                 || radii.top_right > zero
                 || radii.bottom_left > zero
                 || radii.bottom_right > zero
             {
                 "a corner is not square"
+            } else if picture {
+                return None;
             } else if has_hue(quad.border_color) {
                 "the border color has a hue"
             } else if let Some(fill) = quad.background.as_solid() {
@@ -147,7 +169,7 @@ pub fn scene_failures(quads: &[Quad], underlines: &[Underline]) -> Vec<String> {
     failures.extend(
         underlines
             .iter()
-            .filter(|line| has_hue(line.color))
+            .filter(|line| has_hue(line.color) && !inside(&line.bounds))
             .map(|line| {
                 format!(
                     "underline at {}: the color has a hue",

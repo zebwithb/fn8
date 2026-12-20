@@ -31,7 +31,7 @@ use gpui::{
 };
 
 use super::{
-    CONTROL, Icon, KEY_CAPTURE, Look, StyleExt as _, TextInput, TextInputEvent, data, focus_ring,
+    Icon, KEY_CAPTURE, Look, PRESS, StyleExt as _, TextInput, TextInputEvent, data, focus_ring,
     key, tip_view,
 };
 use crate::icons::IconName;
@@ -221,6 +221,8 @@ impl SpeakerName {
                     let text = text.clone();
                     this.enter(text, window, cx);
                 }
+                // Esc and the loss of the focus: the keys of the field and the blur below.
+                TextInputEvent::Cancelled | TextInputEvent::Blurred(_) => {}
             }),
             cx.on_blur(&field, window, |this, window, cx| {
                 if this.typing {
@@ -526,7 +528,7 @@ impl Render for SpeakerName {
         let number = self.number;
         let row = div()
             .id("speaker")
-            .key_context(CONTROL)
+            .key_context(PRESS)
             .flex()
             .flex_1()
             .min_w_0()

@@ -20,11 +20,16 @@
 //! the kit exclude it, so `q`, `?`, Esc and Tab reach the control first. A text input has the
 //! context `TextInput`: the plain keys of the shell skip it, and Tab moves the focus.
 //!
-//! Each other control that takes a key while it has the focus (a button, an icon button, a
-//! help glyph, a switch, a segmented control, a slider, a select, the list tabs, and each
-//! shared control of WP-GP0K that takes a key) sets the key context [`CONTROL`]. A binding of a
-//! screen for Space, Enter, an arrow, Home, End, Page Up or Page Down excludes it
-//! (`shell::screen_key`), so the focused control keeps its key.
+//! The other controls that take a key while they have the focus are of 2 kinds
+//! (`Editor.svelte` lines 1329 to 1355):
+//!
+//! - A control that only presses (a button, an icon button, a help glyph, a switch) sets the
+//!   key context [`PRESS`]. A binding of a screen for Space, Enter, Up or Down skips it; Left,
+//!   Right, Home, End, Page Up and Page Down reach the screen.
+//! - A control that takes the arrows too (a segmented control, a slider, a select, the list
+//!   tabs, the number field, and a control of a screen package that moves with the arrows)
+//!   sets the key context [`CONTROL`]: a binding of a screen for Space, Enter, an arrow, Home,
+//!   End, Page Up or Page Down skips it (`shell::screen_key`).
 //!
 //! # The motion
 //!
@@ -94,8 +99,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Div, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, KeyBinding, LayoutId, ParentElement as _, Pixels, SharedString,
-    Stateful, Styled, Text, TextRenderingMode, Window, actions, canvas, div, px,
+    InteractiveElement as _, IntoElement, KeyBinding, LayoutId, ParentElement as _, Pixels,
+    SharedString, Stateful, Styled, Text, TextRenderingMode, Window, actions, canvas, div, px,
 };
 
 use crate::theme::{TypeStyle, font, theme};
@@ -117,8 +122,20 @@ pub const KEY_CAPTURE: &str = "KeyCapture";
 
 /// The key context of a focused control that takes Space, Enter, the arrows, Home, End, Page Up
 /// or Page Down (`shell::CONTROL_KEYS`): a key of a screen for one of them skips the control.
-/// WP-GP0K sets the same string in its controls.
+/// A slider, a segmented control, a select, the list tabs, the number field; a control of a
+/// screen package that moves with the arrows sets the same string.
 pub const CONTROL: &str = "Control";
+
+/// The key context of a focused control that only presses (a button, an icon button, a help
+/// glyph, a switch): a key of a screen for Space, Enter, Up or Down (`shell::PRESS_KEYS`)
+/// skips it, and the other keys of [`CONTROL`] reach the screen (Left seeks while `Play` has
+/// the focus, as in `Editor.svelte`).
+pub const PRESS: &str = "Press";
+
+/// The key context that the shell puts around the open screen while the Keys list or the
+/// queue is open (`App.svelte` line 64, `Editor.svelte` line 1312, `Library.svelte` line 612):
+/// no key of the screen and no Esc of a text input acts then, so Esc closes the popup first.
+pub const POPUP: &str = "Popup";
 
 /// The key bindings of the kit: Tab and Shift+Tab move the focus outside a [`KEY_CAPTURE`]
 /// control, and the keys of [`TextInput`]. Call it once at the start of the app (and of each
@@ -145,17 +162,73 @@ pub(crate) struct FocusReveal {
 
 impl gpui::Global for FocusReveal {}
 
+/// The areas of each window that a screen declared as a picture in the last frame that drew
+/// them ([`picture_area`]), in logical px.
+#[derive(Default)]
+struct PictureAreas(std::collections::HashMap<gpui::WindowId, Vec<Bounds<Pixels>>>);
+
+impl gpui::Global for PictureAreas {}
+
+/// An area that may have color (a thumbnail, the video, the color wheel): the checks of the
+/// look skip its pixels and its painted quads (`tests/gpu_shot.rs`, `tests/look.rs`). Put it as
+/// the last child of the `relative` element that holds the picture: it covers that element and
+/// takes no pointer and no key. Each other pixel of a screen stays gray (`GPUI.md` rule 4.2).
+pub fn picture_area() -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            let id = window.window_handle().window_id();
+            cx.default_global::<PictureAreas>()
+                .0
+                .entry(id)
+                .or_default()
+                .push(bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The picture areas of `window` in device px (x, y, width, height), for the checks of the
+/// look ([`crate::shot::hue_failures`], [`crate::shot::scene_failures_in`]). The list is
+/// complete after a frame that drew each view again (`Window::refresh`, then a draw): a cached
+/// view that did not draw keeps its areas out of the list.
+pub fn picture_areas(window: &Window, cx: &App) -> Vec<crate::shot::Area> {
+    let scale = window.scale_factor();
+    let id = window.window_handle().window_id();
+    cx.try_global::<PictureAreas>()
+        .and_then(|areas| areas.0.get(&id))
+        .map(|bounds| {
+            bounds
+                .iter()
+                .map(|b| {
+                    let x = (f32::from(b.origin.x) * scale).floor().max(0.0);
+                    let y = (f32::from(b.origin.y) * scale).floor().max(0.0);
+                    let w = (f32::from(b.size.width) * scale).ceil().max(0.0);
+                    let h = (f32::from(b.size.height) * scale).ceil().max(0.0);
+                    (x as u32, y as u32, w as u32, h as u32)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The root element of a window or of a test view: the background, the text color, the font
 /// of the theme, the body type, and the Tab order of [`FocusNext`] and [`FocusPrev`].
 ///
 /// The root holds the focus while no control has it (it is no Tab stop): GPUI sends a key
-/// with no focused element only to the root view, so Tab would reach no handler.
+/// with no focused element only to the root view, so Tab would reach no handler. Each frame
+/// starts the list of the picture areas of the window ([`picture_area`]) again.
 pub fn root(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let id = id.into();
     let focus = use_focus(&id, window, cx);
     if window.focused(cx).is_none() {
         window.focus(&focus, cx);
     }
+    let window_id = window.window_handle().window_id();
+    cx.default_global::<PictureAreas>().0.remove(&window_id);
     let theme = theme(cx);
     div()
         .id(id)

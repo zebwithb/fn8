@@ -910,6 +910,7 @@ fn the_demo_makes_no_real_call(cx: &mut TestAppContext) {
     let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
     for call in RealCall::ALL {
         let flag = Arc::clone(&ran);
+        let before = model.read_with(cx, |model, cx| model.snack_id(cx));
         let task = cx.update(|_, cx| {
             model.update(cx, |model, cx| {
                 model.real(call, cx, move |_| {
@@ -918,12 +919,59 @@ fn the_demo_makes_no_real_call(cx: &mut TestAppContext) {
             })
         });
         assert!(task.is_none(), "{call:?} runs in the demo");
+        if call.is_read() {
+            // A read that a screen makes when it opens shows no snackbar.
+            assert_eq!(
+                model.read_with(cx, |model, cx| model.snack_id(cx)),
+                before,
+                "{call:?} showed a snackbar"
+            );
+            continue;
+        }
         assert_eq!(
             snack_text(cx, &model),
             Some(("Not in demo".to_owned(), call.label().to_owned())),
             "{call:?} names its action"
         );
     }
+    cx.run_until_parked();
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    // The reads give the sample data of the demo, with no snackbar.
+    let before = model.read_with(cx, |model, cx| model.snack_id(cx));
+    let reads = cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            (
+                model.scan_games(cx),
+                model.game_programs(cx),
+                model.running_programs(cx),
+                model.log_folder(cx),
+            )
+        })
+    });
+    /// The counts of the sample reads: games, programs, running programs, the log folder.
+    type Reads = Option<(usize, usize, usize, bool)>;
+    let got: Rc<RefCell<Reads>> = Rc::default();
+    let put = Rc::clone(&got);
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| {
+            let (games, programs, running, logs) = reads;
+            let games = games.await.map_or(0, |scan| scan.games.len());
+            let programs = programs.await.map_or(0, |list| list.len());
+            let running = running.await.map_or(0, |list| list.len());
+            let logs = logs.await.is_ok_and(|folder| folder.ends_with("logs"));
+            *put.borrow_mut() = Some((games, programs, running, logs));
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    let (games, programs, running, logs) = got.borrow().expect("the reads ended");
+    assert_eq!((games, programs), (10, 3), "the sample games and programs");
+    assert!(running > 0 && logs, "the sample programs and log folder");
+    assert_eq!(
+        model.read_with(cx, |model, cx| model.snack_id(cx)),
+        before,
+        "a read showed a snackbar"
+    );
     cx.run_until_parked();
     assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
     // The pickers and the drag take the window and also stop.
@@ -1717,18 +1765,318 @@ fn a_key_of_a_screen_never_takes_the_key_of_a_focused_control(cx: &mut TestAppCo
     keys(cx, "space");
     assert_eq!(clicks.get(), 1, "Space clicks the focused button");
     assert_eq!(played.get(), 1, "Space on a button reached the screen");
+    // A button only presses: Left on it seeks, as `Editor.svelte` line 1353 does.
+    keys(cx, "left");
+    assert_eq!(seeks.get(), 2, "Left on a button did not reach the screen");
     // Left on the focused slider moves the slider.
     keys(cx, "tab left");
     assert_eq!(volume.get(), 39, "Left moves the focused slider");
-    assert_eq!(seeks.get(), 1, "Left on a slider reached the screen");
+    assert_eq!(seeks.get(), 2, "Left on a slider reached the screen");
     // A plain letter of a screen still works with a button in focus (`screen_keys`).
     assert_eq!(
         shell::screen_keys("Test", "f"),
-        "Test && !TextInput && !KeyCapture"
+        "Test && !TextInput && !KeyCapture && !Popup"
     );
     assert_eq!(
         shell::screen_keys("Test", "shift-enter"),
-        "Test && !TextInput && !KeyCapture && !Control"
+        "Test && !TextInput && !KeyCapture && !Popup && !Control && !Press"
     );
-    assert_eq!(shell::screen_keys("Test", "ctrl-c"), "Test && !KeyCapture");
+    assert_eq!(
+        shell::screen_keys("Test", "pagedown"),
+        "Test && !TextInput && !KeyCapture && !Popup && !Control"
+    );
+    assert_eq!(
+        shell::screen_keys("Test", "ctrl-c"),
+        "Test && !KeyCapture && !Popup"
+    );
+}
+
+/// The shared state of the editor of the window `view`.
+fn editor_state(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<EditorState> {
+    view.read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
+        .expect("the editor")
+        .downcast::<EditorView>()
+        .expect("an editor view")
+        .read_with(cx, |editor, _| editor.state().clone())
+}
+
+#[gpui::test]
+fn keep_moves_the_editor_its_store_and_its_hold_to_the_new_path(cx: &mut TestAppContext) {
+    let mock = Arc::new(MockBackend::new());
+    let listed = mock.add_listed_clip();
+    let (mock, _, view, cx) = app_on(
+        cx,
+        mock,
+        Route::Editor {
+            path: listed.clone(),
+        },
+        false,
+    );
+    let state = editor_state(cx, &view);
+    assert_eq!(
+        mock.audit_log().held_paths,
+        vec![listed.clone()],
+        "the editor holds the clip of the list Highlights"
+    );
+    // A change waits for its store, then `Keep` (what WP-GP7 does: the backend call, then
+    // `moved` with the card at the new path).
+    trim(cx, &state, 1000.0, 30_000.0);
+    let kept = mock.keep_clip(&listed).expect("the mock keeps the clip");
+    let kept_path = kept.meta.path.clone();
+    cx.update(|_, cx| state.update(cx, |state, cx| state.moved(&listed, kept, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        state.read_with(cx, |s, _| s.path().cloned()),
+        Some(kept_path.clone())
+    );
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Editor {
+            path: kept_path.clone()
+        },
+        "the route follows the clip"
+    );
+    let stored = |mock: &MockBackend| {
+        mock.clip_edits(&kept_path)
+            .expect("the stored edits")
+            .map(|edits| edits.start_ms)
+    };
+    let flush = |cx: &mut VisualTestContext| {
+        let task = cx.update(|_, cx| state.update(cx, |state, cx| state.flush(cx)));
+        cx.update(|_, cx| cx.background_spawn(task).detach());
+        cx.run_until_parked();
+    };
+    flush(cx);
+    assert_eq!(
+        stored(&mock),
+        Some(1000),
+        "the waiting change went to the new path"
+    );
+    // A change after Keep is stored at the new path; the undo steps stay.
+    trim(cx, &state, 2000.0, 30_000.0);
+    flush(cx);
+    assert_eq!(stored(&mock), Some(2000));
+    assert!(
+        state.read_with(cx, |s, _| s.can_undo()),
+        "the undo steps stay"
+    );
+    // `Favorite` changes the card and the clip, so a second `F` sets the other value.
+    let card = mock.set_favorite(&kept_path, true).expect("a card");
+    cx.update(|_, cx| state.update(cx, |state, cx| state.update_card(card, cx)));
+    assert_eq!(
+        state.read_with(cx, |s, _| s.clip().map(|clip| clip.favorite)),
+        Some(true)
+    );
+    // The leave ends the hold of the new path.
+    go(cx, &view, Route::Library);
+    assert!(
+        mock.audit_log().held_paths.is_empty(),
+        "the editor still holds {:?}",
+        mock.audit_log().held_paths
+    );
+}
+
+#[gpui::test]
+fn a_load_takes_the_rendered_version_from_the_card(cx: &mut TestAppContext) {
+    use fn8_ui::{ExportRequest, ExportTask};
+    let mock = Arc::new(MockBackend::new());
+    let source = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(4)
+        .meta;
+    let mut edits = fn8_types::edit::ClipEdits::new(source.duration_ms);
+    edits.end_ms = source.duration_ms - 10_000;
+    mock.set_clip_edits(&source.path, Some(&edits))
+        .expect("stored edits");
+    let task = ExportTask {
+        request: ExportRequest {
+            clip_path: source.path.clone(),
+            edits,
+            target: ExportTarget::Fit20Mb,
+            copy_to_clipboard: false,
+            keyframe_copy: false,
+            output: ExportOutput::Save,
+        },
+        settings: mock.read_config().expect("the config"),
+    };
+    mock.run_export(&task, &|_| {}, &std::sync::atomic::AtomicBool::new(false))
+        .expect("a Save makes an edited version");
+    let (_, _, view, cx) = app_on(
+        cx,
+        mock,
+        Route::Editor {
+            path: source.path.clone(),
+        },
+        false,
+    );
+    let versions = editor_state(cx, &view).read_with(cx, |s, _| s.versions().clone());
+    assert_eq!(
+        versions.rendered,
+        Some(fn8_view::versions::render_key(
+            versions.loaded_edits.as_ref(),
+            source.duration_ms,
+            ExportTarget::Fit20Mb
+        )),
+        "the edited version that is up to date is the rendered one"
+    );
+}
+
+gpui::actions!(fn8_popup_test, [Favorite, Back]);
+
+/// The counts of the test actions `Favorite` (F) and `Back` (Esc) of the Library.
+fn library_keys(cx: &mut TestAppContext) -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    let (favorites, backs) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (f, b) = (Rc::clone(&favorites), Rc::clone(&backs));
+    cx.update(|cx| {
+        cx.bind_keys([
+            shell::screen_key("f", Favorite, "Library"),
+            shell::screen_key("escape", Back, "Library"),
+        ]);
+        cx.on_action(move |_: &Favorite, _| f.set(f.get() + 1));
+        cx.on_action(move |_: &Back, _| b.set(b.get() + 1));
+    });
+    (favorites, backs)
+}
+
+#[gpui::test]
+fn with_the_keys_list_open_no_key_of_the_screen_acts_and_esc_closes_it_first(
+    cx: &mut TestAppContext,
+) {
+    let (favorites, backs) = library_keys(cx);
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    keys(cx, "f");
+    assert_eq!(favorites.get(), 1, "F is a key of the Library");
+    keys(cx, "shift-/");
+    assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
+    keys(cx, "f");
+    assert_eq!(favorites.get(), 1, "F acted behind the Keys list");
+    keys(cx, "escape");
+    assert!(
+        !model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "Esc closes the Keys list"
+    );
+    assert_eq!(backs.get(), 0, "the Esc of the screen ran first");
+    keys(cx, "escape");
+    assert_eq!(backs.get(), 1, "the next Esc is the key of the screen");
+    // The same with the queue.
+    keys(cx, "q");
+    assert!(model.read_with(cx, |model, cx| model.popups(cx).queue));
+    keys(cx, "f");
+    assert_eq!(favorites.get(), 1, "F acted behind the queue");
+}
+
+#[gpui::test]
+fn the_keys_go_on_after_a_control_goes_away_and_after_a_click_in_a_bar(cx: &mut TestAppContext) {
+    let (favorites, _) = library_keys(cx);
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    // A button of a snackbar has the focus; its click closes the snackbar.
+    let ran = Rc::new(Cell::new(0));
+    let run = Rc::clone(&ran);
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            let mut snack = fn8_app::model::Snack::new(None, "Kept");
+            snack.action = Some(fn8_app::model::SnackAction::new(
+                "Undo",
+                Rc::new(move |_, _| run.set(run.get() + 1)),
+            ));
+            model.show_snack(snack, cx);
+        })
+    });
+    cx.run_until_parked();
+    let id = model.read_with(cx, |model, cx| model.snack_id(cx));
+    let selector: &'static str = format!("snackbar-{id}-action").leak();
+    click(cx, selector);
+    assert_eq!(ran.get(), 1, "the button ran");
+    assert!(model.read_with(cx, |model, cx| model.snack(cx).is_none()));
+    // The screen has the focus again: its keys and the keys of the shell act.
+    keys(cx, "f");
+    assert_eq!(
+        favorites.get(),
+        1,
+        "F did nothing after the focused button went away"
+    );
+    keys(cx, "shift-/");
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "? did nothing after the focused button went away"
+    );
+    keys(cx, "escape");
+    // A click on a cell of the top bar, then a key of the screen.
+    click(cx, "buffer-mode-segment-1");
+    keys(cx, "f");
+    assert_eq!(
+        favorites.get(),
+        2,
+        "F did nothing after a click in the top bar"
+    );
+    // A click on the Keys button of the status bar, then a key of the screen.
+    click(cx, "keys");
+    keys(cx, "escape f");
+    assert_eq!(
+        favorites.get(),
+        3,
+        "F did nothing after a click in the status bar"
+    );
+}
+
+#[gpui::test]
+fn the_status_bar_shows_the_word_and_the_folder_of_a_screen(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = app(cx, Route::Library, false);
+    let folder = std::path::PathBuf::from(r"C:\Users\Sam\Videos\fn8");
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.set_screen_folder(ScreenId::Library, Some(folder.clone()), cx);
+            model.set_screen_mode(ScreenId::Library, Some("Select".into()), cx);
+        })
+    });
+    cx.run_until_parked();
+    let shown = tree(cx);
+    assert!(
+        shown.contains("\"SELECT\""),
+        "the word of the screen: {shown}"
+    );
+    assert!(shown.contains(r"C:\\Users\\Sam\\Videos\\fn8"), "{shown}");
+    assert_eq!(count_nodes(cx, "Button", Some("Open folder")), 1);
+    click(cx, "statusbar-folder");
+    assert_eq!(mock.audit_log().opened_folders, vec![folder]);
+    // Plain data and the word of the entry again.
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.set_screen_data(ScreenId::Library, Some("12 clips".into()), cx);
+            model.set_screen_mode(ScreenId::Library, None, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(count_nodes(cx, "Button", Some("Open folder")), 0);
+    assert!(tree(cx).contains("\"LIBRARY\""));
+}
+
+#[gpui::test]
+fn the_status_keeps_the_time_when_the_recorder_went_into_an_error(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = settings(cx);
+    let status = |state: RecorderState| {
+        let mut status = fn8_ui::backend::sample_status();
+        status.state = state;
+        status.error = (state == RecorderState::Error).then(|| "Encoder stopped".to_owned());
+        AppEvent::Ui(UiEvent::Status {
+            status: Some(status),
+        })
+    };
+    let error_at = |cx: &mut VisualTestContext| model.read_with(cx, |model, cx| model.error_at(cx));
+    assert_eq!(error_at(cx), None);
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(status(RecorderState::Error), cx)
+        })
+    });
+    let first = error_at(cx).expect("the time of the error");
+    assert!(first > 1_700_000_000_000, "ms since 1970: {first}");
+    // A second status in the error keeps the time.
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            model.handle_event(status(RecorderState::Error), cx)
+        })
+    });
+    assert_eq!(error_at(cx), Some(first));
 }

@@ -41,10 +41,10 @@ use fn8_types::clip::ClipMeta;
 use fn8_types::edit::{ClipEdits, Transcript};
 use fn8_types::tracks::TrackId;
 use fn8_ui::types::ExportTarget;
-use fn8_ui::{AppResult, AppState, LibraryClip};
+use fn8_ui::{AppResult, AppState, ExportPrediction, LibraryClip};
 use fn8_view::edits::{EditHistory, for_export, new_edits, track_mix};
 use fn8_view::speakers::LineFilter;
-use fn8_view::versions::RenderKey;
+use fn8_view::versions::{RenderKey, render_key};
 use gpui::{AppContext as _, Context, Entity, EventEmitter, Pixels, Size, Task};
 
 use crate::model::AppModel;
@@ -112,20 +112,28 @@ pub struct CopyWait {
 }
 
 /// The versions of the clip that the export panel and the Copy of the header share
-/// (`Editor.svelte`: `loadedEdits`, `rendered`, `jobKeys`, `copyWait`): the facts of
-/// `fn8_view::versions::save_state`.
+/// (`Editor.svelte`: `loadedEdits`, `rendered`, `jobKeys`, `copyWait`, the prediction of the
+/// selected target and `alreadyFits`): the facts of `fn8_view::versions::save_state`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Versions {
     /// The stored edits when the editor opened, for exports: the edits of a Save job that
     /// this editor did not add.
     pub loaded_edits: Option<ClipEdits>,
     /// The key of the edited version, or `None` when the clip has none or its render is not
-    /// known.
+    /// known. A load sets it from the card: the key of the stored edits and the target of an
+    /// edited version that is up to date (`Editor.svelte` line 1456).
     pub rendered: Option<RenderKey>,
     /// The key of each Save job that this editor added: the edits and the target of its click.
     pub job_keys: HashMap<u64, RenderKey>,
     /// The Save job that Copy waits for.
     pub copy_wait: Option<CopyWait>,
+    /// The predicted export of the selected target (`prediction` of `Editor.svelte`): the
+    /// export panel (WP-GP7) writes it, the header and Save read it.
+    pub prediction: Option<ExportPrediction>,
+    /// The selected Fit target gives the clip as it is (`alreadyFits`, `Editor.svelte` lines
+    /// 354 to 357): the panel writes it with the prediction, and `Copy` of the header reads it
+    /// (`asIs` of `saveState`, line 368).
+    pub already_fits: bool,
 }
 
 /// An order of a key of the editor for the part whose action it is (`onWindowKey` of
@@ -162,6 +170,14 @@ pub enum EditorOrder {
 pub enum EditorEvent {
     /// Another clip opened (or its facts arrived).
     Clip,
+    /// The open clip moved to a new path (`Keep` of a clip of the list Highlights): the state,
+    /// the card and the store of the edits have the new path; the edits and the undo steps
+    /// stay. `from` is the old path. The base code of the editor moves its hold and the clip of
+    /// the shell.
+    Moved {
+        /// The old path.
+        from: PathBuf,
+    },
     /// The card of the clip changed (a Save, a Keep, an Original).
     Card,
     /// The stored edits of the clip were read.
@@ -263,6 +279,18 @@ impl EditsFlush {
         state
             .newest
             .insert(path.to_path_buf(), (generation, stored));
+    }
+
+    /// The clip at `from` moved to `to` (`Keep`): a change that waits for its store goes to
+    /// the new path (the thread of the window).
+    fn moved(&self, from: &Path, to: &Path) {
+        let mut state = lock(&self.state);
+        if let Some(pending) = state.newest.remove(from) {
+            state.newest.insert(to.to_path_buf(), pending);
+        }
+        if let Some(written) = state.written.remove(from) {
+            state.written.insert(to.to_path_buf(), written);
+        }
     }
 
     /// Write the newest edits of `path` that no write stored (the background executor).
@@ -662,6 +690,15 @@ impl EditorState {
             _ => new_edits(duration, &tracks),
         };
         self.versions.loaded_edits = Some(for_export(&edits).into_owned());
+        // The edited version is the render of the stored edits: its key, for the state
+        // `saved` (`Editor.svelte` line 1456).
+        self.versions.rendered = self
+            .card
+            .as_ref()
+            .and_then(|card| card.edited.as_ref())
+            .filter(|edited| edited.up_to_date)
+            .and_then(|edited| edited.target)
+            .map(|target| render_key(self.versions.loaded_edits.as_ref(), duration, target));
         self.edits = Some(edits);
         self.changed(EditorEvent::Loaded, cx);
     }
@@ -880,15 +917,39 @@ impl EditorState {
         }
     }
 
-    /// A Save, a Keep or an Original changed the card of the clip (WP-GP7). A card of another
-    /// clip changes nothing.
+    /// A Save, a Keep, an Original, a Favorite or a rename changed the card of the clip
+    /// (WP-GP6, WP-GP7): the card and the clip (its original) follow (`card = updated; clip =
+    /// originalOf(updated)` of `Editor.svelte`). A card of another path changes nothing: a
+    /// `Keep` that moved the clip calls [`Self::moved`].
     pub fn update_card(&mut self, card: LibraryClip, cx: &mut Context<Self>) {
         if self.path.as_ref() != Some(&card.meta.path) {
             return;
         }
-        if change(&mut self.card, Some(card)) {
+        let clip = fn8_view::exports::original_meta(&card);
+        let clip_changed = change(&mut self.clip, Some(clip));
+        if change(&mut self.card, Some(card)) || clip_changed {
             self.changed(EditorEvent::Card, cx);
         }
+    }
+
+    /// `Keep` moved the open clip from `from` to the path of `card` (`keepNow` of
+    /// `Editor.svelte`): the path, the card, the clip and the key of the stored edits follow;
+    /// the edits, the undo steps, the selection and the versions stay. The next store, Save
+    /// and the end of the hold use the new path. Sends [`EditorEvent::Moved`], then
+    /// [`EditorEvent::Card`]. A `from` that is not the open clip changes nothing.
+    pub fn moved(&mut self, from: &Path, card: LibraryClip, cx: &mut Context<Self>) {
+        if self.path.as_deref() != Some(from) {
+            return;
+        }
+        let to = card.meta.path.clone();
+        self.flush.moved(from, &to);
+        self.path = Some(to);
+        self.clip = Some(fn8_view::exports::original_meta(&card));
+        self.card = Some(card);
+        cx.emit(EditorEvent::Moved {
+            from: from.to_path_buf(),
+        });
+        self.changed(EditorEvent::Card, cx);
     }
 
     /// Set the target of the export (WP-GP7).

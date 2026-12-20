@@ -21,11 +21,12 @@ use crate::clipboard::{FileClipboard, swap_original};
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::{ExportTask, SubtitlesTask};
-use crate::highlights::{HighlightGame, HighlightsUsage};
+use crate::highlights::{ClipHighlight, HighlightGame, HighlightsUsage};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
-    TestKey, TrackAudio, UiEvent, predict_export_budget, profile_encoding,
+    ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
+    LibraryClip, RunningProgram, StorageUsage, TestKey, TrackAudio, UiEvent, predict_export_budget,
+    profile_encoding,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -460,6 +461,8 @@ struct MockState {
     audit: MockAuditLog,
     /// The transcript of each clip that has one.
     transcripts: HashMap<PathBuf, Transcript>,
+    /// The highlight data of each clip that has it ([`MockBackend::add_listed_clip`]).
+    highlights: HashMap<PathBuf, ClipHighlight>,
     /// The clips that F8 saved while `Auto subtitles` was on.
     auto_subtitles: Vec<PathBuf>,
     /// The state of the mock speech model.
@@ -499,6 +502,7 @@ impl MockBackend {
             first_run: false,
             audit: MockAuditLog::default(),
             transcripts: HashMap::new(),
+            highlights: HashMap::new(),
             auto_subtitles: Vec::new(),
             model: MOCK_MODEL_READY,
             voice_model: MOCK_VOICE_MODEL_READY,
@@ -571,6 +575,43 @@ impl MockBackend {
             .lock()
             .expect("mock backend mutex poisoned")
             .clipboard = files;
+    }
+
+    /// Add 1 clip of the list `Highlights` that [`Backend::keep_clip`] can keep: Valorant,
+    /// 30 s, in the folder `Highlights` of the clip folder, with the label `3 KILLS`. Returns
+    /// its path. The sample clips stay as they are, so the contract fixtures do not change.
+    pub fn add_listed_clip(&self) -> PathBuf {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let path = state
+            .clip_folder
+            .join(fn8_library::HIGHLIGHTS_FOLDER)
+            .join("Valorant 2026-12-04 22-05-12.mp4");
+        if state.clips.iter().all(|clip| clip.path != path) {
+            state.clips.push(ClipMeta {
+                path: path.clone(),
+                game: "Valorant".into(),
+                created_unix_ms: 1_796_418_312_000,
+                duration_ms: 30_000,
+                bytes: 18_102_000,
+                limit_bytes: Some(DISCORD_FREE_LIMIT_BYTES),
+                width: 1600,
+                height: 900,
+                fps: 60,
+                favorite: false,
+                title: None,
+                tracks: Vec::new(),
+            });
+            state.highlights.insert(
+                path.clone(),
+                ClipHighlight {
+                    label: Some(fn8_types::highlight::HighlightLabel::Kills { count: 3 }),
+                    marks: Vec::new(),
+                    listed: true,
+                    kept: false,
+                },
+            );
+        }
+        path
     }
 }
 
@@ -733,20 +774,7 @@ impl Backend for MockBackend {
         }
 
         let old_path = state.clips[index].path.clone();
-        if let Some(edits) = state.edits.remove(&old_path) {
-            state.edits.insert(new_path.clone(), edits);
-        }
-        if let Some(transcript) = state.transcripts.remove(&old_path) {
-            state.transcripts.insert(new_path.clone(), transcript);
-        }
-        if let Some(mut version) = state.edited.remove(&old_path) {
-            version.path = edited_path(&new_path);
-            state.edited.insert(new_path.clone(), version);
-        }
-        if let Some(target) = state.targets.remove(&old_path) {
-            state.targets.insert(new_path.clone(), target);
-        }
-        state.clips[index].path = new_path.clone();
+        state.move_clip(&old_path, &new_path);
         state.card_at(&new_path)
     }
 
@@ -820,7 +848,7 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    /// The sample clips are F8 clips: the list `Highlights` of the mock is empty.
+    /// The clips of the list `Highlights` ([`MockBackend::add_listed_clip`]); none by default.
     fn highlights_usage(&self) -> Result<HighlightsUsage, BackendError> {
         let config = self.read_config()?;
         let state = self.state.lock().expect("mock backend mutex poisoned");
@@ -828,10 +856,15 @@ impl Backend for MockBackend {
             .storage
             .folder
             .unwrap_or_else(|| state.clip_folder.clone());
+        let listed: Vec<&ClipMeta> = state
+            .clips
+            .iter()
+            .filter(|clip| state.highlights.get(&clip.path).is_some_and(|h| h.listed))
+            .collect();
         Ok(HighlightsUsage {
-            used_bytes: 0,
+            used_bytes: listed.iter().map(|clip| clip.bytes).sum(),
             cap_bytes: config.highlights.cap(),
-            clip_count: 0,
+            clip_count: listed.len(),
             expiring: Vec::new(),
             over_count: 0,
             over_bytes: 0,
@@ -839,11 +872,31 @@ impl Backend for MockBackend {
         })
     }
 
-    /// No sample clip is in the list `Highlights`: `NotListed`, as the library answers.
+    /// A clip of the list `Highlights` moves to the folder of its game in the clip folder, as
+    /// `fn8_library::Library::keep` does: the card at the new path, with its edits, its edited
+    /// version, its transcript and its hold. Any other clip: `NotListed`, as the library
+    /// answers.
     fn keep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
-        let state = self.state.lock().expect("mock backend mutex poisoned");
-        state.clip(path)?;
-        Err(fn8_library::LibraryError::NotListed(path.to_path_buf()).into())
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let game = state.clip(path)?.game.clone();
+        if !state.highlights.get(path).is_some_and(|h| h.listed) {
+            return Err(fn8_library::LibraryError::NotListed(path.to_path_buf()).into());
+        }
+        let file = path.file_name().map(PathBuf::from).unwrap_or_default();
+        let folder = state.clip_folder.join(&game);
+        let mut target = folder.join(&file);
+        let mut counter = 2u32;
+        while state.clips.iter().any(|c| c.path == target) {
+            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
+            target = folder.join(format!("{stem} ({counter}).mp4"));
+            counter += 1;
+        }
+        state.move_clip(path, &target);
+        if let Some(highlight) = state.highlights.get_mut(&target) {
+            highlight.listed = false;
+            highlight.kept = true;
+        }
+        state.card_at(&target)
     }
 
     /// No sample clip was kept: `NotKept`, as the library answers.
@@ -1365,14 +1418,46 @@ impl MockState {
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
     }
 
-    /// The card of the original `meta`.
+    /// The card of the original `meta`, with its highlight data.
     fn card(&self, meta: &ClipMeta) -> LibraryClip {
-        LibraryClip::new(
+        let mut card = LibraryClip::new(
             meta.clone(),
             self.edits.get(&meta.path),
             self.edited.get(&meta.path),
             self.targets.get(&meta.path).copied(),
-        )
+        );
+        card.highlight = self.highlights.get(&meta.path).cloned();
+        card
+    }
+
+    /// The clip at `from` moves to `to` with each thing that the mock keeps for it (its
+    /// edits, its edited version, its target, its transcript, its highlight data) and the hold
+    /// of the editor, as `fn8_ui::highlights::ClipHolds::resume` holds the new path.
+    fn move_clip(&mut self, from: &Path, to: &Path) {
+        if let Some(edits) = self.edits.remove(from) {
+            self.edits.insert(to.to_path_buf(), edits);
+        }
+        if let Some(transcript) = self.transcripts.remove(from) {
+            self.transcripts.insert(to.to_path_buf(), transcript);
+        }
+        if let Some(mut version) = self.edited.remove(from) {
+            version.path = edited_path(to);
+            self.edited.insert(to.to_path_buf(), version);
+        }
+        if let Some(target) = self.targets.remove(from) {
+            self.targets.insert(to.to_path_buf(), target);
+        }
+        if let Some(highlight) = self.highlights.remove(from) {
+            self.highlights.insert(to.to_path_buf(), highlight);
+        }
+        for held in &mut self.audit.held_paths {
+            if held == from {
+                *held = to.to_path_buf();
+            }
+        }
+        if let Some(clip) = self.clips.iter_mut().find(|c| c.path == from) {
+            clip.path = to.to_path_buf();
+        }
     }
 
     /// The card of the clip at `path`.
@@ -1537,6 +1622,93 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
 /// Clip folder of the sample data. It does not exist on disk.
 pub fn default_mock_clip_folder() -> PathBuf {
     PathBuf::from(r"C:\Users\Sam\Videos\fn8")
+}
+
+/// The scan of the index of Settings > Games for the demo and the tests (the mockup
+/// `settings-games.html`): 8 games from 3 launchers and 2 games of the folder `D:\Games`,
+/// sorted by name. `AppState::scan_games` reads the real PC, so the app of the demo shows
+/// this instead.
+pub fn sample_game_scan() -> GameScan {
+    use fn8_games::{Game, Source};
+    let game = |id: &str, name: &str, source: Source| {
+        let root = match source {
+            Source::Steam => r"D:\SteamLibrary\steamapps\common",
+            Source::Epic => r"C:\Program Files\Epic Games",
+            Source::Riot => r"C:\Riot Games",
+            _ => r"D:\Games",
+        };
+        Game {
+            id: id.into(),
+            name: name.into(),
+            source,
+            folder: PathBuf::from(format!(r"{root}\{name}")),
+        }
+    };
+    let mut games = vec![
+        game("steam:730", "Counter-Strike 2", Source::Steam),
+        game("steam:1245620", "Elden Ring", Source::Steam),
+        game("steam:1145350", "Hades II", Source::Steam),
+        game("steam:553850", "Helldivers 2", Source::Steam),
+        game("epic:fortnite", "Fortnite", Source::Epic),
+        game("epic:sugar", "Rocket League", Source::Epic),
+        game(
+            "riot:league_of_legends.live",
+            "League of Legends",
+            Source::Riot,
+        ),
+        game("riot:valorant.live", "Valorant", Source::Riot),
+        game(r"folder:d:\games\celeste", "Celeste", Source::Folder),
+        game(
+            r"folder:d:\games\hollow knight",
+            "Hollow Knight",
+            Source::Folder,
+        ),
+    ];
+    games.sort_by_key(|game| game.name.to_lowercase());
+    GameScan {
+        games,
+        missing_folders: Vec::new(),
+    }
+}
+
+/// The programs of the menu `Add game` for the demo and the tests (the mockup
+/// `settings-games-add.html`). `AppState::game_programs` reads the real PC.
+pub fn sample_game_programs() -> Vec<GameProgram> {
+    [
+        r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
+        r"C:\Program Files\Microsoft VS Code\Code.exe",
+        r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile\PathOfExile.exe",
+    ]
+    .iter()
+    .map(|path| {
+        let path = PathBuf::from(path);
+        GameProgram {
+            exe: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path,
+        }
+    })
+    .collect()
+}
+
+/// The programs that run, for the demo and the tests (the warning `F8 clash` needs
+/// `medal.exe`, so it does not show). `AppState::running_programs` reads the real PC.
+pub fn sample_running_programs() -> Vec<RunningProgram> {
+    ["Discord.exe", "steam.exe"]
+        .into_iter()
+        .map(|exe| RunningProgram {
+            exe: exe.into(),
+            window: true,
+        })
+        .collect()
+}
+
+/// The log folder of the demo and the tests: the folder of the user `Sam`.
+/// `AppState::log_folder` gives the real one.
+pub fn sample_log_folder() -> PathBuf {
+    PathBuf::from(r"C:\Users\Sam\AppData\Local\fn8\logs")
 }
 
 /// The games with a detector of the mock and of the mockups of `design/v2/spec.md` section
@@ -2351,6 +2523,29 @@ mod tests {
         backend.set_clip_edits(&renamed.path, None).unwrap();
         assert_eq!(backend.clip_edits(&renamed.path).unwrap(), None);
         assert!(backend.clip_edits(Path::new(r"C:\nowhere.mp4")).is_err());
+    }
+
+    #[test]
+    fn keep_moves_a_listed_clip_with_its_edits_and_its_hold() {
+        let backend = MockBackend::new();
+        let listed = backend.add_listed_clip();
+        let card = backend.clip(&listed).unwrap();
+        assert_eq!(card.list(), crate::highlights::ClipList::Highlights);
+        assert_eq!(backend.highlights_usage().unwrap().clip_count, 1);
+        let mut edits = ClipEdits::new(card.duration_ms);
+        edits.start_ms = 1000;
+        backend.set_clip_edits(&listed, Some(&edits)).unwrap();
+        backend.hold_clip(&listed).unwrap();
+        let kept = backend.keep_clip(&listed).unwrap();
+        assert_ne!(kept.path, listed);
+        assert_eq!(kept.list(), crate::highlights::ClipList::Clips);
+        assert!(kept.highlight.as_ref().is_some_and(|h| h.kept && !h.listed));
+        assert_eq!(backend.clip_edits(&kept.path).unwrap(), Some(edits));
+        assert_eq!(backend.audit_log().held_paths, vec![kept.path.clone()]);
+        assert!(backend.clip(&listed).is_err(), "the old path is gone");
+        assert_eq!(backend.highlights_usage().unwrap().clip_count, 0);
+        // A clip of the list Clips cannot be kept.
+        assert!(backend.keep_clip(&kept.path).is_err());
     }
 
     fn fs_write(path: &Path, text: &str) {

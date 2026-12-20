@@ -23,6 +23,9 @@ pub struct UpdateState {
     pub check: CheckState,
     /// The running download of `Install`.
     pub download: Option<DownloadState>,
+    /// An install runs, from the click of `Install` to its failure or its cancel (a started
+    /// updater ends the app): `Install` is off (`installing` of `UpdateBar.svelte`).
+    pub installing: bool,
 }
 
 /// The 2 models (`app.model`, `app.voiceModel`): the tab `Subtitles` of the editor and Settings
@@ -94,7 +97,7 @@ impl QueueNames {
     }
 }
 
-/// The data item of the status bar and the Keys list of each screen whose state changes them.
+/// The status bar items and the Keys list of each screen whose state changes them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScreenData {
     /// The data item of the status bar of a screen, for example the version on Settings.
@@ -102,4 +105,11 @@ pub struct ScreenData {
     /// The keys of the Keys list of a screen (key, action) while its state changes them (the
     /// Library with the list `Highlights`); absent: the keys of its entry.
     pub keys: HashMap<ScreenId, Vec<(SharedString, SharedString)>>,
+    /// The word of a screen in the status bar while its state changes it (`Select` in the
+    /// Library with a selection, `Subtitles` in the workspace of the editor); absent: the word
+    /// of its entry.
+    pub modes: HashMap<ScreenId, SharedString>,
+    /// The folder that the data item of a screen opens with a click (the clip folder of the
+    /// Library, `Library.svelte` line 992): the item is then a button `Open folder`.
+    pub folders: HashMap<ScreenId, PathBuf>,
 }

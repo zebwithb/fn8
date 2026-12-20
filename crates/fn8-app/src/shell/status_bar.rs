@@ -1,5 +1,8 @@
 //! The line at the bottom of each screen (`.statusbar`): the screen name, one data item, the
-//! Queue button and the Keys button (`StatusBar.svelte`, `design/v2/spec.md` section 15.8).
+//! Queue button and the Keys button (`StatusBar.svelte`, `design/v2/spec.md` section 15.8). A
+//! data item with a folder is a button that opens the folder (`Library.svelte` line 992).
+
+use std::path::PathBuf;
 
 use fn8_types::events::RecorderState;
 use fn8_ui::{ExportState, QueuedExport};
@@ -10,7 +13,10 @@ use gpui::{
 };
 
 use crate::icons::IconName;
-use crate::kit::{Button, ButtonKind, ButtonSize, Icon, StyleExt as _, data, text};
+use crate::kit::{
+    self, Button, ButtonKind, ButtonSize, Icon, Look, StyleExt as _, data, text, tip_view,
+    transparent,
+};
 use crate::model::{AppModel, PartKind};
 use crate::theme::{font, size, theme};
 
@@ -93,6 +99,7 @@ pub struct StatusBar {
     model: Entity<AppModel>,
     mode: SharedString,
     data: Option<SharedString>,
+    folder: Option<PathBuf>,
     keys: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -113,37 +120,80 @@ impl StatusBar {
             model,
             mode: SharedString::default(),
             data: None,
+            folder: None,
             keys: true,
             _subscriptions: subscriptions,
         }
     }
 
-    /// The screen: its word (for example `Settings`), whether it has the Queue and the Keys
-    /// buttons, and its data item.
-    pub fn set_screen(
-        &mut self,
-        mode: &'static str,
-        keys: bool,
-        data: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        self.mode = mode.into();
-        self.keys = keys;
-        self.data = data;
-        cx.notify();
-    }
-
-    /// The one data item after the word of the screen.
-    pub fn set_data(&mut self, data: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.data != data {
-            self.data = data;
+    /// The screen has the Queue and the Keys buttons (`keys`).
+    pub fn set_screen(&mut self, keys: bool, cx: &mut Context<Self>) {
+        if self.keys != keys {
+            self.keys = keys;
             cx.notify();
         }
+    }
+
+    /// The word of the screen (for example `Settings`), the data item after it, and the
+    /// folder that a click on the data item opens.
+    pub fn set_item(
+        &mut self,
+        mode: SharedString,
+        data: Option<SharedString>,
+        folder: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode != mode || self.data != data || self.folder != folder {
+            self.mode = mode;
+            self.data = data;
+            self.folder = folder;
+            cx.notify();
+        }
+    }
+
+    /// The data item: plain data, or with a folder a button `Open folder` (`.link.path`).
+    fn item(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let value = self.data.clone()?;
+        let Some(folder) = self.folder.clone() else {
+            return Some(data("statusbar-data", value).into_any_element());
+        };
+        let c = theme(cx).colors;
+        let id = gpui::ElementId::from("statusbar-folder");
+        let focus = kit::use_focus(&id, window, cx);
+        let ring = kit::focus_ring(&focus, 0.0, Look::Rest, window, cx);
+        let model = self.model.clone();
+        Some(
+            div()
+                .id(id)
+                .debug_selector(|| "statusbar-folder".into())
+                .role(Role::Button)
+                .aria_label("Open folder")
+                .key_context(kit::PRESS)
+                .track_focus(&focus.tab_stop(true))
+                .relative()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .border_b(px(size::LINE))
+                .border_color(c.stroke_control)
+                .bg(transparent())
+                .cursor_pointer()
+                .hover(|s| s.border_color(c.text).text_color(c.text))
+                .tooltip(|_, cx| tip_view("Open folder".into(), cx))
+                .on_click(move |_, _, cx| {
+                    let folder = folder.clone();
+                    model.update(cx, |model, cx| model.open_folder(folder, cx));
+                })
+                .child(data("statusbar-data", value))
+                .children(ring)
+                .into_any_element(),
+        )
     }
 }
 
 impl Render for StatusBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = self.item(window, cx);
         let c = theme(cx).colors;
         let model = self.model.read(cx);
         let wait_for_game = model
@@ -212,7 +262,7 @@ impl Render for StatusBar {
                     .font_weight(FontWeight::BOLD)
                     .child(text("statusbar-mode", self.mode.to_uppercase())),
             )
-            .children(self.data.clone().map(|value| data("statusbar-data", value)))
+            .children(item)
             .when(self.keys, |el| {
                 el.child(
                     div()

@@ -113,7 +113,7 @@ fn main() {
                     eprintln!("FAIL {failure}");
                 }
                 println!(
-                    "gpu_shot: {pictures} pictures, 3 self-tests, {} failures, {:.1} s",
+                    "gpu_shot: {pictures} pictures, 4 self-tests, {} failures, {:.1} s",
                     failures.len(),
                     start.elapsed().as_secs_f32()
                 );
@@ -139,12 +139,19 @@ fn hidden(width: u32, height: u32) -> WindowOptions {
     }
 }
 
-/// Draw `window` until 2 frames in a row paint the same quads (at most 8 frames), then read the
-/// picture back.
-async fn settled_picture(
-    window: AnyWindowHandle,
-    cx: &mut AsyncApp,
-) -> gpui::Result<(image::RgbaImage, Vec<gpui::Quad>, Vec<gpui::Underline>)> {
+/// A settled picture: the pixels, the painted quads and underlines, and the picture areas that
+/// the views declared (`kit::picture_area`, device px).
+type Picture = (
+    image::RgbaImage,
+    Vec<gpui::Quad>,
+    Vec<gpui::Underline>,
+    Vec<shot::Area>,
+);
+
+/// Draw `window` until 2 frames in a row paint the same quads (at most 8 frames), draw 1 frame
+/// in which each view draws again (so the picture areas of cached views are in the list), then
+/// read the picture back.
+async fn settled_picture(window: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<Picture> {
     let mut last: Option<Vec<Bounds<gpui::ScaledPixels>>> = None;
     for _ in 0..8 {
         cx.background_executor()
@@ -163,14 +170,17 @@ async fn settled_picture(
         }
         last = Some(quads);
     }
-    let (image, quads, underlines) = window.update(cx, |_, window, _| {
+    let (image, quads, underlines, areas) = window.update(cx, |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
         (
             window.render_to_image(),
             window.painted_quads(),
             window.painted_underlines(),
+            kit::picture_areas(window, cx),
         )
     })?;
-    Ok((image?, quads, underlines))
+    Ok((image?, quads, underlines, areas))
 }
 
 /// Each route in 1 hidden window of `width` x `height` with the theme `dark`.
@@ -217,15 +227,15 @@ async fn shoot_all(
             break;
         }
         window.update(cx, |view, window, cx| view.navigate(route, window, cx))?;
-        let (image, quads, underlines) = settled_picture(any, cx).await?;
+        let (image, quads, underlines, areas) = settled_picture(any, cx).await?;
         let picture = format!("{name}-{width}x{height}-{theme_name}");
         image.save(out_dir().join(format!("{picture}.png")))?;
         *pictures += 1;
         let found: Vec<String> =
-            shot::hue_failures(image.as_raw(), image.width(), image.height(), &[])
+            shot::hue_failures(image.as_raw(), image.width(), image.height(), &areas)
                 .into_iter()
                 .chain(shot::picture_failures(image.as_raw()))
-                .chain(shot::scene_failures(&quads, &underlines))
+                .chain(shot::scene_failures_in(&quads, &underlines, &areas))
                 .chain(
                     ((image.width(), image.height()) != (width, height))
                         .then(|| format!("the picture is {} x {}", image.width(), image.height())),
@@ -256,7 +266,8 @@ impl Render for Probe {
 }
 
 /// The self-tests of the pixel checks on the GPU: a red text and a red icon must fail the hue
-/// check, an empty view must fail the check of an empty picture.
+/// check, an empty view must fail the check of an empty picture, and a red picture in a
+/// declared picture area passes the hue check only with its area.
 async fn self_tests(cx: &mut AsyncApp) -> Vec<String> {
     let probes: [(&str, DrawProbe, bool); 3] = [
         (
@@ -297,7 +308,7 @@ async fn self_tests(cx: &mut AsyncApp) -> Vec<String> {
         };
         shell::size_hidden_windows(200, 100);
         let found = match settled_picture(window, cx).await {
-            Ok((image, _, _)) => {
+            Ok((image, _, _, _)) => {
                 if hue {
                     shot::hue_failures(image.as_raw(), image.width(), image.height(), &[])
                 } else {
@@ -318,5 +329,56 @@ async fn self_tests(cx: &mut AsyncApp) -> Vec<String> {
             .update(cx, |_, window, _| window.remove_window())
             .ok();
     }
+    failures.extend(picture_area_self_test(cx).await);
+    failures
+}
+
+/// A red picture inside `kit::picture_area`: the hue check passes with the declared area and
+/// fails without it.
+async fn picture_area_self_test(cx: &mut AsyncApp) -> Vec<String> {
+    let probe: DrawProbe = |_| {
+        div()
+            .p(px(20.0))
+            .child(
+                div()
+                    .relative()
+                    .size(px(40.0))
+                    .child(div().size_full().bg(gpui::red()))
+                    .child(kit::picture_area()),
+            )
+            .into_any_element()
+    };
+    let opened = cx
+        .update(|cx| cx.open_window(hidden(200, 100), move |_, cx| cx.new(|_| Probe(probe))))
+        .await;
+    let window: AnyWindowHandle = match opened {
+        Ok(window) => window.into(),
+        Err(error) => return vec![format!("self-test picture area: {error:#}")],
+    };
+    shell::size_hidden_windows(200, 100);
+    let failures = match settled_picture(window, cx).await {
+        Ok((image, _, _, areas)) => {
+            let (w, h) = (image.width(), image.height());
+            let with = shot::hue_failures(image.as_raw(), w, h, &areas);
+            let without = shot::hue_failures(image.as_raw(), w, h, &[]);
+            if areas.len() == 1 && with.is_empty() && !without.is_empty() {
+                println!(
+                    "self-test picture area: the area passes, the same picture fails without it"
+                );
+                Vec::new()
+            } else {
+                vec![format!(
+                    "self-test picture area: {} areas, {} findings with it, {} without",
+                    areas.len(),
+                    with.len(),
+                    without.len()
+                )]
+            }
+        }
+        Err(error) => vec![format!("self-test picture area: {error:#}")],
+    };
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
     failures
 }

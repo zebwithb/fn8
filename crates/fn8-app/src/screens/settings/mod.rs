@@ -13,6 +13,12 @@
 //! A route that names a section with `test` or `change` gives the section the order once
 //! ([`Section::order`]; the save key is in the section `Save`). [`Section::shown`] tells a
 //! section that it shows or hides, so a mic meter runs only while its section shows.
+//!
+//! The keys of a section (`A`, `/`, Ctrl+F, Ctrl+Z of Games; Ctrl+Z of Subtitles) come to
+//! [`Section::key`] while the section shows, also with the focus in the list of the sections;
+//! the Keys list shows [`Section::KEYS`]. 2 sections may take the same key: only the shown
+//! one gets it. A section with a list that scrolls by itself at the full height of the pane
+//! (Games, `Settings.svelte` line 634) sets [`Section::FILL`].
 
 mod app;
 mod audio;
@@ -29,9 +35,9 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 pub use capture::CaptureSection;
@@ -72,6 +78,15 @@ pub enum SectionOrder {
 
 /// A section of Settings: a view with its own state, built once and kept.
 pub trait Section: Render + Sized {
+    /// The keys of the Keys list while the section shows (key, action), for example
+    /// `GAMES_KEYS` of `GamesSection.svelte`; `None`: the keys of Settings.
+    const KEYS: Option<&'static [(&'static str, &'static str)]> = None;
+
+    /// The section fills the pane: no scroll of the pane, and the root of the section gets the
+    /// height below the title (`settings-pane--fill`). Its own list scrolls (a
+    /// [`crate::kit::ScrollArea`] with `flex_1`).
+    const FILL: bool = false;
+
     /// The view of the section. It runs inside an update of the app view: do not read or
     /// update `app` here.
     fn new(
@@ -93,6 +108,23 @@ pub trait Section: Render + Sized {
     fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let _ = (shown, window, cx);
     }
+
+    /// A key down while the section shows and the focus is in Settings (the section, its
+    /// list), after each control and each binding had it: `true` takes the key (a window key
+    /// of `GamesSection.svelte` line 333). `typing`: a text input has the focus, as `typing`
+    /// of the Svelte handlers (a text input took its own keys first: Ctrl+Z there is its
+    /// undo). It does not come while the Keys list or the queue is open, or while a menu has
+    /// the focus. The default takes nothing.
+    fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let _ = (event, typing, window, cx);
+        false
+    }
 }
 
 /// Builds the view of a section.
@@ -101,15 +133,22 @@ type BuildSection = fn(&Entity<AppModel>, &Entity<AppView>, &mut Window, &mut Ap
 type OrderSection = fn(&AnyView, SectionOrder, &mut Window, &mut App);
 /// Tells the view of a section that it shows or hides.
 type ShowSection = fn(&AnyView, bool, &mut Window, &mut App);
+/// Gives a key to the view of a section.
+type KeySection = fn(&AnyView, &KeyDownEvent, bool, &mut Window, &mut App) -> bool;
 
 /// One section of Settings.
 #[derive(Clone, Copy)]
 pub struct SectionEntry {
     /// The name in the list, for example `PC check`.
     pub name: &'static str,
+    /// The keys of the Keys list while the section shows ([`Section::KEYS`]).
+    pub keys: Option<&'static [(&'static str, &'static str)]>,
+    /// The section fills the pane ([`Section::FILL`]).
+    pub fill: bool,
     build: BuildSection,
     order: OrderSection,
     shown: ShowSection,
+    key: KeySection,
 }
 
 impl SectionEntry {
@@ -117,9 +156,12 @@ impl SectionEntry {
     pub const fn of<V: Section>(name: &'static str) -> Self {
         Self {
             name,
+            keys: V::KEYS,
+            fill: V::FILL,
             build: build_section::<V>,
             order: order_section::<V>,
             shown: show_section::<V>,
+            key: key_section::<V>,
         }
     }
 }
@@ -149,6 +191,18 @@ fn show_section<V: Section>(view: &AnyView, shown: bool, window: &mut Window, cx
     if let Ok(view) = view.clone().downcast::<V>() {
         view.update(cx, |view, cx| view.shown(shown, window, cx));
     }
+}
+
+fn key_section<V: Section>(
+    view: &AnyView,
+    event: &KeyDownEvent,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    view.clone()
+        .downcast::<V>()
+        .is_ok_and(|view| view.update(cx, |view, cx| view.key(event, typing, window, cx)))
 }
 
 /// The sections of Settings, in the order of the list (spec sections 20.4 and 21.4). Each line
@@ -284,7 +338,36 @@ impl SettingsView {
         self.section = index;
         self.nav[index] = self.nav[index].clone().tab_stop(true);
         self.section_view(window, cx);
+        // The Keys list shows the keys of the shown section.
+        let keys = SECTIONS[index].keys.map(|keys| {
+            keys.iter()
+                .map(|(key, action)| ((*key).into(), (*action).into()))
+                .collect()
+        });
+        self.model.update(cx, |model, cx| {
+            model.set_screen_keys(ScreenId::Settings, keys, cx)
+        });
         cx.notify();
+    }
+
+    /// A key that no control and no binding took: the hook of the shown section
+    /// ([`Section::key`]), not while a popup of the shell is open or a menu has the focus.
+    fn section_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.showing != Some(self.section) {
+            return;
+        }
+        let popups = self.model.read(cx).popups(cx);
+        let stack = window.context_stack();
+        if popups.keys || popups.queue || stack.iter().any(|c| c.contains(kit::KEY_CAPTURE)) {
+            return;
+        }
+        let typing = stack.iter().any(|c| c.contains("TextInput"));
+        let Some(view) = self.sections.get(&self.section).cloned() else {
+            return;
+        };
+        if (SECTIONS[self.section].key)(&view, event, typing, window, cx) {
+            cx.stop_propagation();
+        }
     }
 
     /// Tell the sections that `index` shows (`None`: no section shows).
@@ -413,8 +496,10 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_key = cx.listener(Self::section_key);
         let c = theme(cx).colors;
         let name = SECTIONS[self.section].name;
+        let fill = SECTIONS[self.section].fill;
         let not_saved = self.model.read(cx).config_not_saved(cx);
         let section = self.section_view(window, cx);
         let sidebar = self.sidebar(window, cx);
@@ -425,9 +510,12 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .max_w(px(size::SETTINGS_MAX_WIDTH))
+            // `settings-group--fill`: the section takes the height below the title.
+            .when(fill, |el| el.flex_1().min_h_0())
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(px(size::SPACE_3))
                     .h(px(40.0))
@@ -447,26 +535,78 @@ impl Render for SettingsView {
                 )
             })
             .child(section);
+        let body = div().px(px(size::SPACE_6)).py(px(size::SPACE_2));
+        let pane = if fill {
+            // `settings-pane--fill`: no scroll of the pane; the list of the section scrolls.
+            body.flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(group)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    ScrollArea::new("settings-pane")
+                        .track(&self.pane)
+                        .child(body.child(group)),
+                )
+                .into_any_element()
+        };
         screen_root("Settings", &self.focus)
             .flex()
+            .on_key_down(on_key)
             .child(sidebar)
-            .child(
-                div().flex().flex_1().min_w_0().child(
-                    ScrollArea::new("settings-pane").track(&self.pane).child(
-                        div()
-                            .px(px(size::SPACE_6))
-                            .py(px(size::SPACE_2))
-                            .child(group),
-                    ),
-                ),
-            )
+            .child(pane)
     }
+}
+
+/// The help glyph of a [`row_with`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowHelp<'a> {
+    /// No help glyph (a row of `GamesSection.svelte` with no tip).
+    None,
+    /// A help glyph with this tip below it.
+    Tip(&'a str),
+    /// A help glyph with this tip above it (`up` of the Svelte `row`: a row at the bottom of
+    /// the pane).
+    Up(&'a str),
 }
 
 /// One row of a section (`.setting`): the name with its help glyph at the left, the control
 /// at the right.
 pub fn row(id: &str, name: &str, tip: &str, control: impl IntoElement, cx: &App) -> AnyElement {
+    row_with(id, name, RowHelp::Tip(tip), control, cx)
+}
+
+/// [`row`] with no help glyph, or with a tip that opens upward ([`RowHelp`]).
+pub fn row_with(
+    id: &str,
+    name: &str,
+    help: RowHelp<'_>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
     let c = theme(cx).colors;
+    let glyph = match help {
+        RowHelp::None => None,
+        RowHelp::Tip(tip) | RowHelp::Up(tip) => {
+            let glyph = Help::new(
+                SharedString::from(format!("row-{id}-help")),
+                name.to_owned(),
+                tip.to_owned(),
+            );
+            Some(if matches!(help, RowHelp::Up(_)) {
+                glyph.up()
+            } else {
+                glyph
+            })
+        }
+    };
     div()
         .id(SharedString::from(format!("row-{id}")))
         .flex()
@@ -487,11 +627,7 @@ pub fn row(id: &str, name: &str, tip: &str, control: impl IntoElement, cx: &App)
                     SharedString::from(format!("row-{id}-name")),
                     name.to_owned(),
                 ))
-                .child(Help::new(
-                    SharedString::from(format!("row-{id}-help")),
-                    name.to_owned(),
-                    tip.to_owned(),
-                )),
+                .children(glyph),
         )
         .child(
             div()

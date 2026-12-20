@@ -93,6 +93,7 @@ pub struct Button {
     extra: Vec<AnyElement>,
     look: Look,
     on_click: Option<OnClick>,
+    focus: Option<FocusHandle>,
 }
 
 impl Button {
@@ -111,6 +112,7 @@ impl Button {
             title: None,
             aria: None,
             on_click: None,
+            focus: None,
             expanded: None,
             extra: Vec::new(),
             look: Look::Rest,
@@ -195,6 +197,13 @@ impl Button {
         self.on_click = Some(Rc::new(f));
         self
     }
+
+    /// Use `focus` as the focus handle: the screen sees the keyboard focus on the button
+    /// (`Quick cut` shows its range while it has the focus) and can focus it from code.
+    pub fn with_focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
+    }
 }
 
 /// The colors of one state of a button: border, background, text.
@@ -212,7 +221,10 @@ struct Colors {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
-        let focus = use_focus(&self.id, window, cx);
+        let focus = match self.focus.clone() {
+            Some(focus) => focus,
+            None => use_focus(&self.id, window, cx),
+        };
         let colors = if self.disabled {
             Colors {
                 border: c.stroke,
@@ -325,7 +337,7 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
-                el.key_context(super::CONTROL)
+                el.key_context(super::PRESS)
                     .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .hover(|s| {
@@ -489,7 +501,7 @@ impl RenderOnce for IconButton {
             .bg(bg)
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
-                el.key_context(super::CONTROL)
+                el.key_context(super::PRESS)
                     .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .when(!on, |el| {
