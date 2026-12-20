@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.783
+
+- The fn8 window is new. It is no longer a web page (no WebView2): it is 1 program that uses about 120 MB of memory while it waits (before: 8 programs with about 340 MB), and it draws nothing while nothing changes. The screens, the texts and the keys are the same.
+- `Split voices` keeps the edits that you make to the lines while it runs.
+- Not in the new window yet: the move of a clip card into the player, and the highlight of a bar or a mark of the timeline under the pointer.
+
 ## 0.1.536
 
 - `Push to talk` (Settings > Audio, off at first): the microphone is in the clip only while you hold a key or a mouse side button. While the key is up, `Mic level` shows `Held`.
