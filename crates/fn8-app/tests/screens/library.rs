@@ -542,13 +542,23 @@ fn the_leave_of_the_library_stops_its_preview_and_a_hidden_library_starts_none(
     rest_on(cx, "card-0");
     let player = playing(cx, &library).expect("the preview plays");
     let second = common::center(cx, "card-1");
-    // Settings opens, and the pointer moves onto the place of a card before the next frame.
+    // Settings opens; then, before the next frame, the pointer moves onto the place of card 1
+    // (the window still has the hitboxes of the Library).
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.navigate(Route::settings(None), window, cx)
-        })
+        });
+        window.defer(cx, move |window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                    position: second,
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                }),
+                cx,
+            );
+        });
     });
-    cx.simulate_mouse_move(second, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     assert!(
@@ -1601,7 +1611,7 @@ fn a_scroll_during_a_rename_keeps_the_rename_and_the_place(cx: &mut TestAppConte
         !names.iter().any(|name| name.starts_with("Round 0,")),
         "the grid jumped back: {names:?}"
     );
-    // Back in view, the input takes the focus again.
+    // Back in view, the input still has the focus.
     wheel(cx, 3000.0);
     cx.run_until_parked();
     assert_eq!(common::focused_name(cx).as_deref(), Some("Clip title"));
@@ -1986,6 +1996,25 @@ fn gpu_library_pictures() {
                     MockBackend::new as fn() -> MockBackend,
                     states()[0].2,
                     (2560, 1440, true),
+                ));
+                // The pointer on the star of card 4 (a favorite that is not the focus card): the
+                // middle of its cell at device px (460, 416) of the picture `clips` at 1280 x 800.
+                runs.push((
+                    "star-hover",
+                    MockBackend::new as fn() -> MockBackend,
+                    (|_, _, window, cx| {
+                        let scale = window.scale_factor();
+                        let position = point(px(460.0 / scale), px(416.0 / scale));
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                                position,
+                                pressed_button: None,
+                                modifiers: Modifiers::none(),
+                            }),
+                            cx,
+                        );
+                    }) as Setup,
+                    (1280, 800, true),
                 ));
                 for (name, make, setup, at) in runs {
                     if start.elapsed() > Duration::from_secs(50) {

@@ -367,10 +367,9 @@ impl Screen for LibraryView {
             &rename,
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted(_) => this.finish_rename(true, window, cx),
-                // A card that scrolled out of view takes its input with it: the rename stays.
-                TextInputEvent::Blurred(_) if this.renaming_out_of_view() => {}
-                TextInputEvent::Blurred(_) => this.finish_rename(true, window, cx),
+                TextInputEvent::Submitted(_) | TextInputEvent::Blurred(_) => {
+                    this.finish_rename(true, window, cx)
+                }
                 TextInputEvent::Cancelled => this.finish_rename(false, window, cx),
                 TextInputEvent::Changed(_) => {}
             },
@@ -1353,24 +1352,8 @@ impl LibraryView {
         if gone {
             self.stop_preview(window, cx);
         }
-        // A rename whose card scrolled back into view takes the focus again.
-        if self.shown_now
-            && self.focus.is_focused(window)
-            && let Some(path) = &self.renaming
-            && self.in_view.borrow().contains(path)
-        {
-            let focus = self.rename.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
-        }
         self.load_stills(cx);
         self.drop_stills(window, cx);
-    }
-
-    /// The card of the rename is out of view: its input left the frame with it.
-    fn renaming_out_of_view(&self) -> bool {
-        self.renaming
-            .as_ref()
-            .is_some_and(|path| !self.in_view.borrow().contains(path))
     }
 
     // ---------- The frame at 1 s of a card with no thumbnail ----------
