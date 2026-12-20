@@ -1,0 +1,1210 @@
+//! The window of the app: the top bar, the screen, the status bar, the Keys list, the queue,
+//! the snackbar and the change between the screens.
+//!
+//! # How a screen joins
+//!
+//! A screen is a GPUI view in its own file under `src/screens/` that implements [`Screen`]. Its
+//! entry ([`ScreenEntry::of`]) is 1 line of [`SCREENS`]; WP-GP0F made each entry and each file,
+//! so a screen package edits only its own files. A [`Route`] names a screen and its argument;
+//! [`AppView::navigate`] opens it. The shell keeps 1 view for each screen: going back to a
+//! screen keeps its state (see "Kept views" below).
+//!
+//! The shell draws the parts that each screen shares: the top bar ([`TopBar`]), the status bar
+//! ([`StatusBar`]) with the word of the screen ([`ScreenEntry::mode`]) and its data
+//! ([`AppModel::set_screen_data`]), the Keys list of the screen ([`ScreenEntry::keys`], or
+//! [`AppModel::set_screen_keys`]), the list of the export queue ([`queue::QueuePopup`]) and the
+//! snackbar.
+//!
+//! # The focus and the keys of a screen
+//!
+//! The shell gives each screen a focus handle in [`Screen::new`]. The screen draws its root
+//! with [`screen_root`]: the handle and the key context `Screen <name>`. Each time the screen
+//! opens, the shell gives it the focus, so the keys reach the screen and the shell after a
+//! change of the screen. The focus comes back to the screen when the focused control goes away
+//! or turns off, and after a click in the top bar or the status bar, so the keys of the screen
+//! never stop. A plain key of a screen (`F`, `Del`, Space, `J`) is an action with a binding
+//! of [`screen_key`]: it reaches the screen only while no text input and no menu has the
+//! focus and no popup of the shell is open ([`kit::POPUP`]), and a key that a focused control
+//! takes ([`PRESS_KEYS`], [`CONTROL_KEYS`]) reaches the control, not the screen.
+//!
+//! The keys of the shell: Ctrl+1 (the Library), Ctrl+, (Settings), `?` (the Keys list), `Q`
+//! (the queue) and Esc (close the Keys list or the queue). The plain keys skip a text input; no
+//! key of the shell reaches a [`kit::KEY_CAPTURE`] control (a menu, a key recorder). The first
+//! run has none of them.
+//!
+//! # Kept views
+//!
+//! The view of a screen lives as long as the window. The state that GPUI keeps for an element
+//! (`use_keyed_state`: the scroll position of a [`kit::ScrollArea`] with no `.track(..)`, the
+//! open menu, the state of a grid with no handle) ends when the screen is not drawn. So a
+//! screen keeps each scroll handle that must outlive a change of the screen in its view
+//! (`ScrollArea::track`, `VirtualGrid::track`). A screen is a cached view: a notify of an
+//! entity that is no view does not draw it again; observe that entity in the screen.
+//!
+//! # What a screen must not do in `new` and `open`
+//!
+//! Both run inside an update of the [`AppView`]: a read or an update of the app view there
+//! panics. Set the status data and the keys through the model, and defer a navigation
+//! (`cx.defer`).
+
+mod frame;
+pub mod queue;
+mod status_bar;
+mod top_bar;
+
+pub use frame::{paint_hidden_windows, process_cpu_time, size_hidden_windows};
+pub use status_bar::{QueueView, StatusBar};
+pub use top_bar::{TopBar, modes};
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use fn8_types::ipc::Screen as IpcScreen;
+use fn8_ui::{AppEvent, AppState, CloseAction};
+use gpui::{
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, MouseButton, ParentElement as _,
+    Render, SharedString, Stateful, StyleRefinement, Styled as _, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
+};
+
+use crate::icons::IconName;
+use crate::kit::{self, KeysList, SnackbarView};
+use crate::model::{AppModel, ConfigFlush, PartKind, Snack, Startup, quiet_app};
+use crate::screens;
+use crate::screens::editor::state::EditsFlush;
+use crate::theme::{self, Theme};
+
+actions!(
+    fn8_shell,
+    [
+        /// Ctrl+1: the Library.
+        GoLibrary,
+        /// Ctrl+,: Settings, on the section that was open last.
+        GoSettings,
+        /// `?`: open or close the Keys list.
+        ToggleKeys,
+        /// `Q`: open or close the export queue.
+        ToggleQueue,
+        /// Esc: close the Keys list.
+        CloseKeys,
+    ]
+);
+
+/// The screens of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScreenId {
+    /// The Library (`#/library`).
+    Library,
+    /// The editor of 1 clip (`#/editor/<path>`).
+    Editor,
+    /// Settings (`#/settings/<section>`).
+    Settings,
+    /// The first run (`#/setup/<step>`).
+    Setup,
+    /// The gallery of the kit: only `fn8-app.exe --demo` has it.
+    Kit,
+}
+
+/// A screen and its argument (the routes of `ui/src/App.svelte`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The Library.
+    Library,
+    /// The editor of the clip at `path`.
+    Editor {
+        /// The clip.
+        path: PathBuf,
+    },
+    /// Settings on `section` (its slug, for example `pc-check`; `None`: the section that was
+    /// open last). `test`: start the test of the save key; `change`: start the change of the
+    /// save key (the tray of the recorder and a PC check finding ask for them). Settings gives
+    /// them to the section once ([`crate::screens::settings::Section::order`]).
+    Settings {
+        /// The slug of the section.
+        section: Option<SharedString>,
+        /// Start the test of the save key.
+        test: bool,
+        /// Start the change of the save key.
+        change: bool,
+    },
+    /// The first run on step 1, 2 or 3.
+    Setup {
+        /// The step.
+        step: u8,
+    },
+    /// The gallery of the kit (`--demo`).
+    Kit,
+}
+
+impl Route {
+    /// The screen of the route.
+    pub fn screen(&self) -> ScreenId {
+        match self {
+            Route::Library => ScreenId::Library,
+            Route::Editor { .. } => ScreenId::Editor,
+            Route::Settings { .. } => ScreenId::Settings,
+            Route::Setup { .. } => ScreenId::Setup,
+            Route::Kit => ScreenId::Kit,
+        }
+    }
+
+    /// Settings on the section `slug` (`None`: the section that was open last).
+    pub fn settings(slug: Option<&str>) -> Route {
+        Route::Settings {
+            section: slug.map(|slug| SharedString::from(slug.to_owned())),
+            test: false,
+            change: false,
+        }
+    }
+
+    /// The route of the tab of `screen` (the default of the screen).
+    pub fn of(screen: ScreenId) -> Route {
+        match screen {
+            ScreenId::Library => Route::Library,
+            ScreenId::Editor => Route::Editor {
+                path: PathBuf::new(),
+            },
+            ScreenId::Settings => Route::settings(None),
+            ScreenId::Setup => Route::Setup { step: 1 },
+            ScreenId::Kit => Route::Kit,
+        }
+    }
+}
+
+impl From<IpcScreen> for Route {
+    fn from(screen: IpcScreen) -> Self {
+        match screen {
+            IpcScreen::Library => Route::Library,
+            IpcScreen::Settings => Route::settings(None),
+        }
+    }
+}
+
+/// A screen of the app: a view that the shell builds once and keeps.
+pub trait Screen: Render + Sized {
+    /// The view of the screen. `focus`: the focus handle of the screen; draw the root with
+    /// [`screen_root`]. It runs inside an update of the [`AppView`]: do not read or update
+    /// `app` here.
+    fn new(
+        model: Entity<AppModel>,
+        app: Entity<AppView>,
+        focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self;
+
+    /// The shell opens the screen with `route` (each time, also the first). The default does
+    /// nothing. It must not read or update the [`AppView`]: the shell is in its own update.
+    fn open(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (route, window, cx);
+    }
+
+    /// The user left the screen for another one: stop what runs only while it shows (a
+    /// player, a mic meter). The default does nothing. The same rule as [`Screen::open`].
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (window, cx);
+    }
+
+    /// The key bindings of the screen, each from [`screen_key`]. The shell calls it once at
+    /// the start of the app ([`init`]), also for a screen that never opens. The default binds
+    /// nothing.
+    fn bind_keys(cx: &mut App) {
+        let _ = cx;
+    }
+}
+
+/// The key context of the root of the screen `name`: `Screen <name>`.
+pub fn screen_context(name: &str) -> KeyContext {
+    let mut context = KeyContext::default();
+    context.add("Screen");
+    context.add(name.to_owned());
+    context
+}
+
+/// The keys that a focused kit control takes for itself (`Editor.svelte` line 1329: a button,
+/// a switch, a segmented control, a slider, a select, the list tabs). A control that takes the
+/// arrows sets the key context [`kit::CONTROL`] while it has the focus, and a binding of a
+/// screen for one of these keys does not match then ([`screen_keys`]).
+pub const CONTROL_KEYS: [&str; 10] = [
+    "space", "enter", "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
+];
+
+/// The keys of [`CONTROL_KEYS`] that a focused control that only presses ([`kit::PRESS`]: a
+/// button, an icon button, a help glyph, a switch) holds back too (`Editor.svelte` lines 1350
+/// to 1355: Space, Enter, Up and Down do nothing on a control; Left, Right, Page Up and Page
+/// Down act).
+pub const PRESS_KEYS: [&str; 4] = ["space", "enter", "up", "down"];
+
+/// The context of a binding of the key `keystroke` of the screen `name`. No form matches while
+/// the Keys list or the queue is open ([`kit::POPUP`]):
+///
+/// - a key with Ctrl or Alt (`ctrl-c`): `name && !KeyCapture && !Popup`, so it works also from
+///   a text input (a text input binds its own Ctrl keys deeper, and they win there);
+/// - Space, Enter, Up and Down ([`PRESS_KEYS`], also with Shift): `name && !TextInput &&
+///   !KeyCapture && !Popup && !Control && !Press`, so each focused control keeps them;
+/// - Left, Right, Home, End, Page Up and Page Down (the rest of [`CONTROL_KEYS`]): `name &&
+///   !TextInput && !KeyCapture && !Popup && !Control`, so a control that takes the arrows keeps
+///   them, and a button does not (Left seeks while `Play` has the focus);
+/// - each other plain key (`f`, `delete`, `j`): `name && !TextInput && !KeyCapture && !Popup`,
+///   so it works also while a button has the focus, as in the Svelte app.
+pub fn screen_keys(name: &str, keystroke: &str) -> String {
+    let last = keystroke.split(' ').next_back().unwrap_or(keystroke);
+    let parts: Vec<&str> = last.split('-').collect();
+    let key = parts.last().copied().unwrap_or(last);
+    let command = parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .any(|modifier| matches!(*modifier, "ctrl" | "alt" | "cmd" | "super" | "platform"));
+    let (capture, popup) = (kit::KEY_CAPTURE, kit::POPUP);
+    if command {
+        format!("{name} && !{capture} && !{popup}")
+    } else if PRESS_KEYS.contains(&key) {
+        format!(
+            "{name} && !TextInput && !{capture} && !{popup} && !{} && !{}",
+            kit::CONTROL,
+            kit::PRESS
+        )
+    } else if CONTROL_KEYS.contains(&key) {
+        format!(
+            "{name} && !TextInput && !{capture} && !{popup} && !{}",
+            kit::CONTROL
+        )
+    } else {
+        format!("{name} && !TextInput && !{capture} && !{popup}")
+    }
+}
+
+/// The binding of the key `keystroke` of the screen `name` to `action`, in the context of
+/// [`screen_keys`]. Bind the keys of a screen once (`cx.bind_keys`) and handle the action with
+/// `.on_action(cx.listener(...))` on the root of [`screen_root`]. Example:
+/// `cx.bind_keys([screen_key("space", TogglePlay, "Editor"), screen_key("f", Favorite, "Library")])`.
+pub fn screen_key<A: gpui::Action>(keystroke: &'static str, action: A, name: &str) -> KeyBinding {
+    KeyBinding::new(keystroke, action, Some(&screen_keys(name, keystroke)))
+}
+
+/// The root element of the screen `name` with its focus handle and key context. Add the
+/// actions of the screen with `.on_action(cx.listener(...))` on it.
+pub fn screen_root(name: &'static str, focus: &FocusHandle) -> Stateful<Div> {
+    div()
+        .id(name)
+        .key_context(screen_context(name))
+        .track_focus(focus)
+        .size_full()
+}
+
+/// Builds the view of a screen.
+type BuildScreen =
+    fn(&Entity<AppModel>, &Entity<AppView>, FocusHandle, &mut Window, &mut App) -> AnyView;
+/// Opens the view of a screen with a route.
+type OpenScreen = fn(&AnyView, &Route, &mut Window, &mut App);
+/// Tells the view of a screen that the user left it.
+type LeaveScreen = fn(&AnyView, &mut Window, &mut App);
+
+/// One screen of the app.
+#[derive(Clone, Copy)]
+pub struct ScreenEntry {
+    /// The screen.
+    pub id: ScreenId,
+    /// The word of its tab in the top bar, or `None` (the editor, the first run).
+    pub tab: Option<&'static str>,
+    /// The key of the tab for its tooltip, for example `Ctrl+,`.
+    pub key_hint: Option<&'static str>,
+    /// The word of the screen in the status bar, for example `Settings`.
+    pub mode: &'static str,
+    /// The keys of the Keys list: (key, action). Empty: no Queue and no Keys button.
+    pub keys: &'static [(&'static str, &'static str)],
+    /// Only `--demo` has the screen.
+    pub demo_only: bool,
+    build: BuildScreen,
+    open: OpenScreen,
+    leave: LeaveScreen,
+    bind: fn(&mut App),
+}
+
+impl ScreenEntry {
+    /// The entry of the screen view `V`.
+    pub const fn of<V: Screen>(
+        id: ScreenId,
+        tab: Option<&'static str>,
+        key_hint: Option<&'static str>,
+        mode: &'static str,
+        keys: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        Self {
+            id,
+            tab,
+            key_hint,
+            mode,
+            keys,
+            demo_only: false,
+            build: build_screen::<V>,
+            open: open_screen::<V>,
+            leave: leave_screen::<V>,
+            bind: V::bind_keys,
+        }
+    }
+
+    /// Only `--demo` has the screen.
+    pub const fn demo_only(mut self) -> Self {
+        self.demo_only = true;
+        self
+    }
+}
+
+fn build_screen<V: Screen>(
+    model: &Entity<AppModel>,
+    app: &Entity<AppView>,
+    focus: FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let (model, app) = (model.clone(), app.clone());
+    cx.new(|cx| V::new(model, app, focus, window, cx)).into()
+}
+
+fn open_screen<V: Screen>(view: &AnyView, route: &Route, window: &mut Window, cx: &mut App) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.open(route, window, cx));
+    }
+}
+
+fn leave_screen<V: Screen>(view: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.left(window, cx));
+    }
+}
+
+/// The screens of the app, in the order of the tabs. Each line is 1 screen.
+pub const SCREENS: &[ScreenEntry] = &[
+    screens::library::ENTRY,
+    screens::settings::ENTRY,
+    screens::editor::ENTRY,
+    screens::first_run::ENTRY,
+    crate::gallery::ENTRY,
+];
+
+/// The entry of `screen`.
+pub fn entry(screen: ScreenId) -> &'static ScreenEntry {
+    SCREENS
+        .iter()
+        .find(|entry| entry.id == screen)
+        .unwrap_or(&SCREENS[0])
+}
+
+/// The global keys of the shell (Ctrl+1, Ctrl+,, `?`, `Q` and Esc), and the keys of each screen
+/// of [`SCREENS`] ([`Screen::bind_keys`]).
+pub fn init(cx: &mut App) {
+    let free = Some("Fn8 && !KeyCapture");
+    let plain = Some("Fn8 && !TextInput && !KeyCapture");
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", GoLibrary, free),
+        KeyBinding::new("ctrl-,", GoSettings, free),
+        KeyBinding::new("shift-/", ToggleKeys, plain),
+        KeyBinding::new("q", ToggleQueue, plain),
+        KeyBinding::new("escape", CloseKeys, free),
+    ]);
+    for entry in SCREENS {
+        (entry.bind)(cx);
+    }
+}
+
+/// The handle of the Windows window of `window`, as a number (0 on the test platform). For
+/// the owner of a picker and the source of a drag; on the thread of the window.
+pub fn window_handle(window: &Window) -> isize {
+    frame::handle(window)
+}
+
+/// The root view of the window.
+pub struct AppView {
+    model: Entity<AppModel>,
+    route: Route,
+    demo: bool,
+    views: HashMap<ScreenId, AnyView>,
+    focus: HashMap<ScreenId, FocusHandle>,
+    last_settings: Option<SharedString>,
+    top_bar: Entity<TopBar>,
+    status_bar: Entity<StatusBar>,
+    snackbar: Entity<SnackbarView>,
+    queue: Option<AnyView>,
+    frames: u64,
+    /// The theme of the frame of the window (square corners, caption color, icons) that the
+    /// shell applied last, and the count of the times that it applied a frame.
+    frame_dark: Option<bool>,
+    frame_applies: u32,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl AppView {
+    /// The window of `model` on `route`. `demo`: the app of `--demo` (the tab `Kit`).
+    pub fn new(
+        model: Entity<AppModel>,
+        route: Route,
+        demo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let this = cx.entity().downgrade();
+        let top_bar = cx.new(|cx| TopBar::new(model.clone(), this.clone(), demo, cx));
+        let status_bar = cx.new(|cx| StatusBar::new(model.clone(), cx));
+        let snackbar = cx.new(|cx| SnackbarView::new(model.clone(), window, cx));
+        let subscriptions = vec![
+            AppModel::observe(&model, PartKind::Popups, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Screens, cx, |this: &mut Self, cx| {
+                this.follow_screen_data(cx);
+            }),
+            AppModel::observe_in(
+                &model,
+                PartKind::Config,
+                window,
+                cx,
+                |this: &mut Self, window, cx| {
+                    let config = this.model.read(cx).config(cx).cloned();
+                    frame::follow_reduced_motion(config.as_ref(), cx);
+                    this.follow_theme(window, cx);
+                },
+            ),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.follow_theme(window, cx);
+            }),
+            cx.subscribe_in(&model, window, |this, _, event: &AppEvent, window, cx| {
+                this.window_order(event, window, cx);
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.model.read(cx).window_focused();
+                    let config = this.model.read(cx).config(cx).cloned();
+                    frame::follow_reduced_motion(config.as_ref(), cx);
+                }
+            }),
+            window.observe_window_visibility({
+                let model = model.clone();
+                move |visibility, _, cx| model.read(cx).set_window_shown(visibility.is_visible())
+            }),
+            // The focused control went away or turned off (a button that a click turned off,
+            // a part that is no longer drawn): the open screen has the focus again, so its keys
+            // and the keys of the shell go on.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_screen(window, cx)),
+        ];
+        let close_model = model.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            let model = close_model.read(cx);
+            match model.close_requested() {
+                CloseAction::Exit => true,
+                CloseAction::Hide => {
+                    // Export jobs run or wait: the window hides and the app exits after them.
+                    frame::hide(window);
+                    model.window_hidden();
+                    false
+                }
+            }
+        });
+        let mut view = Self {
+            model,
+            route: route.clone(),
+            demo,
+            views: HashMap::new(),
+            focus: HashMap::new(),
+            last_settings: None,
+            top_bar,
+            status_bar,
+            snackbar,
+            queue: None,
+            frames: 0,
+            frame_dark: None,
+            frame_applies: 0,
+            _subscriptions: subscriptions,
+        };
+        view.follow_theme(window, cx);
+        view.open_route(route, true, window, cx);
+        view.first_page(window, cx);
+        view
+    }
+
+    /// The model of the window.
+    pub fn model(&self) -> &Entity<AppModel> {
+        &self.model
+    }
+
+    /// The route of the open screen.
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+
+    /// The view of `screen`, once the shell built it (it keeps 1 view for each screen).
+    pub fn screen_view(&self, screen: ScreenId) -> Option<&AnyView> {
+        self.views.get(&screen)
+    }
+
+    /// The focus handle that the shell gave to `screen`, once it built the screen.
+    pub fn screen_focus(&self, screen: ScreenId) -> Option<&FocusHandle> {
+        self.focus.get(&screen)
+    }
+
+    /// The app of `--demo`.
+    pub fn demo(&self) -> bool {
+        self.demo
+    }
+
+    /// The count of the frames that GPUI drew for the window: the root view draws in each
+    /// frame that GPUI builds (a present of the last frame with no new build is not counted).
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// The theme of the frame of the window that the shell applied last (`Some(true)`: dark),
+    /// and the count of the times that it applied a frame.
+    pub fn frame_style(&self) -> (Option<bool>, u32) {
+        (self.frame_dark, self.frame_applies)
+    }
+
+    /// Open `route`. An unknown or a demo screen outside `--demo` keeps the open one.
+    pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_route(route, false, window, cx);
+    }
+
+    fn open_route(
+        &mut self,
+        route: Route,
+        first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let route = match route {
+            Route::Settings {
+                section: None,
+                test,
+                change,
+            } => Route::Settings {
+                section: self.last_settings.clone(),
+                test,
+                change,
+            },
+            route => route,
+        };
+        let entry = entry(route.screen());
+        if entry.id != route.screen() || (entry.demo_only && !self.demo) {
+            return;
+        }
+        if let Route::Settings {
+            section: Some(section),
+            ..
+        } = &route
+        {
+            self.last_settings = Some(section.clone());
+        }
+        self.model.update(cx, |model, cx| model.close_popups(cx));
+        let changed = first || self.route.screen() != entry.id;
+        if changed
+            && !first
+            && let Some(old) = self.views.get(&self.route.screen()).cloned()
+        {
+            (crate::shell::entry(self.route.screen()).leave)(&old, window, cx);
+        }
+        let this = cx.entity();
+        let view = match self.views.get(&entry.id) {
+            Some(view) => view.clone(),
+            None => {
+                let focus = cx.focus_handle();
+                self.focus.insert(entry.id, focus.clone());
+                let view = (entry.build)(&self.model, &this, focus, window, cx);
+                self.views.insert(entry.id, view.clone());
+                view
+            }
+        };
+        (entry.open)(&view, &route, window, cx);
+        self.route = route;
+        if changed && let Some(focus) = self.focus.get(&entry.id) {
+            // The keys reach the new screen and the shell: the focus of the old screen is in
+            // no element any more.
+            window.focus(focus, cx);
+        }
+        let (mode, data, folder) = self.screen_item(entry.id, cx);
+        self.top_bar
+            .update(cx, |bar, cx| bar.set_active(entry.id, cx));
+        self.status_bar.update(cx, |bar, cx| {
+            bar.set_screen(!entry.keys.is_empty(), cx);
+            bar.set_item(mode, data, folder, cx);
+        });
+        cx.notify();
+    }
+
+    /// Keep the section of Settings that is open, for the next Ctrl+, (spec section 21.8).
+    pub fn keep_settings_section(&mut self, section: SharedString) {
+        self.last_settings = Some(section);
+    }
+
+    /// Replace the route of the open screen with no open and no leave (`history.replaceState`
+    /// of `keepNow`): the editor follows its clip after `Keep` moved it. A route of another
+    /// screen changes nothing.
+    pub fn replace_route(&mut self, route: Route) {
+        if route.screen() == self.route.screen() {
+            self.route = route;
+        }
+    }
+
+    /// Give the focus to the open screen (the focus of its root): after a click in the top
+    /// bar or the status bar, and when the focused control went away.
+    fn focus_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.focus.get(&self.route.screen()) {
+            window.focus(focus, cx);
+        }
+    }
+
+    /// The word, the data item and the folder of the data item of `screen` in the status bar
+    /// ([`AppModel::set_screen_mode`], [`AppModel::set_screen_data`],
+    /// [`AppModel::set_screen_folder`]).
+    fn screen_item(
+        &self,
+        screen: ScreenId,
+        cx: &App,
+    ) -> (SharedString, Option<SharedString>, Option<PathBuf>) {
+        let data = self.model.read(cx).screen_data(cx);
+        let mode = data
+            .modes
+            .get(&screen)
+            .cloned()
+            .unwrap_or_else(|| entry(screen).mode.into());
+        (
+            mode,
+            data.data.get(&screen).cloned(),
+            data.folders.get(&screen).cloned(),
+        )
+    }
+
+    /// The data, the word or the keys of a screen changed: the status bar and the Keys list
+    /// follow.
+    fn follow_screen_data(&mut self, cx: &mut Context<Self>) {
+        let (mode, data, folder) = self.screen_item(self.route.screen(), cx);
+        self.status_bar
+            .update(cx, |bar, cx| bar.set_item(mode, data, folder, cx));
+        if self.model.read(cx).popups(cx).keys {
+            cx.notify();
+        }
+    }
+
+    /// The first page: the first run when it must show, else `Updated` after an update; and
+    /// the first folder scan.
+    fn first_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let task = self.model.read(cx).call(cx, |app| {
+            app.scan_library_once();
+            (app.is_first_run().unwrap_or(false), app.take_updated())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (first, updated) = task.await;
+            this.update_in(cx, |view, window, cx| {
+                if first && view.route.screen() != ScreenId::Setup {
+                    view.navigate(Route::Setup { step: 1 }, window, cx);
+                } else if let Some(version) = updated {
+                    // fn8-update.exe started this window after an update.
+                    view.navigate(Route::settings(Some("app")), window, cx);
+                    view.model.update(cx, |model, cx| {
+                        model.show_snack(
+                            Snack::new(Some(IconName::Check), format!("Updated · {version}")),
+                            cx,
+                        );
+                    });
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The theme of the config (`ui.theme`), with the appearance of Windows for `System`. The
+    /// frame of the window follows it, also for the first theme (the global theme can be dark
+    /// already: the frame is applied once for each theme of the window).
+    fn follow_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setting = self
+            .model
+            .read(cx)
+            .config(cx)
+            .map(|config| config.ui.theme)
+            .unwrap_or_default();
+        let dark = Theme::is_dark(setting, window.appearance());
+        let changed = Theme::set(dark, cx);
+        if self.frame_dark != Some(dark) {
+            frame::apply(window, dark);
+            self.frame_dark = Some(dark);
+            self.frame_applies += 1;
+        }
+        if changed {
+            // Each cached part draws again in the new theme.
+            window.refresh();
+        }
+    }
+
+    /// An order of the app for the window: show it (and open a screen), hide it, exit.
+    fn window_order(&mut self, event: &AppEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            AppEvent::ShowWindow { screen } => {
+                if let Some(screen) = screen {
+                    self.navigate(Route::from(*screen), window, cx);
+                }
+                frame::show(window);
+            }
+            AppEvent::HideWindow => frame::hide(window),
+            AppEvent::Exit => cx.quit(),
+            AppEvent::Ui(_) => {}
+        }
+    }
+
+    /// The Keys list of the open screen.
+    fn keys_list(&self, cx: &App) -> KeysList {
+        let screen = self.route.screen();
+        let items = match self.model.read(cx).screen_data(cx).keys.get(&screen) {
+            Some(keys) => keys.clone(),
+            None => entry(screen)
+                .keys
+                .iter()
+                .map(|(key, action)| ((*key).into(), (*action).into()))
+                .collect(),
+        };
+        KeysList::new("keys-list", items)
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.frames += 1;
+        let popups = self.model.read(cx).popups(cx);
+        let setup = self.route.screen() == ScreenId::Setup;
+        let screen = self.views.get(&self.route.screen()).cloned();
+        if popups.queue && self.queue.is_none() {
+            let model = self.model.clone();
+            self.queue = Some(
+                cx.new(|cx| queue::QueuePopup::new(model, window, cx))
+                    .into(),
+            );
+        }
+        let library = cx.entity();
+        let settings = cx.entity();
+        let keys_model = self.model.clone();
+        let queue_model = self.model.clone();
+        let close_model = self.model.clone();
+        let (top_click, status_click) = (cx.entity(), cx.entity());
+        let popup = popups.keys || popups.queue;
+        kit::root("app", window, cx)
+            .on_action(move |_: &GoLibrary, window, cx| {
+                library.update(cx, |app, cx| {
+                    if app.route.screen() != ScreenId::Setup {
+                        app.navigate(Route::Library, window, cx);
+                    }
+                });
+            })
+            .on_action(move |_: &GoSettings, window, cx| {
+                settings.update(cx, |app, cx| {
+                    if app.route.screen() != ScreenId::Setup {
+                        app.navigate(Route::settings(None), window, cx);
+                    }
+                });
+            })
+            .when(!setup, |el| {
+                el.on_action(move |_: &ToggleKeys, _, cx| {
+                    keys_model.update(cx, |model, cx| model.toggle_keys(cx));
+                })
+                .on_action(move |_: &ToggleQueue, _, cx| {
+                    queue_model.update(cx, |model, cx| model.toggle_queue(cx));
+                })
+            })
+            .on_action(move |_: &CloseKeys, _, cx| {
+                close_model.update(cx, |model, cx| {
+                    let popups = model.popups(cx);
+                    if popups.keys {
+                        model.toggle_keys(cx);
+                    } else if popups.queue {
+                        model.toggle_queue(cx);
+                    } else {
+                        cx.propagate();
+                    }
+                });
+            })
+            // A click in the top bar or the status bar gives the focus back to the screen, so
+            // its keys go on (the Svelte app takes them on the window).
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        top_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                    })
+                    .child(
+                        AnyView::from(self.top_bar.clone()).cached(
+                            StyleRefinement::default()
+                                .flex_none()
+                                .w_full()
+                                .h(px(theme::size::TOPBAR_HEIGHT)),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("screen")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .children(screen.map(|screen| {
+                        // While the Keys list or the queue is open, no key of the screen acts.
+                        div()
+                            .when(popup, |el| el.key_context(kit::POPUP))
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(screen.cached(StyleRefinement::default().size_full()))
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                                status_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                            })
+                            .child(
+                                AnyView::from(self.status_bar.clone()).cached(
+                                    StyleRefinement::default()
+                                        .flex_none()
+                                        .w_full()
+                                        .h(px(theme::size::STATUSBAR_HEIGHT)),
+                                ),
+                            ),
+                    )
+                    .when(popups.keys, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .right(px(theme::size::SPACE_2))
+                                .bottom(px(theme::size::STATUSBAR_HEIGHT + theme::size::SPACE_2))
+                                .child(self.keys_list(cx)),
+                        )
+                    })
+                    .when(popups.queue, |el| {
+                        el.children(self.queue.clone().map(|queue| {
+                            div()
+                                .absolute()
+                                .right(px(theme::size::SPACE_2))
+                                .bottom(px(theme::size::STATUSBAR_HEIGHT + theme::size::SPACE_2))
+                                .child(queue)
+                        }))
+                    })
+                    .child(self.snackbar.clone()),
+            )
+    }
+}
+
+/// The options of the window: 1280 x 800 in the middle of the main screen, the title, the
+/// title bar of Windows (its color follows the theme). The real app has the title `fn8`, which
+/// a second start finds; the demo has `fn8 demo`, so a second start never finds it.
+pub fn window_options(title: &'static str, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1280.0), px(800.0)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(800.0), px(500.0))),
+        app_id: Some("fn8".into()),
+        ..Default::default()
+    }
+}
+
+/// The title of the window of the real app.
+pub const TITLE: &str = "fn8";
+/// The title of the window of `--demo`.
+pub const DEMO_TITLE: &str = "fn8 demo";
+/// The file of the log of `--demo --stats`, in the temp folder of the user.
+pub const DEMO_LOG: &str = "fn8-demo.log";
+
+/// How the program starts.
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    /// `--demo`: the mock backend with sample clips, the tab `Kit`, no recorder start, no
+    /// real call ([`crate::model::RealCall`]) and no file of the user.
+    pub demo: bool,
+    /// `--stats`: 1 log line each second with the frames drawn, the CPU time, the private
+    /// memory and the size of the window.
+    pub stats: bool,
+    /// The flags of `fn8_ui`: `--updated <version>`, `--screen library|settings`.
+    pub flags: fn8_ui::Flags,
+}
+
+/// Where the log of a launch goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogPlan {
+    /// The real app: `fn8-ui.log` in the log folder of fn8, after the single-instance claim
+    /// (`fn8_ui::claim_instance`).
+    App,
+    /// `--demo --stats`: this file, new at each run. No file of the app is touched.
+    Demo(PathBuf),
+    /// `--demo`: no file; stderr only.
+    None,
+}
+
+/// The log of `launch`, with the temp folder `temp` of the user.
+pub fn log_plan(launch: &Launch, temp: &Path) -> LogPlan {
+    match (launch.demo, launch.stats) {
+        (false, _) => LogPlan::App,
+        (true, true) => LogPlan::Demo(temp.join(DEMO_LOG)),
+        (true, false) => LogPlan::None,
+    }
+}
+
+/// Open the log file of the demo at `path`: a new empty file at each run.
+pub fn open_demo_log(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(path)
+}
+
+/// What [`start_log`] did.
+pub enum LogStart {
+    /// The real app claimed the single instance and logs to `fn8-ui.log`: keep the guard until
+    /// the app ends.
+    App(fn8_ui::SingleInstanceGuard),
+    /// Another fn8 window runs and came to the front: this start ends.
+    Second,
+    /// The demo: its log is this file (`--demo --stats`), or stderr (`None`). No file of the
+    /// app is touched.
+    Demo(Option<PathBuf>),
+}
+
+/// Start the log of `launch` by its plan ([`log_plan`]), with the temp folder `temp` of the
+/// user. `main` calls it before [`run`], and `tests/model.rs` calls it for the demo.
+pub fn start_log(launch: &Launch, temp: &Path) -> LogStart {
+    match log_plan(launch, temp) {
+        LogPlan::App => match fn8_ui::claim_instance() {
+            Some(guard) => LogStart::App(guard),
+            None => LogStart::Second,
+        },
+        LogPlan::Demo(path) => match open_demo_log(&path) {
+            Ok(file) => {
+                // A second log in 1 process (a test) keeps the first one.
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::INFO)
+                    .with_ansi(false)
+                    .with_writer(std::sync::Mutex::new(file))
+                    .try_init()
+                    .ok();
+                LogStart::Demo(Some(path))
+            }
+            Err(_) => {
+                fn8_ui::app_log::init_stderr();
+                LogStart::Demo(None)
+            }
+        },
+        LogPlan::None => {
+            fn8_ui::app_log::init_stderr();
+            LogStart::Demo(None)
+        }
+    }
+}
+
+/// The empty window while the backend opens: the background of the theme.
+struct Opening;
+
+impl Render for Opening {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        kit::root("opening", window, cx)
+    }
+}
+
+/// The app of a launch, on the background executor: the mock app for `--demo`, else the real
+/// backend (it starts the recorder when its pipe is absent).
+fn open_app(launch: &Launch) -> Result<Arc<AppState>, String> {
+    if launch.demo {
+        return Ok(quiet_app(Arc::new(fn8_ui::MockBackend::new())));
+    }
+    let updated = launch.flags.updated.clone();
+    let backend = fn8_ui::open_backend(updated.is_some()).map_err(|error| error.to_string())?;
+    Ok(AppState::new(Arc::new(backend), updated))
+}
+
+/// The end of the app: write the newest config and the edits of the editor that no write
+/// stored (a close with a write in flight or waiting, or within the 400 ms of the store of the
+/// edits), then shut the app down.
+pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>, edits: Option<&EditsFlush>) {
+    if let Some(flush) = flush
+        && flush.flush(app)
+    {
+        tracing::info!("wrote the newest config at the end");
+    }
+    if let Some(edits) = edits {
+        let written = edits.flush(app);
+        if written > 0 {
+            tracing::info!("stored the edits of {written} clips at the end");
+        }
+    }
+    app.shutdown();
+}
+
+/// What [`run`] keeps for the end of the app.
+#[derive(Default)]
+struct Opened {
+    app: Option<Arc<AppState>>,
+    flush: Option<Arc<ConfigFlush>>,
+    edits: Option<Arc<EditsFlush>>,
+}
+
+/// Run the app until its window closes, then end the app ([`end_app`]): the window shows at
+/// once, the backend and the font list load on the background executor, then the screen opens.
+pub fn run(launch: Launch) {
+    let opened: std::rc::Rc<std::cell::RefCell<Opened>> = Default::default();
+    let keep = std::rc::Rc::clone(&opened);
+    gpui_platform::application()
+        .with_assets(crate::icons::Assets)
+        .run(move |cx: &mut App| {
+            kit::init(cx);
+            init(cx);
+            let text_system = Arc::clone(cx.text_system());
+            let font =
+                cx.background_spawn(async move { theme::pick_font(&text_system.all_font_names()) });
+            let app_launch = launch.clone();
+            let app = cx.background_spawn(async move { open_app(&app_launch) });
+            let title = if launch.demo { DEMO_TITLE } else { TITLE };
+            let options = window_options(title, cx);
+            // The frame of the dark theme at once (the default theme): the window never shows
+            // the round corners and the light title bar of Windows while the app loads.
+            let window = cx.open_window(options, |window, cx| {
+                frame::apply(window, true);
+                cx.new(|_| Opening)
+            });
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+            let keep = std::rc::Rc::clone(&keep);
+            cx.spawn(async move |cx| {
+                let window = match window.await {
+                    Ok(window) => window,
+                    Err(error) => {
+                        tracing::error!("cannot open the window: {error}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                let font = font.await;
+                let app = app.await;
+                cx.update(|cx| Theme::set_font(font, cx));
+                let app = match app {
+                    Ok(app) => app,
+                    Err(error) => {
+                        tracing::error!("cannot open the backend: {error}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                keep.borrow_mut().app = Some(Arc::clone(&app));
+                let route = start_route(&launch);
+                let startup = if launch.demo {
+                    Startup::Quiet
+                } else {
+                    Startup::Real
+                };
+                let handle: AnyWindowHandle = window.into();
+                let view = cx.update_window(handle, |_, window, cx| {
+                    let model = cx.new(|cx| AppModel::new(app, startup, cx));
+                    {
+                        let mut keep = keep.borrow_mut();
+                        keep.flush = Some(model.read(cx).config_flush());
+                        keep.edits = Some(model.read(cx).edits_flush());
+                    }
+                    // The automatic update check of the window: at the start and each hour.
+                    // A quiet model (the demo) never checks.
+                    model.update(cx, |model, cx| model.start_update_checks(cx));
+                    window.replace_root(cx, |window, cx| {
+                        AppView::new(model, route, launch.demo, window, cx)
+                    })
+                });
+                if let (Ok(view), true) = (view, launch.stats) {
+                    stats(view.downgrade(), handle, launch.demo, cx).await;
+                }
+            })
+            .detach();
+        });
+    let opened = opened.borrow_mut();
+    if let Some(app) = opened.app.as_ref() {
+        end_app(app, opened.flush.as_deref(), opened.edits.as_deref());
+    }
+}
+
+/// The first route of a launch: `--screen`, else the Library.
+fn start_route(launch: &Launch) -> Route {
+    match launch.flags.screen {
+        Some(screen) => Route::from(screen),
+        None => Route::Library,
+    }
+}
+
+/// The first line of `--stats`: the version and the kind of the build.
+pub fn stats_header(version: &str, demo: bool) -> String {
+    format!(
+        "stats: fn8-app {version} {}",
+        if demo { "demo" } else { "real" }
+    )
+}
+
+/// One line of `--stats`: the frames that GPUI drew in that second ([`AppView::frames`]), the
+/// CPU time of the process in that second, the private memory, the size of the window in
+/// logical px, and the scale factor of the window (at 150 %, a window of 2560 device px is
+/// 1707 logical px).
+pub fn stats_line(
+    frames: u64,
+    cpu: Duration,
+    private_bytes: u64,
+    width: f32,
+    height: f32,
+    scale: f32,
+) -> String {
+    format!(
+        "stats: {frames} frames, {:.1} ms CPU, {:.1} MB private, {width:.0}x{height:.0} at {:.0} %",
+        cpu.as_secs_f64() * 1000.0,
+        private_bytes as f64 / 1_000_000.0,
+        scale * 100.0,
+    )
+}
+
+/// `--stats`: a first line with the build, then each second 1 line ([`stats_line`]). It ends
+/// with the window.
+async fn stats(
+    view: gpui::WeakEntity<AppView>,
+    window: AnyWindowHandle,
+    demo: bool,
+    cx: &mut gpui::AsyncApp,
+) {
+    tracing::info!("{}", stats_header(env!("CARGO_PKG_VERSION"), demo));
+    let mut frames = 0;
+    let mut cpu = frame::process_cpu_time();
+    loop {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let Some(now) = cx.update(|cx| view.upgrade().map(|view| view.read(cx).frames())) else {
+            return;
+        };
+        let (size, scale) = cx
+            .update_window(window, |_, window, _| {
+                (window.viewport_size(), window.scale_factor())
+            })
+            .unwrap_or((Default::default(), 1.0));
+        let cpu_now = frame::process_cpu_time();
+        tracing::info!(
+            "{}",
+            stats_line(
+                now - frames,
+                cpu_now.saturating_sub(cpu),
+                frame::private_bytes(),
+                f32::from(size.width),
+                f32::from(size.height),
+                scale,
+            )
+        );
+        frames = now;
+        cpu = cpu_now;
+    }
+}
