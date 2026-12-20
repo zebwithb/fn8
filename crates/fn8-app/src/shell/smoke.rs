@@ -256,7 +256,12 @@ async fn screens(
     }
     let recorder = match cx.update(|cx| model.read(cx).status(cx).map(|status| status.cloned())) {
         Some(Some(status)) => format!("recorder {} {:?}", status.version, status.state),
-        Some(None) => "recorder not running".to_owned(),
+        // The pipe of the recorder takes 1 app: an open app of the user holds it (the log has
+        // the warning `another program holds the recorder pipe` then).
+        Some(None) => {
+            "no recorder status (the recorder does not run, or an open app holds its pipe)"
+                .to_owned()
+        }
         None => "recorder status not read".to_owned(),
     };
 
@@ -448,8 +453,16 @@ fn report(
     for problem in &problems {
         let _ = write!(line, "; {problem}");
     }
+    // The same message many times (a status poll each 3 s) is 1 entry with its count.
+    let mut seen: Vec<(&str, usize)> = Vec::new();
     for message in &logged.messages {
-        let _ = write!(line, "; {message}");
+        match seen.iter_mut().find(|(text, _)| *text == message.as_str()) {
+            Some((_, count)) => *count += 1,
+            None => seen.push((message, 1)),
+        }
+    }
+    for (message, count) in seen {
+        let _ = write!(line, "; {count} x {message}");
     }
     if problems.is_empty() {
         tracing::info!("{line}");
@@ -471,7 +484,7 @@ async fn idle(window: &WindowHandle<AppView>, cx: &mut AsyncApp) {
     }
     let cpu = frame::process_cpu_time().saturating_sub(cpu);
     tracing::info!(
-        "smoke: idle Library for {IDLE_SECONDS} s: {} frames, {:.1} ms CPU ({:.2} ms each second), {:.1} MB private, {} processes of the app",
+        "smoke: idle Library for {IDLE_SECONDS} s: {} frames, {:.1} ms CPU ({:.2} ms each second), {:.1} MB private, processes of the app: {}",
         count(cx).saturating_sub(first),
         cpu.as_secs_f64() * 1000.0,
         cpu.as_secs_f64() * 1000.0 / IDLE_SECONDS as f64,
