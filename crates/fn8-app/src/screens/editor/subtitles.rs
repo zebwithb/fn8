@@ -322,6 +322,12 @@ impl SubtitlesPart {
         self.draws
     }
 
+    /// The color control of the current speaker: a picture opens its wheel
+    /// ([`ColorControl::open`]).
+    pub fn speaker_color(&self) -> &Entity<ColorControl> {
+        &self.color
+    }
+
     /// The clip of the state while the editor shows it. The shell keeps this view after the
     /// user leaves the editor: `None` then, and no observer, task or reply acts.
     fn shown_clip(&self, cx: &App) -> Option<PathBuf> {
@@ -1816,6 +1822,7 @@ impl SubtitlesPart {
         Some(
             div()
                 .id("spk-block")
+                .debug_selector(|| "spk-block".to_owned())
                 .role(Role::Group)
                 .aria_label("Speaker")
                 .flex()
