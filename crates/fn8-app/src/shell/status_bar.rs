@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::icons::IconName;
+use crate::kit::bars::Meter;
 use crate::kit::{
     self, Button, ButtonKind, ButtonSize, Icon, Look, StyleExt as _, data, text, tip_view,
     transparent,
@@ -93,18 +94,58 @@ impl QueueView {
 }
 
 /// The status bar of the window: the word of the screen, one data item, the Queue button and
-/// the Keys button. It draws again only when the jobs, the popups, the status or the config
-/// change.
+/// the Keys button. It draws again only when what it shows changes: the Queue button (the
+/// jobs, `Wait for game` and the game that records), the open popups, the screen word and
+/// the data item.
 pub struct StatusBar {
     model: Entity<AppModel>,
     mode: SharedString,
     data: Option<SharedString>,
     folder: Option<PathBuf>,
     keys: bool,
+    /// The Queue button and the popups that the bar shows.
+    shown: Shown,
+    /// The count of the draws of the bar (the tests of its redraws).
+    draws: u32,
     /// The focus handle of the Queue button: the shell gives the focus back to it after a
     /// close of the queue that it opened.
     queue_button: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the bar shows of the model: it draws again only when this changes (a status event, a
+/// change of the config or a job step that changes nothing here draws nothing).
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    queue: QueueView,
+    running: usize,
+    queue_open: bool,
+    keys_open: bool,
+}
+
+impl Shown {
+    /// What the bar shows for the model.
+    fn of(model: &AppModel, cx: &App) -> Self {
+        let wait_for_game = model
+            .config(cx)
+            .is_some_and(|config| config.ui.wait_for_game);
+        let game = matches!(
+            model.status(cx),
+            Some(Some(status)) if matches!(status.state, RecorderState::Buffering | RecorderState::Saving)
+                && status.game.is_some()
+        );
+        let jobs = model.jobs(cx);
+        let popups = model.popups(cx);
+        Self {
+            queue: QueueView::of(jobs, wait_for_game && game),
+            running: jobs
+                .iter()
+                .filter(|job| matches!(job.state, ExportState::Running { .. }))
+                .count(),
+            queue_open: popups.queue,
+            keys_open: popups.keys,
+        }
+    }
 }
 
 impl StatusBar {
@@ -117,17 +158,34 @@ impl StatusBar {
             PartKind::Config,
         ]
         .into_iter()
-        .map(|kind| AppModel::observe(&model, kind, cx, |_, cx| cx.notify()))
+        .map(|kind| AppModel::observe(&model, kind, cx, |this: &mut Self, cx| this.follow(cx)))
         .collect();
+        let shown = Shown::of(model.read(cx), cx);
         Self {
             model,
             mode: SharedString::default(),
             data: None,
             folder: None,
             keys: true,
+            shown,
+            draws: 0,
             queue_button,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// A part of the model changed: draw again only for a change that the bar shows.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let shown = Shown::of(self.model.read(cx), cx);
+        if shown != self.shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+
+    /// The count of the draws of the bar.
+    pub fn draws(&self) -> u32 {
+        self.draws
     }
 
     /// The screen has the Queue and the Keys buttons (`keys`).
@@ -197,24 +255,15 @@ impl StatusBar {
 
 impl Render for StatusBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         let item = self.item(window, cx);
         let c = theme(cx).colors;
-        let model = self.model.read(cx);
-        let wait_for_game = model
-            .config(cx)
-            .is_some_and(|config| config.ui.wait_for_game);
-        let game = matches!(
-            model.status(cx),
-            Some(Some(status)) if matches!(status.state, RecorderState::Buffering | RecorderState::Saving)
-                && status.game.is_some()
-        );
-        let jobs = model.jobs(cx);
-        let queue = QueueView::of(jobs, wait_for_game && game);
-        let running = jobs
-            .iter()
-            .filter(|job| matches!(job.state, ExportState::Running { .. }))
-            .count();
-        let popups = model.popups(cx);
+        let Shown {
+            queue,
+            running,
+            queue_open,
+            keys_open,
+        } = self.shown.clone();
         let queue_model = self.model.clone();
         let keys_model = self.model.clone();
         let failed = matches!(queue, QueueView::Failed { .. });
@@ -224,7 +273,7 @@ impl Render for StatusBar {
             .hint("Q")
             .title("Queue (Q)")
             .aria(queue.name(running))
-            .expanded(popups.queue)
+            .expanded(queue_open)
             .when(failed, |b| b.kind(ButtonKind::Primary))
             .map(|b| {
                 queue_parts(&queue, failed, cx)
@@ -235,7 +284,7 @@ impl Render for StatusBar {
         let keys_button = Button::new("keys", "Keys")
             .size(ButtonSize::Small)
             .hint("?")
-            .expanded(popups.keys)
+            .expanded(keys_open)
             .on_click(move |_, _, cx| keys_model.update(cx, |model, cx| model.toggle_keys(cx)));
         div()
             .id("statusbar")
@@ -293,18 +342,9 @@ fn queue_parts(queue: &QueueView, inverse: bool, cx: &App) -> Vec<AnyElement> {
         QueueView::None => Vec::new(),
         QueueView::Todo { count: n, percent } => vec![
             count(n),
-            div()
-                .w(px(56.0))
-                .h(px(8.0))
-                .border(px(size::LINE))
-                .border_color(c.stroke_control)
-                .bg(c.sunken)
-                .child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(percent.min(100) as f32 / 100.0))
-                        .bg(c.text),
-                )
+            // The button says the percent in its own name (`aria-hidden` of the meter).
+            Meter::new("queue-meter", "Export progress", percent)
+                .decorative()
                 .into_any_element(),
             data("queue-percent", format!("{percent}%")).into_any_element(),
         ],
