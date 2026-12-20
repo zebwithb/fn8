@@ -35,7 +35,7 @@ Assumptions (the owner did not decide these yet):
 
 | Area | Decision | Reason |
 |---|---|---|
-| Process model | Two programs. `fn8.exe` is the recorder and tray icon, with no webview. `fn8-ui.exe` is the Tauri UI. It starts on request and exits when the window closes. | A hidden WebView2 window keeps about 73 MB and keeps running scripts (tauri#16618). A closed UI costs nothing during play. Hindsight and Rewind use the same split. |
+| Process model | Two programs. `fn8.exe` is the recorder and tray icon, with no window library. `fn8-ui.exe` is the app with its window. It starts on request and exits when the window closes. | A closed app costs nothing during play. Hindsight and Rewind use the same split. The app was a Tauri window with a web page until WP-GP25; a hidden WebView2 window kept about 73 MB and kept running scripts (tauri#16618). |
 | Capture | Windows.Graphics.Capture (WGC) through the `windows` crate. Monitor capture by default. | ShadowPlay uses the same API since NVIDIA removed NVFBC. The `windows-capture` crate does not let fn8 select the GPU or read encoded packets. |
 | Color conversion | `ID3D11VideoProcessor`: one blit scales and converts BGRA to NV12. | The frame stays on the GPU. Backsight, Hindsight and Rewind all use it. |
 | Video encoder | FFmpeg 8 LGPL shared DLLs with D3D11 hardware frames, through the raw FFI of `rsmpeg`: `h264_nvenc` and `av1_nvenc` on NVIDIA, `h264_amf` and `av1_amf` on AMD (section 5.4). | No copy from the GPU texture. Full control of bitrate and keyframes. NVENC and AMF are legal in an LGPL build and need no extra download. Intel uses the same API later. |
@@ -45,7 +45,7 @@ Assumptions (the owner did not decide these yet):
 | Size fit | Encode the ring at the target bitrate. After the mux, measure the file. If it is too large, remove the oldest GOP and mux again. | The size limit becomes a check that can fail, not a hope. |
 | Hotkey | Raw Input with `RIDEV_INPUTSINK` on a message-only window. | Raw Input only listens. `RegisterHotKey` (used by the `global-hotkey` crate) takes F8 away from the game. |
 | Game detection | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` and the game index of `fn8-games`: the games of the launchers (read from local files and the registry), the game folders of the user, an index file, the allow list and the deny list, and a fullscreen test for unknown programs. | It reacts to events, so idle CPU is near zero. |
-| UI framework | Tauri 2 with Svelte 5, Vite and TypeScript. | The HTML `<video>` element plays H.264 and AV1 with hardware decode. egui has no maintained video widget. |
+| UI framework | GPUI 0.3.0, the Rust UI framework of the Zed editor: Win32 windows, Direct3D 11, DirectWrite text, no web view (`docs/workplan/GPUI.md`). The clip player decodes on the CPU with FFmpeg (`fn8-player`). | The owner: "need to swarm a refactor to get rid of html to zed's rust ui framework which is fully in rust". 1 process instead of 8, and an idle window draws no frame. Until WP-GP25 the app was Tauri 2 with Svelte 5. |
 | Save confirmation | A short sound and a tray icon flash. | Windows Do Not Disturb moves toasts to the notification center during games. |
 | Discord share | Copy the clip file to the clipboard (`CF_HDROP`). Drag a clip out of the library. | The user pastes into Discord with Ctrl+V. One manual paste test is still necessary. |
 
@@ -124,9 +124,11 @@ fn8/
     fn8-audio/            WASAPI process loopback, microphone mix (Windows)
     fn8-input/            Raw Input hotkey, game detection (Windows)
     fn8-shell/            tray, sounds, clipboard, autostart (Windows)
-    fn8/                  binary fn8.exe: recorder and tray, no Tauri (wave 2)
-    fn8-ui/               binary fn8-ui.exe: Tauri 2 app (Rust side)
-  ui/                     Svelte 5 + Vite + TypeScript frontend for fn8-ui
+    fn8/                  binary fn8.exe: recorder and tray, no window library (wave 2)
+    fn8-ui/               the backend of the app: library, export queue, config, logs, PC check
+    fn8-view/             the rules of the screens with no window
+    fn8-player/           the clip player: FFmpeg CPU decode into a GPUI image
+    fn8-app/              binary fn8-ui.exe: the GPUI window (theme, kit, shell, screens)
   design/                 UI/UX design: tokens, screen mockups, icons, sounds
   scripts/
     dev-setup.ps1         downloads the pinned FFmpeg LGPL build and libclang, links them into .dev
@@ -149,7 +151,7 @@ One crate for each work package keeps the file owners apart, so parallel agents 
 | Clip index | `rusqlite` (feature `bundled`) | 0.43.0 | MIT |
 | Config file | `toml_edit` | 0.25.21 | MIT OR Apache-2.0 |
 | Named pipe | `interprocess` | 2.4.11 | 0BSD OR Apache-2.0 |
-| UI | `tauri` (drag-out of a clip uses the Windows shell `SHDoDragDrop`, copy only) | 2.13.0 | Apache-2.0 OR MIT |
+| UI | `gpui`, `gpui_platform` (exact pin; drag-out of a clip uses the Windows shell `SHDoDragDrop`, copy only) | 0.3.0 | Apache-2.0 |
 | Logs and errors | `tracing`, `tracing-appender`, `anyhow`, `thiserror` | 0.1.44, 0.2.5, 1.0.105, 2.0.21 | MIT or dual |
 
 Run `cargo tree -d` in M0. If two `windows` versions appear in the recorder, align them before M1.
@@ -161,11 +163,11 @@ Run `cargo tree -d` in M0. If two `windows` versions appear in the recorder, ali
 - `rsmpeg` generates bindings with bindgen, so the build needs libclang. `scripts/dev-setup.ps1` gets it without a system install. See [dev-setup.md](dev-setup.md).
 - Do not use a GPL build. fn8 does not need x264.
 
-### 4.4 Frontend and toolchain
+### 4.4 Toolchain
 
-- Svelte 5.60, Vite 8.4, Tauri CLI 2.13. Use Bun as the package manager.
-- Rust stable with the MSVC toolchain and the Windows 11 SDK.
-- Clip files play in the UI through the Tauri asset protocol. Its scope is the clip folder only.
+- Rust stable with the MSVC toolchain and the Windows 11 SDK. A release build of GPUI compiles its shaders with `fxc.exe` of the SDK.
+- No web page, no JavaScript toolchain: each program of fn8 is Rust.
+- Clip files play in the app through `fn8-player`, which reads only the clip that the editor opens.
 
 ## 5. Backend
 
@@ -187,7 +189,7 @@ flowchart TB
   end
   SAVE --> FILES[("Videos/fn8/*.mp4")]
   SAVE --> CB["Clipboard CF_HDROP<br/>Ctrl+V in Discord"]
-  subgraph UI["fn8-ui.exe: Tauri, only while open"]
+  subgraph UI["fn8-ui.exe: GPUI window, only while open"]
     direction LR
     LIB["Library"] --- TRIM["Trim / Fit 20 or 50 MB"] --- SET["Settings"]
   end
@@ -395,7 +397,7 @@ Each check fails when its limit is exceeded.
 | Clip size | At or below the limit for each preset in section 5.6 | Integration test with a random-noise video source (worst case for the encoder) |
 | Recorder CPU while buffering | 1% of total CPU or less | `perf-ab.ps1` logs the CPU of `fn8.exe` |
 | Recorder memory | 150 MB working set or less at 50 MB / 30 s | Same log |
-| UI cost during play | No `fn8-ui.exe` and no WebView2 process from fn8 | `perf-ab.ps1` reads the process list |
+| UI cost during play | No `fn8-ui.exe` from fn8 | `perf-ab.ps1` reads the process list |
 | Save time | File on disk 1 s or less after F8, at 50 MB / 30 s | Recorder log timestamps |
 | A/V sync | 1 frame or less | Test source that sends a white frame and a click at the same QPC time |
 

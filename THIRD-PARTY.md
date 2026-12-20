@@ -15,4 +15,6 @@
 
 The FFmpeg DLLs are unmodified and loaded at run time. You can replace them with your own build of the same version.
 
-Rust and JavaScript dependencies are listed in `Cargo.lock` and `ui/bun.lock`, under their own licenses: permissive ones (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0, CDLA-Permissive-2.0 and similar), and MPL-2.0 for `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors` (unmodified; source on crates.io).
+The window of the app `fn8-ui.exe` is [GPUI](https://github.com/zed-industries/gpui) (`gpui` and `gpui_platform` 0.3.0, Apache-2.0), the UI framework of the Zed editor. fn8 has no web view and no JavaScript.
+
+Rust dependencies are listed in `Cargo.lock`, under their own licenses. The 475 crates.io packages that the 3 programs link (the normal dependencies of `fn8`, `fn8-update` and `fn8-app` for Windows x64, read from `cargo metadata`) all have permissive licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, BSL-1.0, Unicode-3.0, CDLA-Permissive-2.0, 0BSD, CC0-1.0, MIT-0, Unlicense, BlueOak-1.0.0 and bzip2-1.0.6, alone, as a choice or together. None has a copyleft license.
