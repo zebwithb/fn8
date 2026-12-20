@@ -148,13 +148,29 @@ function Get-ReleaseRustFlags {
     $flags += '-Clink-arg=/PDBALTPATH:%_PDB%'
     return $flags
 }
+# The C code of the crate aws-lc-sys holds its own source path (`__FILE__`) in each program:
+# the compiler of Microsoft cuts the home folder of the user from it (/d1trimfile). The flag
+# goes only to that crate (AWS_LC_SYS_CFLAGS), after the flags that the variable has now. The
+# C build splits the variable at each space, so a home folder with a space gets no flag.
+function Get-AwsLcCFlags {
+    $home_ = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+    if ($home_ -match '\s') {
+        Write-Warning 'The home folder has a space: the programs keep the source paths of aws-lc-sys.'
+        return $env:AWS_LC_SYS_CFLAGS
+    }
+    return (@($env:AWS_LC_SYS_CFLAGS, "/d1trimfile:$home_\") | Where-Object { $_ }) -join ' '
+}
 if (-not $DryRun) {
     # The variables RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace the rustflags of the cargo
     # config: so the flags go into the variable that the build uses now, after its flags. With
     # no variable, they go in through --config, whose array joins the target rustflags of the
     # config files (the config has no build.rustflags, which target rustflags would replace).
     $releaseFlags = Get-ReleaseRustFlags
-    $saved = @{ RUSTFLAGS = $env:RUSTFLAGS; CARGO_ENCODED_RUSTFLAGS = $env:CARGO_ENCODED_RUSTFLAGS }
+    $saved = @{
+        RUSTFLAGS = $env:RUSTFLAGS; CARGO_ENCODED_RUSTFLAGS = $env:CARGO_ENCODED_RUSTFLAGS
+        AWS_LC_SYS_CFLAGS = $env:AWS_LC_SYS_CFLAGS
+    }
+    $env:AWS_LC_SYS_CFLAGS = Get-AwsLcCFlags
     $configArgs = @()
     if ($env:CARGO_ENCODED_RUSTFLAGS) {
         $env:CARGO_ENCODED_RUSTFLAGS = (@($env:CARGO_ENCODED_RUSTFLAGS) + $releaseFlags) -join [char]0x1f
@@ -177,6 +193,7 @@ if (-not $DryRun) {
     } finally {
         $env:RUSTFLAGS = $saved.RUSTFLAGS
         $env:CARGO_ENCODED_RUSTFLAGS = $saved.CARGO_ENCODED_RUSTFLAGS
+        $env:AWS_LC_SYS_CFLAGS = $saved.AWS_LC_SYS_CFLAGS
     }
 }
 if ($BuildOnly) {
