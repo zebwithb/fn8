@@ -1345,6 +1345,7 @@ fn the_key_map_has_each_key_of_the_svelte_map() {
         assert_eq!(key_vk(&format!("f{n}")), Some((0x6F + n, 0)), "F{n}");
     }
     assert_eq!(key_vk("f0"), None);
+    assert_eq!(key_vk("f25"), None);
     assert_eq!(key_vk("f65535"), None, "no overflow");
     for c in 'a'..='z' {
         assert_eq!(

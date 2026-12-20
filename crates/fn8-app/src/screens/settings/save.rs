@@ -371,7 +371,12 @@ pub fn start_key_test(
         recorder.update(cx, |r, cx| r.set_busy(true, cx));
     }
     let key = test_key(role);
-    let task = model.read(cx).call(cx, move |app| app.test_hotkey(key));
+    // The backend reads the key from the config file: the newest config is written first.
+    let flush = model.read(cx).config_flush();
+    let task = model.read(cx).call(cx, move |app| {
+        flush.flush(app);
+        app.test_hotkey(key)
+    });
     let model = model.clone();
     cx.spawn(async move |cx| {
         let result = task.await;

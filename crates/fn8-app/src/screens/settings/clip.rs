@@ -227,9 +227,13 @@ pub fn predict(
     cx: &mut App,
 ) -> Task<Option<ExportPrediction>> {
     cx.default_global::<Predictions>().0 += 1;
-    model
-        .read(cx)
-        .call(cx, move |app| app.predict_export(&request).ok())
+    // The backend reads the profile and the encode settings from the config file: the newest
+    // config of the window is written first, or a change of `Profile` predicts for the old one.
+    let flush = model.read(cx).config_flush();
+    model.read(cx).call(cx, move |app| {
+        flush.flush(app);
+        app.predict_export(&request).ok()
+    })
 }
 
 /// What a prediction depends on ([`Asked`]) for the config and the status of now.
