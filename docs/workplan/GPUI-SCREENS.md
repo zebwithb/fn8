@@ -65,3 +65,9 @@ The whole report in your LAST message (the integrator reads only that one), in t
 4. Each difference between the Svelte app and the spec that you saw, and each thing that GPUI 0.3.0 could not do.
 5. The pictures, as Markdown images with absolute paths.
 6. What only the owner can test in the real window.
+
+## 8. Notes from the last review of the base
+
+1. Pictures with color (section 5.8): a picture run records the picture areas only after `kit::record_picture_areas(cx)`, and it checks them with `kit::picture_areas` and `shot::area_failures`. The GPU test of `tests/kit_shared.rs` has no color and does not call them; `tests/gpu_shot.rs` and `GPUI-KIT.md` section 6 show the calls. A screen with a thumbnail, the video or the color wheel adds them in its own GPU test.
+2. Motion (section 5.6): the motion of the kit is `kit::motion_on` and the helpers that `GPUI-KIT.md` section 4 names; `kit/motion.rs` itself is not public.
+3. Where a brief names a section number of `GPUI-KIT.md` that does not exist, find the item by its name in that document: the document is the newer text.
