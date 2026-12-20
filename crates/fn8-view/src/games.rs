@@ -15,6 +15,11 @@ use fn8_ui::GameScan;
 /// The source label of a row that comes from `games.allow` or `games.deny`.
 pub const ADDED: &str = "Added";
 
+/// The compare form of a path of the game index (`fn8_games::paths::normalize`, re-exported
+/// for `fn8-app`, which does not depend on `fn8-games`): no case, `\` for `/`, no `\\?\`, no
+/// quotes, no repeated and no trailing separator; a drive root is `c:`.
+pub use fn8_games::paths::normalize;
+
 /// True if an entry of `games.allow` or `games.deny` fits the program at `program` (delegates to
 /// [`fn8_games::Entry`] and [`fn8_games::paths`]).
 pub fn entry_fits(entry: &str, program: &str) -> bool {
@@ -1151,5 +1156,24 @@ mod tests {
         assert_eq!(removed.overrides.len(), 1);
         assert!(removed.overrides.contains_key(r"D:\Games\Celeste"));
         assert_eq!(restore(&removed, &lists), cfg);
+    }
+
+    /// The tests of `fn8_games::paths::normalize`, copied for the re-export that `fn8-app`
+    /// uses for the missing folders of the index.
+    #[test]
+    fn normalize_ignores_case_slashes_prefix_and_trailing_separators() {
+        assert_eq!(
+            normalize("C:/Riot Games/VALORANT/live"),
+            r"c:\riot games\valorant\live"
+        );
+        assert_eq!(normalize(r"\\?\D:\Games\Celeste\"), r"d:\games\celeste");
+        assert_eq!(normalize(r"D:\\Games\\\Celeste"), r"d:\games\celeste");
+        assert_eq!(normalize("\"E:\\Games\""), r"e:\games");
+        assert_eq!(normalize(r"C:\"), "c:");
+        assert_eq!(
+            normalize(r"\\?\UNC\server\share\Games"),
+            r"\\server\share\games"
+        );
+        assert_eq!(normalize("  "), "");
     }
 }

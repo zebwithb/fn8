@@ -18,7 +18,8 @@
 //!
 //! WP-GP3, the library, the shell and Settings: `format`, `disk`, `thumbs`, `card_marks`,
 //! `card_preview`, `navigation`, `exports`, `update_check`, `logs`, `pc_check`, `motion`,
-//! `mic_level`, `games`, `buffer`, `highlights`.
+//! `mic_level`, `games`, `buffer`, `highlights`. WP-GP18: `clip` (the choices of Settings >
+//! Clip that Settings > Games shows too).
 //!
 //! WP-GP4, the editor and the subtitles: `edits`, `budget`, `audio`, `waveform`, `wheel`,
 //! `editor_keys`, `versions`, `speakers`, `subtitles`.
@@ -27,6 +28,7 @@
 pub mod buffer;
 pub mod card_marks;
 pub mod card_preview;
+pub mod clip;
 pub mod disk;
 pub mod exports;
 pub mod format;
