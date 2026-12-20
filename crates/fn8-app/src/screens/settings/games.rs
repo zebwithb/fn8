@@ -191,8 +191,8 @@ pub(super) type SwitchFocus = Rc<RefCell<HashMap<String, FocusHandle>>>;
 
 // CCR 1: a kit `Switch` has no `with_focus` (as `Button` has), so a list cannot move the focus
 // to the switch of another row and cannot make the list 1 Tab stop. Until the kit adds it,
-// this wrapper reads the focus handle that the switch keeps under its ID: it renders the
-// switch at the same place in the element tree, so `kit::use_focus` finds the same state.
+// this wrapper reads the focus handle that the switch keeps under its ID: it asks for it at the
+// same place in the element tree as the switch, so `kit::use_focus` finds the same state.
 /// A kit switch of a row of a list, whose focus handle the list keeps.
 #[derive(IntoElement)]
 pub(super) struct ListSwitch {
@@ -225,7 +225,11 @@ impl ListSwitch {
 
 impl RenderOnce for ListSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = kit::use_focus(&self.id, window, cx);
+        // A component renders inside the name of its type (`request_layout_component` of
+        // GPUI 0.3.0), so the switch reads its state 1 level deeper than this wrapper.
+        let focus = window.with_id(ElementId::from(std::any::type_name::<Switch>()), |window| {
+            kit::use_focus(&self.id, window, cx)
+        });
         self.handles
             .borrow_mut()
             .insert(self.key.clone(), focus.clone());
@@ -599,19 +603,25 @@ impl GamesSection {
         });
     }
 
-    /// Read the games again (`rescan`): after the write of each change of `games.folders`, so
-    /// the scan reads the new folders. A failed scan keeps the last one.
-    fn rescan(&mut self, cx: &mut Context<Self>) {
-        let task = self.model.update(cx, |model, cx| {
+    /// The scan of the games: the real scan after the newest config is on the disk (the scan
+    /// reads `games.folders` from the file), or the sample scan of a quiet model.
+    fn scan_task(&self, cx: &mut Context<Self>) -> Task<Result<GameScan, String>> {
+        self.model.update(cx, |model, cx| {
             let flush = model.config_flush();
+            // The tuple runs the write first, then the scan (1 statement for the gate).
             match model.real(RealCall::ScanGames, cx, move |app| {
-                flush.flush(app);
-                app.scan_games()
+                (flush.flush(app), app.scan_games()).1
             }) {
                 Some(task) => task,
                 None => model.scan_games(cx),
             }
-        });
+        })
+    }
+
+    /// Read the games again (`rescan`): when the section opens and after each change of
+    /// `games.folders`. A failed scan keeps the last one.
+    fn rescan(&mut self, cx: &mut Context<Self>) {
+        let task = self.scan_task(cx);
         cx.spawn(async move |this, cx| {
             let scan = task.await;
             this.update(cx, |this, cx| this.scanned(scan, cx)).ok();
@@ -778,7 +788,13 @@ impl GamesSection {
             return;
         }
         self.menu_loading = true;
-        let task = self.model.update(cx, |model, cx| model.game_programs(cx));
+        // The real programs with a window, or the sample programs of a quiet model.
+        let task = self.model.update(cx, |model, cx| {
+            match model.real(RealCall::GamePrograms, cx, |app| app.game_programs()) {
+                Some(task) => task,
+                None => model.game_programs(cx),
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let programs = task.await.unwrap_or_else(|error| {
                 tracing::warn!("the programs of Add game: {error}");
@@ -912,16 +928,7 @@ impl GamesSection {
             missing_folders: Vec::new(),
         });
         self.save(next, false, cx);
-        let task = self.model.update(cx, |model, cx| {
-            let flush = model.config_flush();
-            match model.real(RealCall::ScanGames, cx, move |app| {
-                flush.flush(app);
-                app.scan_games()
-            }) {
-                Some(task) => task,
-                None => model.scan_games(cx),
-            }
-        });
+        let task = self.scan_task(cx);
         cx.spawn(async move |this, cx| {
             let scan = task.await;
             this.update(cx, |this, cx| {
@@ -1183,8 +1190,9 @@ impl GamesSection {
                     .flatten()
                     .map(|item| item.run);
                 self.close_menu(true, window, cx);
+                // The action updates this section: it runs after this update.
                 if let Some(run) = run {
-                    run(window, cx);
+                    window.defer(cx, move |window, cx| run(window, cx));
                 }
                 return true;
             }
@@ -1575,7 +1583,6 @@ impl GamesSection {
         .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_row(
         &self,
         at: usize,

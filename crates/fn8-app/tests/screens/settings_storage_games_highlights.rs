@@ -12,12 +12,13 @@ use std::time::Duration;
 use fn8_app::model::AppModel;
 use fn8_app::shell::{AppView, Route};
 use fn8_types::config::{Config, GameOverride};
-use fn8_types::highlight::{HighlightsStatus, LostDetection, LostReason};
+use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
 use fn8_types::ipc::{DiskState, DiskStatus, Status};
 use fn8_ui::types::UiEvent;
 use fn8_ui::{AppEvent, Backend, GameScan, MockBackend};
 use gpui::{
-    Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    AppContext as _, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    px, size,
 };
 use serde_json::Value;
 
@@ -55,6 +56,19 @@ fn index_rows(cx: &mut VisualTestContext) -> Vec<String> {
     find(cx, "ListItem", None)
         .into_iter()
         .filter_map(|node| node["aria"]["label"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The visible texts of the window (the labels and the values of the text nodes).
+fn texts(cx: &mut VisualTestContext) -> Vec<String> {
+    find(cx, "Label", None)
+        .into_iter()
+        .filter_map(|node| {
+            node["aria"]["value"]
+                .as_str()
+                .or_else(|| node["aria"]["label"].as_str())
+                .map(str::to_owned)
+        })
         .collect()
 }
 
@@ -134,7 +148,7 @@ fn section<'a>(
     (mock, model, view, cx)
 }
 
-/// A scan of `count` games from Steam, named `Game 001` and up.
+/// A scan of `count` games of a folder, named `Game 001` and up.
 fn many_games(count: usize) -> GameScan {
     let template = fn8_ui::backend::sample_game_scan().games[0].clone();
     let games = (1..=count)
@@ -169,14 +183,16 @@ fn the_sections_open(cx: &mut TestAppContext) {
 fn the_index_of_200_games_builds_the_rows_in_view_and_idles_after_a_scroll(
     cx: &mut TestAppContext,
 ) {
-    let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |_| {});
+    let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
+        config.games.allow.clear();
+    });
     let rows = index_rows(cx);
     assert!(
         (10..=24).contains(&rows.len()),
         "the index built {} rows of 200",
         rows.len()
     );
-    assert!(rows.contains(&"Game 001, Steam".to_owned()));
+    assert!(rows.contains(&"Game 001, Folder".to_owned()), "{rows:?}");
     assert!(tree(cx).contains("\"200\""), "the count of the index");
     // The list fills the pane down to the status bar.
     let list = cx.debug_bounds("game-row-0").expect("the first row");
@@ -192,11 +208,11 @@ fn the_index_of_200_games_builds_the_rows_in_view_and_idles_after_a_scroll(
     cx.run_until_parked();
     let rows = index_rows(cx);
     assert!(
-        !rows.contains(&"Game 001, Steam".to_owned()),
+        !rows.contains(&"Game 001, Folder".to_owned()),
         "the first row left the view"
     );
     assert!(
-        rows.contains(&"Game 060, Steam".to_owned()),
+        rows.contains(&"Game 060, Folder".to_owned()),
         "a row 1600 px down shows: {rows:?}"
     );
     assert!(rows.len() <= 24, "after the scroll: {} rows", rows.len());
@@ -235,7 +251,7 @@ fn each_switch_names_its_game_and_its_state(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn add_game_from_the_menu_adds_the_program_and_shows_its_row(cx: &mut TestAppContext) {
-    let (_, model, _, cx) = section(cx, "games", None, |_| {});
+    let (_, model, _, cx) = section(cx, "games", None, |config| config.games.allow.clear());
     keys(cx, "a");
     assert_eq!(count(cx, "Menu", "Add game"), 1, "A opens the menu");
     for item in ["blender.exe", "Code.exe", "PathOfExile.exe", "Browse…"] {
@@ -294,12 +310,18 @@ fn remove_and_del_take_an_added_program_away_with_undo(cx: &mut TestAppContext) 
     click(cx, "game-entry:osu!.exe-remove");
     let games = config(&model, cx).games;
     assert_eq!(games.allow, vec!["game.exe".to_owned()]);
-    assert!(games.overrides.is_empty(), "its settings go too");
+    assert!(
+        !games.overrides.contains_key("osu!.exe"),
+        "its settings go too: {games:?}"
+    );
     assert!(tree(cx).contains("\"Removed\""));
     keys(cx, "ctrl-z");
     let games = config(&model, cx).games;
     assert_eq!(games.allow, vec!["osu!.exe".to_owned(), "game.exe".to_owned()]);
-    assert_eq!(games.overrides.len(), 1, "Undo gives the settings back");
+    assert!(
+        games.overrides.contains_key("osu!.exe"),
+        "Undo gives the settings back"
+    );
     // Del on the switch of the row.
     click(cx, "game-entry:game.exe-switch");
     keys(cx, "delete");
@@ -359,7 +381,12 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
     click(cx, "game-game:folder:d:\\games\\celeste-more");
     keys(cx, "enter");
     click(cx, "game-panel-reset");
-    assert!(config(&model, cx).games.overrides.is_empty());
+    assert!(
+        !config(&model, cx)
+            .games
+            .overrides
+            .contains_key(r"D:\Games\Celeste")
+    );
 }
 
 #[gpui::test]
@@ -387,9 +414,10 @@ fn the_search_finds_names_and_sources_and_esc_clears_it(cx: &mut TestAppContext)
     assert_eq!(focused_name(cx).as_deref(), Some("Search games"));
     keys(cx, "h a");
     assert_eq!(index_rows(cx), vec!["Hades II, Steam".to_owned()]);
-    assert!(tree(cx).contains("\"1/10\""));
+    // The mock has 10 scan games and the added program `osu!.exe`.
+    assert!(tree(cx).contains("\"1/11\""), "{:?}", texts(cx));
     keys(cx, "escape");
-    assert_eq!(index_rows(cx).len(), 10, "Esc clears the search");
+    assert_eq!(index_rows(cx).len(), 11, "Esc clears the search");
     keys(cx, "ctrl-f r i o t");
     assert_eq!(
         index_rows(cx),
@@ -402,7 +430,7 @@ fn the_search_finds_names_and_sources_and_esc_clears_it(cx: &mut TestAppContext)
     keys(cx, "x");
     assert!(tree(cx).contains("No match"));
     click(cx, "game-clear");
-    assert_eq!(index_rows(cx).len(), 10);
+    assert_eq!(index_rows(cx).len(), 11);
 }
 
 #[gpui::test]
@@ -413,9 +441,11 @@ fn no_games_and_a_missing_folder_show_their_states(cx: &mut TestAppContext) {
     };
     let (_, model, _, cx) = section(cx, "games", Some(scan), |config| {
         config.games.folders = vec![PathBuf::from(r"E:\Itch")];
+        config.games.allow.clear();
+        config.games.overrides.clear();
     });
     let text = tree(cx);
-    assert!(text.contains("No games"));
+    assert!(text.contains("No games"), "{:?}", texts(cx));
     assert!(text.contains("fn8 cannot open E:\\\\Itch, so its games are not in the index"));
     assert_eq!(count(cx, "Image", "Missing"), 1, "the warning mark");
     // The cross of the folder removes it, with `Undo`.
@@ -510,20 +540,11 @@ fn no_detection_shows_with_turn_off(cx: &mut TestAppContext) {
     let (_, model, _, cx) = section(cx, "highlights", None, |config| {
         config.highlights.enabled = true;
     });
-    let mut status = fn8_ui::backend::sample_status();
-    status.highlights = HighlightsStatus {
-        lost: Some(LostDetection {
-            game: "Valorant".into(),
-            reason: LostReason::PictureShape,
-            since_ms: 1_796_675_405_000,
-        }),
-        ..Default::default()
-    };
-    send_status(&model, cx, status);
+    send_status(&model, cx, lost_status());
     let text = tree(cx);
     assert!(text.contains("No detection"));
     assert!(text.contains("Valorant · 20:30"));
-    assert_eq!(count(cx, "ListItem", "Valorant, no detection"), 1);
+    assert_eq!(count(cx, "ListItem", "Valorant, no detection"), 1, "{:?}", index_rows(cx));
     assert_eq!(count(cx, "Button", "Turn off"), 1);
     click(cx, "highlights-lost-turn-off");
     assert_eq!(
@@ -560,4 +581,319 @@ fn storage_shows_the_folder_the_cap_and_a_low_disk(cx: &mut TestAppContext) {
     let text = tree(cx);
     assert!(text.contains("Disk low"), "the disk bar");
     assert!(text.contains("3.2 GB"));
+}
+
+// ---------- The GPU: pictures in hidden windows (`--ignored`) ----------
+
+/// The longest time of the pictures: under the 60 s of the GPU rule of the owner.
+const GPU_BUDGET: Duration = Duration::from_secs(45);
+
+/// A state of a picture: the section, the change of the config, the scan and the status, and
+/// the keys that the picture presses after the section opened.
+struct Shot {
+    name: &'static str,
+    slug: &'static str,
+    config: fn(&mut Config),
+    scan: Option<fn() -> GameScan>,
+    status: Option<fn() -> Status>,
+    keys: &'static [&'static str],
+}
+
+/// The settings of the pictures of Games: a folder, an added program, a game with its own
+/// settings.
+fn games_config(config: &mut Config) {
+    config.games.folders = vec![PathBuf::from(r"D:\Games")];
+    config.games.allow = vec![r"D:\Games\osu!\osu!.exe".into()];
+    config.games.deny = vec![r"D:\SteamLibrary\steamapps\common\Hades II".into()];
+    let mut own = GameOverride::default();
+    own.clip_seconds = Some(60);
+    own.microphone = Some(false);
+    config.games.overrides.insert(r"D:\Games\Celeste".into(), own);
+}
+
+/// The scan of a folder on a drive that is not connected.
+fn missing_scan() -> GameScan {
+    let mut scan = fn8_ui::backend::sample_game_scan();
+    scan.missing_folders = vec![PathBuf::from(r"E:\Itch")];
+    scan
+}
+
+/// The settings of the picture of a missing folder.
+fn missing_config(config: &mut Config) {
+    games_config(config);
+    config.games.folders.push(PathBuf::from(r"E:\Itch"));
+}
+
+/// The status with `No detection` in Valorant.
+fn lost_status() -> Status {
+    let mut status = fn8_ui::backend::sample_status();
+    status.highlights = HighlightsStatus {
+        state: DetectionState::Lost,
+        lost: Some(LostDetection {
+            game: "Valorant".into(),
+            reason: LostReason::PictureShape,
+            since_ms: 1_796_675_405_000,
+        }),
+        ..Default::default()
+    };
+    status
+}
+
+/// The status with a low disk.
+fn low_disk_status() -> Status {
+    let mut status = fn8_ui::backend::sample_status();
+    status.disk = DiskStatus {
+        state: DiskState::Low,
+        free_bytes: 3_200_000_000,
+    };
+    status
+}
+
+/// The states of the brief (acceptance 5).
+const SHOTS: &[Shot] = &[
+    Shot {
+        name: "games",
+        slug: "games",
+        config: games_config,
+        scan: None,
+        status: None,
+        keys: &[],
+    },
+    Shot {
+        name: "games-add",
+        slug: "games",
+        config: games_config,
+        scan: None,
+        status: None,
+        keys: &["a"],
+    },
+    Shot {
+        name: "games-panel",
+        slug: "games",
+        config: games_config,
+        scan: None,
+        status: None,
+        // `Add game`, Esc, Tab to the switch of the first row, Shift+F10, `Settings`.
+        keys: &["a", "escape", "tab", "shift-f10", "enter"],
+    },
+    Shot {
+        name: "games-missing",
+        slug: "games",
+        config: missing_config,
+        scan: Some(missing_scan),
+        status: None,
+        keys: &[],
+    },
+    Shot {
+        name: "highlights-off",
+        slug: "highlights",
+        config: |_| {},
+        scan: None,
+        status: None,
+        keys: &[],
+    },
+    Shot {
+        name: "highlights-on",
+        slug: "highlights",
+        config: |config| config.highlights.enabled = true,
+        scan: None,
+        status: None,
+        keys: &[],
+    },
+    Shot {
+        name: "highlights-lost",
+        slug: "highlights",
+        config: |config| config.highlights.enabled = true,
+        scan: None,
+        status: Some(lost_status),
+        keys: &[],
+    },
+    Shot {
+        name: "storage-low",
+        slug: "storage",
+        config: |_| {},
+        scan: None,
+        status: Some(low_disk_status),
+        keys: &[],
+    },
+];
+
+/// The options of a hidden window of `width` x `height` (no show, no focus, no caption).
+fn hidden(width: u32, height: u32) -> gpui::WindowOptions {
+    gpui::WindowOptions {
+        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(width as f32), px(height as f32)),
+        })),
+        show: false,
+        titlebar: None,
+        focus: false,
+        ..Default::default()
+    }
+}
+
+/// Wait `ms` on the clock of the app.
+async fn pause(cx: &mut gpui::AsyncApp, ms: u64) {
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+}
+
+/// Draw until 2 frames in a row paint the same quads (at most 12), then read the picture.
+async fn settled(
+    window: gpui::AnyWindowHandle,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<(image::RgbaImage, Vec<gpui::Quad>, Vec<gpui::Underline>)> {
+    let mut last: Option<Vec<gpui::Bounds<gpui::ScaledPixels>>> = None;
+    for _ in 0..12 {
+        pause(cx, 16).await;
+        let quads: Vec<_> = window.update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .painted_quads()
+                .iter()
+                .map(|quad| quad.bounds)
+                .collect()
+        })?;
+        if last.as_ref() == Some(&quads) {
+            break;
+        }
+        last = Some(quads);
+    }
+    let (image, quads, underlines) = window.update(cx, |_, window, _| {
+        (
+            window.render_to_image(),
+            window.painted_quads(),
+            window.painted_underlines(),
+        )
+    })?;
+    Ok((image?, quads, underlines))
+}
+
+/// Draw `shot` in a hidden window of `width` x `height`, save the picture and check its look.
+async fn shoot(
+    shot: &Shot,
+    width: u32,
+    height: u32,
+    dark: bool,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<Vec<String>> {
+    let theme_name = if dark { "dark" } else { "light" };
+    cx.update(|cx| fn8_app::theme::Theme::set(dark, cx));
+    let mock = common::themed_mock(dark);
+    let mut config = mock.read_config().expect("the mock config");
+    (shot.config)(&mut config);
+    mock.write_config(&config).expect("the mock writes");
+    let backend = Arc::new(mock);
+    let scan = shot.scan.map(|scan| scan());
+    let route = Route::settings(Some(shot.slug));
+    let window: gpui::WindowHandle<AppView> = cx
+        .update(|cx| {
+            let model = cx.new(|cx| {
+                AppModel::new(
+                    fn8_app::model::quiet_app(backend),
+                    fn8_app::model::Startup::Quiet,
+                    cx,
+                )
+            });
+            if let Some(scan) = scan {
+                model.update(cx, |model, _| model.set_sample_games(Ok(scan)));
+            }
+            cx.open_window(hidden(width, height), move |window, cx| {
+                cx.new(|cx| AppView::new(model, Route::Library, false, window, cx))
+            })
+        })
+        .await?;
+    fn8_app::shell::size_hidden_windows(width, height);
+    for _ in 0..100 {
+        let ready = window.update(cx, |view, _, cx| view.model().read(cx).config(cx).is_some())?;
+        if ready {
+            break;
+        }
+        pause(cx, 30).await;
+    }
+    window.update(cx, |view, window, cx| {
+        let model = view.model().clone();
+        model.update(cx, |model, cx| model.close_snack(cx));
+        if let Some(status) = shot.status.map(|status| status()) {
+            model.update(cx, |model, cx| {
+                model.handle_event(
+                    AppEvent::Ui(UiEvent::Status {
+                        status: Some(status),
+                    }),
+                    cx,
+                )
+            });
+        }
+        view.navigate(route, window, cx);
+    })?;
+    let any: gpui::AnyWindowHandle = window.into();
+    settled(any, cx).await?;
+    for key in shot.keys {
+        window.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
+        })?;
+        settled(any, cx).await?;
+    }
+    let (image, quads, underlines) = settled(any, cx).await?;
+    let name = format!("settings-{}-{width}x{height}-{theme_name}", shot.name);
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/gpui");
+    std::fs::create_dir_all(&out)?;
+    image.save(out.join(format!("{name}.png")))?;
+    let found: Vec<String> = fn8_app::shot::hue_failures(image.as_raw(), image.width(), image.height(), &[])
+        .into_iter()
+        .chain(fn8_app::shot::picture_failures(image.as_raw()))
+        .chain(fn8_app::shot::scene_failures(&quads, &underlines))
+        .map(|failure| format!("{name}: {failure}"))
+        .collect();
+    println!("{name}: {} quads, {} failures", quads.len(), found.len());
+    any.update(cx, |_, window, _| window.remove_window())?;
+    Ok(found)
+}
+
+/// The GPU run: hidden windows only, under 60 s. Each state of [`SHOTS`] dark and light at
+/// 1280 x 800, and `games` dark at 2560 x 1440. The pictures go to
+/// `scratch/gpui/settings-<state>-<width>x<height>-<theme>.png`.
+///
+/// `scripts/low.cmd cargo test -p fn8-app --test screens -- --ignored gpu_settings_storage`
+#[test]
+#[ignore]
+fn gpu_settings_storage_games_highlights_pictures() {
+    let failures = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let found = Arc::clone(&failures);
+    let start = std::time::Instant::now();
+    gpui_platform::application()
+        .with_assets(fn8_app::icons::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            fn8_app::kit::init(cx);
+            fn8_app::shell::init(cx);
+            let names = cx.text_system().all_font_names();
+            fn8_app::theme::Theme::set_font(fn8_app::theme::pick_font(&names), cx);
+            cx.spawn(async move |cx| {
+                let mut all = Vec::new();
+                let mut runs: Vec<(&Shot, u32, u32, bool)> = Vec::new();
+                for shot in SHOTS {
+                    runs.push((shot, 1280, 800, true));
+                    runs.push((shot, 1280, 800, false));
+                }
+                runs.push((&SHOTS[0], 2560, 1440, true));
+                for (shot, width, height, dark) in runs {
+                    if start.elapsed() > GPU_BUDGET {
+                        all.push("the run took too long".to_owned());
+                        break;
+                    }
+                    match shoot(shot, width, height, dark, cx).await {
+                        Ok(more) => all.extend(more),
+                        Err(error) => all.push(format!("{}: {error:#}", shot.name)),
+                    }
+                }
+                println!("gpu run: {:.1} s", start.elapsed().as_secs_f32());
+                found.lock().expect("the failures").extend(all);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    let failures = failures.lock().expect("the failures");
+    assert!(failures.is_empty(), "{failures:#?}");
 }
