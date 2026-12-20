@@ -2114,6 +2114,13 @@ fn unix_ms_now() -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
+/// The time now in ms since 1970 (UTC) and the offset of the local time from UTC in minutes:
+/// what a screen gives to `fn8_view::format` to show a time or a day. A screen may not name
+/// `fn8_ui::pc_facts`.
+pub fn local_now() -> (i64, i32) {
+    (unix_ms_now(), local_offset_min())
+}
+
 /// The marks of the window that outlive the app ([`AppModel::first_time`]).
 #[derive(Debug, Default)]
 pub struct UiMarks {
@@ -2217,8 +2224,9 @@ fn update_step(checker: &mut UpdateChecker, now_ms: u64) -> (Option<CheckTrigger
     (trigger, wait)
 }
 
-/// The offset of the local time from UTC in minutes, for the time of a clip name.
-fn local_offset_min() -> i32 {
+/// The offset of the local time from UTC in minutes: for the time of a clip name, and for a
+/// screen that shows the local time of a stored time ([`local_now`] gives it with the time now).
+pub fn local_offset_min() -> i32 {
     fn8_ui::pc_facts::now_and_offset().1
 }
 
