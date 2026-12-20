@@ -3267,3 +3267,300 @@ mod kit_round {
         assert_eq!(meter["aria"]["max_numeric_value"].as_f64(), Some(100.0));
     }
 }
+
+// ---------- WP-GP26: the key recorder stores the key that is down ----------
+
+mod key_recorder_keys {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use fn8_app::kit::key_recorder::{KeyRecorder, KeyRecorderEvent, KeyState, POLL};
+    use fn8_types::config::{
+        KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, VK_XBUTTON1, VK_XBUTTON2,
+    };
+    use gpui::{
+        Entity, Modifiers, MouseButton, MouseDownEvent, NavigationDirection, TestAppContext,
+        VisualTestContext, point, px,
+    };
+
+    use super::common::{init, keys};
+    use super::frames_asked;
+
+    const VK_SHIFT: u16 = 0x10;
+    const VK_CONTROL: u16 = 0x11;
+    const VK_CANCEL: u16 = 0x03;
+    const VK_PAUSE: u16 = 0x13;
+    const VK_SNAPSHOT: u16 = 0x2C;
+    const VK_SCROLL: u16 = 0x91;
+    const VK_NUMPAD5: u16 = 0x65;
+    const VK_MULTIPLY: u16 = 0x6A;
+    const VK_OEM_MINUS: u16 = 0xBD;
+
+    /// The physical keys that the test holds down, and the count of reads of the key state.
+    #[derive(Clone, Default)]
+    struct Keyboard {
+        down: Rc<RefCell<Vec<u16>>>,
+        reads: Rc<Cell<usize>>,
+    }
+
+    impl Keyboard {
+        fn hold(&self, keys: &[u16]) {
+            *self.down.borrow_mut() = keys.to_vec();
+        }
+    }
+
+    /// A recorder of F8 in an active window, with the keyboard of the test as its key state.
+    struct Rig<'a> {
+        keyboard: Keyboard,
+        recorder: Entity<KeyRecorder>,
+        events: Rc<RefCell<Vec<KeyRecorderEvent>>>,
+        cx: &'a mut VisualTestContext,
+    }
+
+    fn rig(cx: &mut TestAppContext) -> Rig<'_> {
+        init(cx);
+        let keyboard = Keyboard::default();
+        let (down, reads) = (Rc::clone(&keyboard.down), Rc::clone(&keyboard.reads));
+        cx.update(|cx| {
+            cx.set_global(KeyState(Rc::new(move |vk| {
+                reads.set(reads.get() + 1);
+                down.borrow().contains(&vk)
+            })));
+        });
+        let (recorder, cx) = cx.add_window_view(|window, cx| {
+            KeyRecorder::new("key", None, KeyChord::new(0x77, 0), window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&events);
+        cx.update(|_, cx| {
+            cx.subscribe(&recorder, move |_, event, _| sink.borrow_mut().push(*event))
+                .detach();
+        });
+        cx.run_until_parked();
+        Rig {
+            keyboard,
+            recorder,
+            events,
+            cx,
+        }
+    }
+
+    impl Rig<'_> {
+        fn listen(&mut self, on: bool) {
+            let recorder = self.recorder.clone();
+            self.cx
+                .update(|window, cx| recorder.update(cx, |r, cx| r.listen(on, window, cx)));
+            self.cx.run_until_parked();
+        }
+
+        fn listening(&mut self) -> bool {
+            self.recorder.read_with(self.cx, |r, _| r.is_listening())
+        }
+
+        /// The key that the recorder stores when the physical keys `held` are down and GPUI
+        /// gives the keystroke `key`; `None` when it keeps listening.
+        fn press(&mut self, held: &[u16], key: &str) -> Option<KeyChord> {
+            self.events.borrow_mut().clear();
+            self.listen(true);
+            self.keyboard.hold(held);
+            keys(self.cx, key);
+            self.keyboard.hold(&[]);
+            let picked = self.picked();
+            self.listen(false);
+            picked
+        }
+
+        fn picked(&self) -> Option<KeyChord> {
+            self.events.borrow().iter().find_map(|event| match event {
+                KeyRecorderEvent::Picked(chord) => Some(*chord),
+                _ => None,
+            })
+        }
+
+        /// Let the timer of the recorder run for `ms`.
+        fn wait(&mut self, ms: u64) {
+            self.cx.executor().advance_clock(Duration::from_millis(ms));
+            self.cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn numpad_keys_are_ignored_as_in_svelte(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        assert_eq!(
+            rig.press(&[VK_NUMPAD5], "5"),
+            None,
+            "GPUI names Numpad 5 `5`"
+        );
+        assert_eq!(
+            rig.press(&[VK_MULTIPLY], "*"),
+            None,
+            "Numpad * is not Shift+8"
+        );
+        assert_eq!(rig.press(&[0x35], "5"), Some(KeyChord::new(0x35, 0)));
+    }
+
+    #[gpui::test]
+    fn a_german_layout_stores_the_digit_that_is_down(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        for (digit, name) in [(0x36, "&"), (0x38, "("), (0x39, ")")] {
+            assert_eq!(
+                rig.press(&[digit, VK_SHIFT], name),
+                Some(KeyChord::new(digit, MOD_SHIFT)),
+                "Shift+{} gives `{name}`",
+                digit - 0x30
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_french_layout_stores_the_digit_1_for_its_plain_ampersand(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        assert_eq!(rig.press(&[0x31], "&"), Some(KeyChord::new(0x31, 0)));
+    }
+
+    #[gpui::test]
+    fn a_layout_with_no_latin_letters_stores_the_letter_key(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        assert_eq!(rig.press(&[0x41], "ф"), Some(KeyChord::new(0x41, 0)));
+        assert_eq!(rig.press(&[0x5A], "я"), Some(KeyChord::new(0x5A, 0)));
+    }
+
+    #[gpui::test]
+    fn each_key_of_a_us_layout_stores_the_key_of_before(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        for n in 1..=24u16 {
+            let vk = 0x6F + n;
+            assert_eq!(
+                rig.press(&[vk], &format!("f{n}")),
+                Some(KeyChord::new(vk, 0)),
+                "F{n}"
+            );
+        }
+        for vk in (0x41..=0x5Au16).chain(0x30..=0x39) {
+            let name = char::from(vk as u8).to_ascii_lowercase().to_string();
+            assert_eq!(
+                rig.press(&[vk], &name),
+                Some(KeyChord::new(vk, 0)),
+                "{name}"
+            );
+        }
+        // GPUI gives `!` with no Shift for Shift+1.
+        assert_eq!(
+            rig.press(&[0x31, VK_SHIFT], "!"),
+            Some(KeyChord::new(0x31, MOD_SHIFT))
+        );
+        assert_eq!(rig.press(&[0x2D], "insert"), Some(KeyChord::new(0x2D, 0)));
+        assert_eq!(rig.press(&[0x2E], "delete"), Some(KeyChord::new(0x2E, 0)));
+        assert_eq!(
+            rig.press(
+                &[0x77, VK_CONTROL, VK_SHIFT, 0x12, 0x5B],
+                "ctrl-alt-shift-win-f8"
+            ),
+            Some(KeyChord::new(
+                0x77,
+                MOD_CTRL | MOD_ALT | MOD_SHIFT | MOD_WIN
+            ))
+        );
+        assert_eq!(
+            rig.press(&[0x41, VK_SHIFT], "shift-a"),
+            Some(KeyChord::new(0x41, MOD_SHIFT)),
+            "Shift once"
+        );
+        // The mouse side buttons, with a modifier.
+        for (direction, vk) in [
+            (NavigationDirection::Back, VK_XBUTTON1),
+            (NavigationDirection::Forward, VK_XBUTTON2),
+        ] {
+            rig.events.borrow_mut().clear();
+            rig.listen(true);
+            rig.cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Navigate(direction),
+                position: point(px(4.0), px(4.0)),
+                modifiers: Modifiers::control(),
+                click_count: 1,
+                first_mouse: false,
+            });
+            rig.cx.run_until_parked();
+            assert_eq!(rig.picked(), Some(KeyChord::new(vk, MOD_CTRL)));
+        }
+    }
+
+    #[gpui::test]
+    fn a_held_key_does_not_take_the_place_of_the_pressed_key(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        // W held for the game, A pressed: A.
+        assert_eq!(rig.press(&[0x57, 0x41], "a"), Some(KeyChord::new(0x41, 0)));
+        // W held, an OEM key pressed: ignored, not W.
+        assert_eq!(rig.press(&[0x57, VK_OEM_MINUS], "-"), None);
+        // An OEM key alone: ignored.
+        assert_eq!(rig.press(&[VK_OEM_MINUS], "-"), None);
+        assert!(!rig.listening());
+    }
+
+    #[gpui::test]
+    fn print_screen_scroll_lock_and_pause_count_while_it_listens(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        for (held, stored) in [
+            (vec![VK_SNAPSHOT], KeyChord::new(VK_SNAPSHOT, 0)),
+            (
+                vec![VK_SCROLL, VK_SHIFT],
+                KeyChord::new(VK_SCROLL, MOD_SHIFT),
+            ),
+            (vec![VK_PAUSE], KeyChord::new(VK_PAUSE, 0)),
+            // Ctrl+Pause is VK_CANCEL: Svelte stores Pause with Ctrl.
+            (
+                vec![VK_CANCEL, VK_CONTROL],
+                KeyChord::new(VK_PAUSE, MOD_CTRL),
+            ),
+        ] {
+            rig.events.borrow_mut().clear();
+            rig.listen(true);
+            rig.keyboard.hold(&held);
+            rig.wait(POLL.as_millis() as u64 * 2);
+            rig.keyboard.hold(&[]);
+            assert_eq!(rig.picked(), Some(stored), "{held:?}");
+            assert!(!rig.listening(), "the key ends the listening");
+        }
+        // Not while the window is inactive: the next key after the window is back counts.
+        rig.events.borrow_mut().clear();
+        rig.listen(true);
+        rig.cx.deactivate_window();
+        rig.keyboard.hold(&[VK_SNAPSHOT]);
+        rig.wait(100);
+        assert_eq!(rig.picked(), None);
+        assert!(rig.listening());
+    }
+
+    #[gpui::test]
+    fn a_recorder_that_does_not_listen_reads_no_key_state_and_draws_no_frame(
+        cx: &mut TestAppContext,
+    ) {
+        let mut rig = rig(cx);
+        // Keys while it does not listen: no read.
+        rig.keyboard.hold(&[0x77]);
+        keys(rig.cx, "f8 a");
+        rig.keyboard.hold(&[]);
+        rig.wait(10_000);
+        assert_eq!(rig.keyboard.reads.get(), 0, "no read before the listening");
+        assert_eq!(frames_asked(rig.cx), 0, "idle: no frame in 10 s");
+        // While it listens, the timer reads PrintScreen, Scroll Lock and Pause and asks for
+        // no frame.
+        rig.listen(true);
+        rig.wait(1_000);
+        assert!(
+            rig.keyboard.reads.get() > 0,
+            "the timer reads while it listens"
+        );
+        assert_eq!(frames_asked(rig.cx), 0, "the timer asks for no frame");
+        // Esc ends it: no read and no frame after it.
+        keys(rig.cx, "escape");
+        assert!(!rig.listening());
+        rig.keyboard.reads.set(0);
+        rig.wait(10_000);
+        assert_eq!(rig.keyboard.reads.get(), 0, "no read after the listening");
+        assert_eq!(frames_asked(rig.cx), 0, "no frame after the listening");
+    }
+}
