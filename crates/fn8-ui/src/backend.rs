@@ -293,6 +293,16 @@ pub trait Backend: Send + Sync {
     /// 13.4 rule 10).
     fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError>;
 
+    /// The decoded mixed sound of the clip file `path` itself, for the player of a clip with
+    /// no tracks file: its default audio stream, in the form of [`Backend::decode_track`]
+    /// (`gain_db` 0: the file holds the saved mix). A clip with no audio stream is an error.
+    fn decode_mix(&self, path: &Path) -> Result<TrackAudio, BackendError> {
+        let _ = path;
+        Err(BackendError::InvalidInput(
+            "decode_mix is not supported by this backend".into(),
+        ))
+    }
+
     /// The config file, if the backend has one.
     fn config_path(&self) -> Option<PathBuf>;
 
@@ -1087,6 +1097,12 @@ impl Backend for MockBackend {
         let state = self.state.lock().expect("mock backend mutex poisoned");
         let clip = state.track(path, track)?;
         Ok(sample_track_audio(track, clip.duration_ms))
+    }
+
+    fn decode_mix(&self, path: &Path) -> Result<TrackAudio, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        let clip = state.clip(path)?;
+        Ok(sample_track_audio(TrackId::Game, clip.duration_ms))
     }
 
     fn config_path(&self) -> Option<PathBuf> {

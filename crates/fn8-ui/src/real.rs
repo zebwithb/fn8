@@ -974,6 +974,19 @@ impl Backend for RealBackend {
         })
     }
 
+    fn decode_mix(&self, path: &Path) -> Result<TrackAudio, BackendError> {
+        let library = self.library()?;
+        self.clip(&library, path)?;
+        let decoded = fn8_media::decode_mix(path)?;
+        Ok(TrackAudio {
+            sample_rate: decoded.sample_rate,
+            channels: decoded.channels,
+            start_ms: decoded.start.0 as f64 * 1000.0 / Ticks::PER_SECOND as f64,
+            gain_db: 0.0,
+            samples: decoded.samples,
+        })
+    }
+
     fn config_path(&self) -> Option<PathBuf> {
         Some(self.paths.config.clone())
     }
@@ -2032,6 +2045,53 @@ mod tests {
         let mic = backend.decode_track(&clip, TrackId::Mic).unwrap();
         assert!((game.gain_db - 8.0).abs() < 1e-9, "{}", game.gain_db);
         assert!((mic.gain_db - (-1.0)).abs() < 1e-9, "{}", mic.gain_db);
+    }
+
+    /// WP-GP24: a library clip with no tracks file plays the sound of the clip file itself,
+    /// at the rate of its audio stream and with no gain; a path outside the library is not
+    /// found.
+    #[test]
+    fn the_mixed_sound_of_a_clip_with_no_tracks_file_comes_from_the_clip() {
+        let fixture = Fixture::new();
+        let folder = fixture.paths.default_clip_folder.join("Synthetic");
+        fs::create_dir_all(&folder).unwrap();
+        let clip = folder.join("Synthetic 2.mp4");
+        let status = std::process::Command::new(dev_ffmpeg())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=64x36:r=30:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-ac",
+                "2",
+            ])
+            .arg(&clip)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let backend = fixture.backend();
+        let card = scanned(&backend, &clip);
+        assert!(card.tracks.is_empty());
+        let sound = backend.decode_mix(&clip).unwrap();
+        assert_eq!((sound.sample_rate, sound.channels), (48_000, 2));
+        assert_eq!((sound.start_ms, sound.gain_db), (0.0, 0.0));
+        assert!((sound.samples.len() / 2).abs_diff(96_000) <= 1_600);
+        assert!(matches!(
+            backend.decode_mix(&folder.join("Synthetic 3.mp4")),
+            Err(BackendError::NotFound(_))
+        ));
     }
 
     #[test]

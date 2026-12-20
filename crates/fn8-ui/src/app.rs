@@ -732,6 +732,12 @@ impl AppState {
         text(self.backend.decode_track(path, track))
     }
 
+    /// The decoded mixed sound of the clip file itself, for the player of a clip with no
+    /// tracks file ([`crate::Backend::decode_mix`]).
+    pub fn decode_mix(&self, path: &Path) -> AppResult<TrackAudio> {
+        text(self.backend.decode_mix(path))
+    }
+
     /// The newest version that is newer than the installed one, or `None`: a complete package
     /// in the local update or download folder, and when the check goes online
     /// ([`crate::system::online_check`]) the newest signed release on GitHub. The window asks

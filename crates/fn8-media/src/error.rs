@@ -62,6 +62,13 @@ pub enum MediaError {
         /// The track that was asked for.
         track: TrackId,
     },
+
+    /// A clip file has no audio stream.
+    #[error("{} has no audio stream", path.display())]
+    NoAudio {
+        /// The clip file.
+        path: PathBuf,
+    },
 }
 
 /// Converts a negative FFmpeg `AVERROR` return code into a [`MediaError::Ffmpeg`].
