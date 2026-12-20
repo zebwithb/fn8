@@ -2698,8 +2698,22 @@ fn the_menu_of_a_lane_opens_also_when_the_menu_of_another_speaker_is_open(cx: &m
         common::count_nodes(app.cx, "Menu", Some("Speaker 2: Speaker 2")),
         1
     );
-    // A right click on the lane of speaker 3 (the call of the timeline).
-    app.cx.update(|_, cx| open_speaker_menu(&state, 3, cx));
+    // A right click on the lane of speaker 3: the press outside closes the menu, and the lane
+    // opens it again for its speaker (`SubtitlesPanel.svelte` line 471).
+    let at = common::center(app.cx, "line-bar-2");
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
     settle(app.cx);
     assert_eq!(
         common::count_nodes(app.cx, "Menu", Some("Speaker 3: Speaker 3")),
@@ -2707,9 +2721,14 @@ fn the_menu_of_a_lane_opens_also_when_the_menu_of_another_speaker_is_open(cx: &m
         "the menu of speaker 3"
     );
     assert_eq!(state.read_with(app.cx, |s, _| s.chosen_speaker()), Some(3));
-    // Again for the same speaker: the menu stays open.
-    app.cx.update(|_, cx| open_speaker_menu(&state, 3, cx));
+    // The call for the timeline (`speakers::open_speaker_menu`): the menu of speaker 1.
+    app.cx.update(|_, cx| open_speaker_menu(&state, 1, cx));
     settle(app.cx);
+    assert_eq!(
+        common::count_nodes(app.cx, "Menu", Some("Speaker 1: You")),
+        1,
+        "the menu of speaker 1"
+    );
     assert_eq!(common::count_nodes(app.cx, "Menu", None), 1);
     common::keys(app.cx, "escape");
     assert_eq!(common::count_nodes(app.cx, "Menu", None), 0);
