@@ -846,7 +846,8 @@ async fn shoot(
     let any: gpui::AnyWindowHandle = window.into();
     settled(any, cx).await?;
     for key in shot.keys {
-        window.update(cx, |_, window, cx| {
+        // The untyped handle: a key handler may update the root view.
+        any.update(cx, |_, window, cx| {
             window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
         })?;
         settled(any, cx).await?;
