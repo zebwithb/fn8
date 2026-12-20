@@ -469,6 +469,22 @@ struct MockState {
     model: ModelState,
     /// The state of the mock voice model.
     voice_model: ModelState,
+    /// The answer of the next key tests ([`MockBackend::set_key_test`]).
+    key_test: MockKeyTest,
+}
+
+/// The answer of a key test of the mock ([`MockBackend::set_key_test`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MockKeyTest {
+    /// The recorder heard the key (the default).
+    #[default]
+    Pressed,
+    /// The test ended with no press of the key (`No key`, `Missed`).
+    NotPressed,
+    /// The test failed: another program holds the key (an error of the test).
+    Held,
+    /// The test failed: the recorder does not run (`Not running`).
+    NotRunning,
 }
 
 /// In-memory [`Backend`] with sample clips for Wave 1 development and tests.
@@ -506,6 +522,7 @@ impl MockBackend {
             auto_subtitles: Vec::new(),
             model: MOCK_MODEL_READY,
             voice_model: MOCK_VOICE_MODEL_READY,
+            key_test: MockKeyTest::Pressed,
         };
         Self {
             state: Mutex::new(state),
@@ -528,6 +545,65 @@ impl MockBackend {
             .lock()
             .expect("mock backend mutex poisoned")
             .voice_model = model;
+    }
+
+    /// Set the answer of the next key tests ([`Backend::test_hotkey`]): the key was heard,
+    /// not heard, or the test failed. A test that must stay open (`Waiting`) holds the key
+    /// tests of its quiet model (`AppModel::hold_key_tests` of `fn8-app`): a mock call that
+    /// waits would block the 1 thread of the test platform of GPUI.
+    pub fn set_key_test(&self, answer: MockKeyTest) {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .key_test = answer;
+    }
+
+    /// Add `count` clips of the list `Highlights` of `bytes` each (Overwatch 2, a day apart,
+    /// the oldest first), so the list can be over its cap (`Clips expire`, spec 20.4 rule 5).
+    /// Returns their paths, the oldest first.
+    pub fn add_listed_clips(&self, count: usize, bytes: u64) -> Vec<PathBuf> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let folder = state.clip_folder.join(fn8_library::HIGHLIGHTS_FOLDER);
+        let mut paths = Vec::with_capacity(count);
+        for n in 0..count {
+            let day = n % 28 + 1;
+            let path = folder.join(format!(
+                "Overwatch 2 2026-11-{day:02} 21-00-{:02}.mp4",
+                n / 28
+            ));
+            if state.clips.iter().all(|clip| clip.path != path) {
+                state.clips.push(ClipMeta {
+                    path: path.clone(),
+                    game: "Overwatch 2".into(),
+                    created_unix_ms: 1_793_826_000_000 + n as i64 * 86_400_000,
+                    duration_ms: 30_000,
+                    bytes,
+                    limit_bytes: Some(DISCORD_FREE_LIMIT_BYTES),
+                    width: 1600,
+                    height: 900,
+                    fps: 60,
+                    favorite: false,
+                    title: None,
+                    tracks: Vec::new(),
+                });
+                state.highlights.insert(
+                    path.clone(),
+                    ClipHighlight {
+                        label: Some(fn8_types::highlight::HighlightLabel::Kills { count: 2 }),
+                        marks: Vec::new(),
+                        listed: true,
+                        kept: false,
+                    },
+                );
+            }
+            paths.push(path);
+        }
+        paths
+    }
+
+    /// Give the voices of the mock the sample voices of the demo ([`add_sample_voices`]).
+    pub fn add_sample_voices(&self) -> std::io::Result<()> {
+        add_sample_voices(&self.voices)
     }
 
     /// Create a [`MockBackend`] backed by a real config file on disk (typically in a temp dir).
@@ -656,9 +732,22 @@ impl Backend for MockBackend {
         Ok(())
     }
 
+    /// The answer of [`MockBackend::set_key_test`]: the key was heard by default.
     fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError> {
         let chord = key_to_test(&self.read_config()?, key)?;
-        Ok(HotkeyTestResult::new(chord, true))
+        let answer = self
+            .state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .key_test;
+        match answer {
+            MockKeyTest::Pressed => Ok(HotkeyTestResult::new(chord, true)),
+            MockKeyTest::NotPressed => Ok(HotkeyTestResult::new(chord, false)),
+            MockKeyTest::Held => Err(BackendError::Io(std::io::Error::other(
+                "another program holds the key",
+            ))),
+            MockKeyTest::NotRunning => Err(BackendError::RecorderNotRunning),
+        }
     }
 
     fn is_first_run(&self) -> Result<bool, BackendError> {
@@ -848,26 +937,52 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    /// The clips of the list `Highlights` ([`MockBackend::add_listed_clip`]); none by default.
+    /// The clips of the list `Highlights` ([`MockBackend::add_listed_clip`],
+    /// [`MockBackend::add_listed_clips`]); none by default. The clips over the cap and the
+    /// clips of `Expires next` follow the rule of the library (`expiring_highlights`): the
+    /// oldest first, until the list has the room.
     fn highlights_usage(&self) -> Result<HighlightsUsage, BackendError> {
         let config = self.read_config()?;
         let state = self.state.lock().expect("mock backend mutex poisoned");
         let root = config
             .storage
             .folder
+            .clone()
             .unwrap_or_else(|| state.clip_folder.clone());
-        let listed: Vec<&ClipMeta> = state
+        let mut listed: Vec<&ClipMeta> = state
             .clips
             .iter()
             .filter(|clip| state.highlights.get(&clip.path).is_some_and(|h| h.listed))
             .collect();
+        listed.sort_by_key(|clip| clip.created_unix_ms);
+        let used_bytes: u64 = listed.iter().map(|clip| clip.bytes).sum();
+        let cap_bytes = config.highlights.cap();
+        // The clips that the cap takes when `room` more arrive, the oldest first.
+        let taken = |room: u64| -> Vec<&ClipMeta> {
+            let need = used_bytes.saturating_add(room).saturating_sub(cap_bytes);
+            let mut freed = 0u64;
+            listed
+                .iter()
+                .take_while(|clip| {
+                    let more = freed < need;
+                    freed = freed.saturating_add(clip.bytes);
+                    more
+                })
+                .copied()
+                .collect()
+        };
+        let newest_bytes = listed.last().map_or(0, |clip| clip.bytes);
+        let over = taken(0);
         Ok(HighlightsUsage {
-            used_bytes: listed.iter().map(|clip| clip.bytes).sum(),
-            cap_bytes: config.highlights.cap(),
+            used_bytes,
+            cap_bytes,
             clip_count: listed.len(),
-            expiring: Vec::new(),
-            over_count: 0,
-            over_bytes: 0,
+            expiring: taken(crate::highlights::expires_room(&config, newest_bytes))
+                .iter()
+                .map(|clip| clip.path.clone())
+                .collect(),
+            over_count: over.len(),
+            over_bytes: over.iter().map(|clip| clip.bytes).sum(),
             folder: root.join(fn8_library::HIGHLIGHTS_FOLDER),
         })
     }
@@ -1711,6 +1826,75 @@ pub fn sample_log_folder() -> PathBuf {
     PathBuf::from(r"C:\Users\Sam\AppData\Local\fn8\logs")
 }
 
+/// Give `store` the sample voices of the demo (WP-GP11 request 5): the voice of the owner
+/// (`You`) and `Mira` in 3 clips, `Alex` in 1, each with a print of today, so Settings >
+/// Subtitles shows the clips and a day. A store with a voice keeps its voices.
+pub fn add_sample_voices(store: &VoiceStore) -> std::io::Result<()> {
+    use fn8_types::edit::{FoundSpeaker, Speaker, SubtitleStyle, Subtitles};
+    if !store.list().is_empty() {
+        return Ok(());
+    }
+    let mira = store.voice_for_name("Mira", "#C8C8C8")?;
+    let alex = store.voice_for_name("Alex", "#A0A0A0")?;
+    let clips = [
+        (
+            r"C:\Users\Sam\Videos\fn8\Valorant 2026-12-04 21-14-03.mp4",
+            vec![&mira],
+        ),
+        (
+            r"C:\Users\Sam\Videos\fn8\Valorant 2026-12-05 20-41-37.mp4",
+            vec![&mira],
+        ),
+        (
+            r"C:\Users\Sam\Videos\fn8\Overwatch 2 2026-12-06 22-02-15.mp4",
+            vec![&mira, &alex],
+        ),
+    ];
+    for (clip, friends) in clips {
+        let mut speakers = vec![Speaker {
+            found: vec![1],
+            ..Speaker::new(1, VoiceTrack::Mic)
+        }];
+        let mut found = vec![FoundSpeaker {
+            number: 1,
+            track: VoiceTrack::Mic,
+            speech_ms: 4_000,
+            print: vec![1.0, 0.0, 0.0],
+            voice: None,
+        }];
+        for (n, voice) in (2u8..).zip(friends) {
+            speakers.push(Speaker {
+                voice: Some(voice.clone()),
+                found: vec![n],
+                ..Speaker::new(n, VoiceTrack::Discord)
+            });
+            found.push(FoundSpeaker {
+                number: n,
+                track: VoiceTrack::Discord,
+                speech_ms: 4_000,
+                print: vec![0.0, 1.0, f32::from(n)],
+                voice: None,
+            });
+        }
+        let subtitles = Subtitles {
+            style: SubtitleStyle::default(),
+            lines: Vec::new(),
+            speakers,
+        };
+        let transcript = Transcript {
+            lines: Vec::new(),
+            tracks: vec![VoiceTrack::Mic, VoiceTrack::Discord],
+            split: Some(VoiceSplit {
+                voices_found: found.len() as u32 - 1,
+                speakers: found,
+                segments: Vec::new(),
+            }),
+        };
+        store.sync_clip(clip, Some(&subtitles), Some(&transcript), "You")?;
+    }
+    Ok(())
+}
+
 /// The games with a detector of the mock and of the mockups of `design/v2/spec.md` section
 /// 20: Valorant and Overwatch 2, each with each kind. The real list of this build is
 /// [`crate::highlights::detector_games`] (step 1: Valorant with kills and deaths).
@@ -2546,6 +2730,71 @@ mod tests {
         assert_eq!(backend.highlights_usage().unwrap().clip_count, 0);
         // A clip of the list Clips cannot be kept.
         assert!(backend.keep_clip(&kept.path).is_err());
+    }
+
+    #[test]
+    fn the_key_test_of_the_mock_gives_the_answer_that_a_test_set() {
+        let backend = MockBackend::new();
+        assert!(backend.test_hotkey(TestKey::Save).unwrap().pressed);
+        backend.set_key_test(MockKeyTest::NotPressed);
+        let missed = backend.test_hotkey(TestKey::Save).unwrap();
+        assert!(!missed.pressed);
+        assert_eq!(missed.key_name, "F8");
+        backend.set_key_test(MockKeyTest::Held);
+        let held = backend.test_hotkey(TestKey::Save).unwrap_err();
+        assert!(held.to_string().contains("another program"), "{held}");
+        backend.set_key_test(MockKeyTest::NotRunning);
+        assert!(matches!(
+            backend.test_hotkey(TestKey::Save),
+            Err(BackendError::RecorderNotRunning)
+        ));
+    }
+
+    #[test]
+    fn a_list_over_its_cap_has_its_oldest_clips_over_the_cap() {
+        let backend = MockBackend::new();
+        let mut config = backend.read_config().unwrap();
+        config.highlights.cap_bytes = 1_000_000_000;
+        backend.write_config(&config).unwrap();
+        let paths = backend.add_listed_clips(3, 400_000_000);
+        let usage = backend.highlights_usage().unwrap();
+        assert_eq!(usage.clip_count, 3);
+        assert_eq!(usage.used_bytes, 1_200_000_000);
+        // 200 MB over the cap: the oldest clip goes.
+        assert_eq!((usage.over_count, usage.over_bytes), (1, 400_000_000));
+        // `Expires next`: 5 clips of the limit more need room too, the oldest first.
+        assert_eq!(usage.expiring.first(), Some(&paths[0]));
+        // Under the cap: nothing over it.
+        config.highlights.cap_bytes = 2_000_000_000;
+        backend.write_config(&config).unwrap();
+        assert_eq!(backend.highlights_usage().unwrap().over_count, 0);
+    }
+
+    #[test]
+    fn the_sample_voices_have_clips_and_a_day() {
+        let backend = MockBackend::new();
+        assert!(
+            backend.voices().list().is_empty(),
+            "a new mock has no voice"
+        );
+        backend.add_sample_voices().unwrap();
+        let voices: Vec<(String, u32, bool)> = backend
+            .voices()
+            .list()
+            .iter()
+            .map(|v| (v.name.clone(), v.clips, v.last_unix_ms > 0))
+            .collect();
+        assert_eq!(
+            voices,
+            vec![
+                ("You".to_owned(), 3, true),
+                ("Alex".to_owned(), 1, true),
+                ("Mira".to_owned(), 3, true),
+            ]
+        );
+        // A store with voices keeps them.
+        backend.add_sample_voices().unwrap();
+        assert_eq!(backend.voices().list().len(), 3);
     }
 
     fn fs_write(path: &Path, text: &str) {
