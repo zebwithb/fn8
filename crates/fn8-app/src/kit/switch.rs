@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::motion::pill;
-use super::{Look, StyleExt as _, child_id, focus_ring, key, text, use_focus};
+use super::{Help, Look, StyleExt as _, child_id, focus_ring, key, text, use_focus};
 use crate::theme::{font, size, theme};
 
 /// A change callback.
@@ -152,6 +152,8 @@ pub struct Segment<T> {
     pub label: SharedString,
     /// Its tooltip.
     pub title: Option<SharedString>,
+    /// The sentence of a help glyph after the cell ([`Segment::help`]).
+    pub help: Option<SharedString>,
 }
 
 impl<T> Segment<T> {
@@ -161,12 +163,22 @@ impl<T> Segment<T> {
             value,
             label: label.into(),
             title: None,
+            help: None,
         }
     }
 
     /// The tooltip of the segment.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// A help glyph after the cell with the sentence `tip` (`Profile` of Settings > Clip,
+    /// `Settings.svelte` lines 691 to 710): the glyph is its own Tab stop, as each `Help` of
+    /// the Svelte control is a button. A control with a help glyph has a gap between its cells
+    /// (`.profile-options`: `--space-2`; `.profile-option`: `--space-1` to its glyph).
+    pub fn help(mut self, tip: impl Into<SharedString>) -> Self {
+        self.help = Some(tip.into());
         self
     }
 }
@@ -266,6 +278,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             cx,
         );
         let pill_element = pill.element.take();
+        let spaced = self.options.iter().any(|option| option.help.is_some());
         let segments: Vec<_> = self
             .options
             .into_iter()
@@ -280,7 +293,14 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                 let on_change = self.on_change.clone();
                 let arrows = on_change.clone();
                 let values = Rc::clone(&values);
-                div()
+                let help = option.help.clone().map(|tip| {
+                    Help::new(
+                        child_id(&self.id, format!("help-{index}")),
+                        option.label.clone(),
+                        tip,
+                    )
+                });
+                let cell = div()
                     .id(id.clone())
                     .debug_selector(|| id.to_string())
                     .role(Role::RadioButton)
@@ -297,7 +317,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     .items_center()
                     .h(px(size::CONTROL_HEIGHT))
                     .px(px(size::SPACE_3))
-                    .when(index > 0, |el| el.ml(px(-size::LINE)))
+                    .when(index > 0 && !spaced, |el| el.ml(px(-size::LINE)))
                     .border(px(size::LINE))
                     .map(|el| {
                         if self.disabled {
@@ -344,10 +364,21 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     })
                     .child(pill.measure(index))
                     .child(text(child_id(&id, "label"), option.label))
-                    .children(ring)
+                    .children(ring);
+                match help {
+                    Some(help) => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(size::SPACE_1))
+                        .child(cell)
+                        .child(help)
+                        .into_any_element(),
+                    None => cell.into_any_element(),
+                }
             })
             .collect();
         group
+            .when(spaced, |el| el.gap(px(size::SPACE_2)))
             .child(pill.measure_container())
             .children(pill_element)
             .children(segments)

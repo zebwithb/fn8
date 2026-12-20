@@ -17,8 +17,8 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString,
     StatefulInteractiveElement as _, Style, Styled as _, Subscription, TextRun, UTF16Selection,
     Window, actions, div, fill, point, prelude::FluentBuilder as _, px, relative, size as area,
@@ -86,6 +86,32 @@ actions!(
 const CONTEXT: &str = "TextInput";
 /// The most changes that Ctrl+Z can undo.
 const UNDO_DEPTH: usize = 100;
+/// The height of the title field (`.input--title`) and of a typed subtitle line
+/// (`.sub-edit`: a line of 18 px in a border of 1 px).
+const SMALL_HEIGHT: f32 = 20.0;
+/// The line of a typed subtitle line (`.sub-edit`).
+const LINE_EDIT_LINE: f32 = 18.0;
+/// The line height of a bare field as a part of its type size (`.video-text`: 1.2).
+const BARE_LINE: f32 = 1.2;
+
+/// The look of a text input ([`TextInput::set_look`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum InputLook {
+    /// `.input`: a box of 28 px with a border and the body type.
+    #[default]
+    Box,
+    /// `.input--title`: the rename of a clip title (`ClipCard.svelte` line 233,
+    /// `Editor.svelte` line 1650): the full width, 20 px high, the strong body type.
+    Title,
+    /// `.video-text input` (`Editor.svelte` line 1826, `ui/src/styles/app.css` line 225): no
+    /// box (no border, no fill, no padding, no focus ring), bold type of the size in px (a part
+    /// of the picture height), a line of 1.2 times the size, the text color of the parent, as
+    /// wide as its text.
+    Bare(f32),
+    /// `.sub-edit` (`SubtitlesPanel.svelte` line 592): a typed subtitle line in a dashed
+    /// border of the text color, the caption type on an 18 px line, 20 px high.
+    Line,
+}
 
 /// Bind the keys of the text input.
 pub(super) fn bind_keys(cx: &mut App) {
@@ -210,6 +236,8 @@ pub struct TextInput {
     max_chars: Option<usize>,
     /// The text sits at the right edge of the box ([`Self::set_align_end`]).
     align_end: bool,
+    /// The look of the field ([`Self::set_look`]).
+    look: InputLook,
     /// The loss of the focus sends [`TextInputEvent::Blurred`]; made in the first frame (it
     /// needs the window).
     blur: Option<Subscription>,
@@ -245,6 +273,7 @@ impl TextInput {
             filter: None,
             max_chars: None,
             align_end: false,
+            look: InputLook::Box,
             blur: None,
         }
     }
@@ -267,6 +296,20 @@ impl TextInput {
     /// selection, the scroll of a long text and a click land on the right character.
     pub fn set_align_end(&mut self, end: bool) {
         self.align_end = end;
+    }
+
+    /// The look of the field: the box of `.input` (the default), the title, a bare field over
+    /// the video, or a typed subtitle line ([`InputLook`]). The keys and the events stay.
+    pub fn set_look(&mut self, look: InputLook, cx: &mut Context<Self>) {
+        if self.look != look {
+            self.look = look;
+            cx.notify();
+        }
+    }
+
+    /// The look of the field.
+    pub fn look(&self) -> InputLook {
+        self.look
     }
 
     /// Select the whole text, as Ctrl+A does; for example right after the field shows.
@@ -930,6 +973,34 @@ impl gpui::Element for TextLine {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = window.line_height().into();
+        let input = self.input.read(cx);
+        if let InputLook::Bare(_) = input.look {
+            // As wide as the text (`field-sizing: content`), at least 1 character, and the
+            // caret after it.
+            let text = window.text_style();
+            let font_size = text.font_size.to_pixels(window.rem_size());
+            let shown = if input.content.is_empty() {
+                input.placeholder.clone()
+            } else {
+                input.content.clone()
+            };
+            let width = |line: SharedString, window: &mut Window| {
+                let run = TextRun {
+                    len: line.len(),
+                    font: text.font(),
+                    color: text.color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(line, font_size, &[run], None)
+                    .width
+            };
+            let one = width("0".into(), window);
+            style.size.width = (width(shown, window).max(one) + px(1.0)).into();
+        }
         (window.request_layout(style, [], cx), ())
     }
 
@@ -1048,12 +1119,18 @@ impl gpui::Element for TextLine {
             );
             (Some(quad), None)
         } else if focused {
+            // The caret has the text color; a bare field takes the color of its parent.
+            let caret_color: Hsla = if matches!(input.look, InputLook::Bare(_)) {
+                style.color
+            } else {
+                c.text.into()
+            };
             let caret = fill(
                 Bounds::new(
                     point(left + caret_x, bounds.top()),
                     area(px(1.0), bounds.size.height),
                 ),
-                c.text,
+                caret_color,
             );
             (None, Some(caret))
         } else {
@@ -1143,14 +1220,18 @@ impl Render for TextInput {
             }));
         }
         let focused = self.focus.is_focused(window);
-        let ring = focus_ring(&self.focus, size::LINE, Look::Rest, window, cx);
+        let bare = matches!(self.look, InputLook::Bare(_));
+        let ring = (!bare)
+            .then(|| focus_ring(&self.focus, size::LINE, Look::Rest, window, cx))
+            .flatten();
         let border = if self.disabled {
             c.stroke
-        } else if focused {
+        } else if focused || self.look == InputLook::Line {
             c.text
         } else {
             c.stroke_control
         };
+        let look = self.look;
         div()
             .id("text-input")
             .role(Role::TextInput)
@@ -1161,7 +1242,7 @@ impl Render for TextInput {
             .when(!self.disabled, |el| {
                 el.track_focus(&self.focus)
                     .cursor(CursorStyle::IBeam)
-                    .hover(|s| s.border_color(c.text))
+                    .when(!bare, |el| el.hover(|s| s.border_color(c.text)))
                     .on_action(cx.listener(Self::backspace))
                     .on_action(cx.listener(Self::delete))
                     .on_action(cx.listener(Self::backspace_word))
@@ -1193,23 +1274,56 @@ impl Render for TextInput {
             .relative()
             .flex()
             .items_center()
-            .h(px(size::CONTROL_HEIGHT))
-            .px(px(size::SPACE_2))
-            .border(px(size::LINE))
-            .border_color(border)
-            .bg(c.control)
-            .text_color(if self.disabled {
-                c.text_disabled
-            } else {
-                c.text
+            .map(|el| match look {
+                InputLook::Box => el
+                    .h(px(size::CONTROL_HEIGHT))
+                    .px(px(size::SPACE_2))
+                    .border(px(size::LINE))
+                    .border_color(border)
+                    .bg(c.control)
+                    .type_style(font::BODY),
+                InputLook::Title => el
+                    .w_full()
+                    .h(px(SMALL_HEIGHT))
+                    .px(px(size::SPACE_1))
+                    .border(px(size::LINE))
+                    .border_color(border)
+                    .bg(c.control)
+                    .type_style(font::BODY_STRONG),
+                InputLook::Line => el
+                    .h(px(SMALL_HEIGHT))
+                    .px(px(size::SPACE_1))
+                    .border(px(size::LINE))
+                    .border_dashed()
+                    .border_color(border)
+                    .bg(c.control)
+                    .type_style(font::CAPTION)
+                    .line_height(px(LINE_EDIT_LINE)),
+                // The size of a text over the video is a part of the picture height, not a
+                // step of the type scale.
+                InputLook::Bare(type_size) => el
+                    .text_size(px(type_size))
+                    .line_height(px(type_size * BARE_LINE))
+                    .font_weight(FontWeight::BOLD),
             })
-            .type_style(font::BODY)
+            .when(!bare || self.disabled, |el| {
+                el.text_color(if self.disabled {
+                    c.text_disabled
+                } else {
+                    c.text
+                })
+            })
             // The line is clipped to the box; the focus ring outside the box is not.
             .child(
                 div()
                     .flex()
-                    .flex_1()
-                    .min_w_0()
+                    .map(|el| {
+                        if bare {
+                            el.flex_none()
+                        } else {
+                            el.flex_1().min_w_0()
+                        }
+                    })
                     .overflow_hidden()
                     .child(TextLine { input: cx.entity() }),
             )

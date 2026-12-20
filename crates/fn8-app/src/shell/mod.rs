@@ -46,6 +46,14 @@
 //! Both run inside an update of the [`AppView`]: a read or an update of the app view there
 //! panics. Set the status data and the keys through the model, and defer a navigation
 //! (`cx.defer`).
+//!
+//! # Navigation from a screen
+//!
+//! [`AppView::navigate`] opens its route at the end of the current effect cycle
+//! (`Context::defer_in`). A handler of a screen (a key, a click) runs inside an update of the
+//! view of that screen, and the leave and the open of a route update that view again: so a
+//! screen calls `navigate` from its own handler, and the route changes when the handler
+//! returned.
 
 mod frame;
 pub mod queue;
@@ -56,18 +64,22 @@ pub use frame::{paint_hidden_windows, process_cpu_time, size_hidden_windows};
 pub use status_bar::{QueueView, StatusBar};
 pub use top_bar::{TopBar, modes};
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use fn8_types::ipc::Screen as IpcScreen;
 use fn8_ui::{AppEvent, AppState, CloseAction};
+use fn8_view::motion::MotionToken;
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, MouseButton, ParentElement as _,
-    Render, SharedString, Stateful, StyleRefinement, Styled as _, Subscription, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
+    AnimationExt as _, AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context,
+    Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyBinding, KeyContext, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    Stateful, StyleRefinement, Styled as _, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, canvas, div, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::IconName;
@@ -416,6 +428,13 @@ pub fn window_handle(window: &Window) -> isize {
     frame::handle(window)
 }
 
+/// A bar of the window: where a left press began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bar {
+    Top,
+    Status,
+}
+
 /// The root view of the window.
 pub struct AppView {
     model: Entity<AppModel>,
@@ -427,7 +446,22 @@ pub struct AppView {
     top_bar: Entity<TopBar>,
     status_bar: Entity<StatusBar>,
     snackbar: Entity<SnackbarView>,
-    queue: Option<AnyView>,
+    /// The queue popup: built at its first open, then kept ([`queue::QueuePopup`]).
+    queue: Option<Entity<queue::QueuePopup>>,
+    /// The queue was open in the last state of the popups that the shell followed.
+    queue_open: bool,
+    /// The Queue button of the status bar had the focus when the queue opened.
+    queue_by_button: bool,
+    /// The focus handle of the Queue button of the status bar.
+    queue_button: FocusHandle,
+    /// The count of the opens and the closes of the queue: the key of its shutter.
+    queue_changes: u64,
+    /// The height of the queue popup in the last frame that drew it, for its shutter.
+    queue_height: Rc<Cell<Pixels>>,
+    /// The close motion of the queue runs: the popup stays drawn until the task ends.
+    queue_leaving: Option<Task<()>>,
+    /// The bar where the current left press began.
+    bar_press: Option<Bar>,
     frames: u64,
     /// The theme of the frame of the window (square corners, caption color, icons) that the
     /// shell applied last, and the count of the times that it applied a frame.
@@ -446,11 +480,18 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Self {
         let this = cx.entity().downgrade();
+        let queue_button = cx.focus_handle();
         let top_bar = cx.new(|cx| TopBar::new(model.clone(), this.clone(), demo, cx));
-        let status_bar = cx.new(|cx| StatusBar::new(model.clone(), cx));
+        let status_bar = cx.new(|cx| StatusBar::new(model.clone(), queue_button.clone(), cx));
         let snackbar = cx.new(|cx| SnackbarView::new(model.clone(), window, cx));
         let subscriptions = vec![
-            AppModel::observe(&model, PartKind::Popups, cx, |_, cx| cx.notify()),
+            AppModel::observe_in(
+                &model,
+                PartKind::Popups,
+                window,
+                cx,
+                |this: &mut Self, window, cx| this.follow_popups(window, cx),
+            ),
             AppModel::observe(&model, PartKind::Screens, cx, |this: &mut Self, cx| {
                 this.follow_screen_data(cx);
             }),
@@ -511,6 +552,13 @@ impl AppView {
             status_bar,
             snackbar,
             queue: None,
+            queue_open: false,
+            queue_by_button: false,
+            queue_button,
+            queue_changes: 0,
+            queue_height: Rc::new(Cell::new(px(0.0))),
+            queue_leaving: None,
+            bar_press: None,
             frames: 0,
             frame_dark: None,
             frame_applies: 0,
@@ -559,9 +607,14 @@ impl AppView {
         (self.frame_dark, self.frame_applies)
     }
 
-    /// Open `route`. An unknown or a demo screen outside `--demo` keeps the open one.
+    /// Open `route`. An unknown or a demo screen outside `--demo` keeps the open one. The open
+    /// runs at the end of the current effect cycle, so a screen calls it from its own handler
+    /// (a key or a click of the screen runs inside an update of its view, and the leave and the
+    /// open update that view): the route changes after the handler returned.
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_route(route, false, window, cx);
+        cx.defer_in(window, move |this, window, cx| {
+            this.open_route(route, false, window, cx);
+        });
     }
 
     fn open_route(
@@ -650,6 +703,129 @@ impl AppView {
         if let Some(focus) = self.focus.get(&self.route.screen()) {
             window.focus(focus, cx);
         }
+    }
+
+    /// A left release over `bar`: the open screen gets the focus back when the press began in
+    /// that bar and the queue is closed. A drag from a field or a slider that ends over a bar
+    /// keeps the focus where it is, and so does the click on the Queue button that opened the
+    /// queue (the popup has the focus).
+    fn bar_released(&mut self, bar: Bar, window: &mut Window, cx: &mut Context<Self>) {
+        let pressed = self.bar_press.take() == Some(bar);
+        if pressed && !self.model.read(cx).popups(cx).queue {
+            self.focus_screen(window, cx);
+        }
+    }
+
+    /// The Keys list or the queue opened or closed: the queue popup hears it
+    /// ([`queue::QueuePopup::shown`]), and its focus and its close motion follow.
+    fn follow_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.model.read(cx).popups(cx).queue;
+        if open != self.queue_open {
+            self.queue_open = open;
+            self.queue_changes += 1;
+            if open {
+                self.queue_opened(window, cx);
+            } else {
+                self.queue_closed(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The queue opened: the popup (built at the first open) takes the focus.
+    fn queue_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.queue_by_button = self.queue_button.is_focused(window);
+        self.queue_leaving = None;
+        let popup = match self.queue.clone() {
+            Some(popup) => popup,
+            None => {
+                let (model, app) = (self.model.clone(), cx.entity());
+                let popup = cx.new(|cx| queue::QueuePopup::new(model, app, window, cx));
+                self.queue = Some(popup.clone());
+                popup
+            }
+        };
+        popup.update(cx, |popup, cx| popup.shown(true, window, cx));
+    }
+
+    /// The queue closed. With the focus in the popup, the focus goes back to the Queue button
+    /// when the button opened the queue and a key closed it (`Queue.svelte` line 119), else to
+    /// the screen. With motion, the popup stays for its close motion, then goes.
+    fn queue_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(popup) = self.queue.clone() else {
+            return;
+        };
+        let inside = popup.focus_handle(cx).contains_focused(window, cx);
+        popup.update(cx, |popup, cx| popup.shown(false, window, cx));
+        if inside || window.focused(cx).is_none() {
+            if self.queue_by_button && window.last_input_was_keyboard() {
+                window.focus(&self.queue_button, cx);
+            } else {
+                self.focus_screen(window, cx);
+            }
+        }
+        if kit::motion_on(cx) {
+            let exit = kit::motion_duration(MotionToken::Exit);
+            self.queue_leaving = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(exit).await;
+                this.update(cx, |view, cx| {
+                    view.queue_leaving = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+    }
+
+    /// The queue popup above the status bar, while it is open or its close motion runs, with
+    /// the shutter of `Queue.svelte` line 194 (it shows from its bottom edge up, and goes back
+    /// down at the close).
+    fn queue_box(&self, open: bool, cx: &App) -> Option<AnyElement> {
+        let queue = self.queue.clone()?;
+        let measure = Rc::clone(&self.queue_height);
+        let body = div().relative().flex_none().child(queue).child(
+            canvas(
+                move |bounds, _, _| measure.set(bounds.size.height),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        let place = div()
+            .absolute()
+            .right(px(theme::size::SPACE_2))
+            .bottom(px(theme::size::STATUSBAR_HEIGHT + theme::size::SPACE_2));
+        if !kit::motion_on(cx) {
+            return Some(place.child(body).into_any_element());
+        }
+        let full = self.queue_height.get();
+        let (name, token) = if open {
+            ("queue-shutter-in", MotionToken::Enter)
+        } else {
+            ("queue-shutter-out", MotionToken::Exit)
+        };
+        let shutter = div()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .overflow_hidden()
+            .child(body)
+            .with_animation(
+                ElementId::NamedInteger(name.into(), self.queue_changes),
+                kit::motion_animation(token, !open),
+                move |el, t| {
+                    let shown = if open { t } else { 1.0 - t };
+                    let el = el.opacity(shown);
+                    if full > px(0.0) {
+                        el.h(full * shown)
+                    } else {
+                        el
+                    }
+                },
+            );
+        Some(place.child(shutter).into_any_element())
     }
 
     /// The word, the data item and the folder of the data item of `screen` in the status bar
@@ -771,21 +947,23 @@ impl Render for AppView {
         let popups = self.model.read(cx).popups(cx);
         let setup = self.route.screen() == ScreenId::Setup;
         let screen = self.views.get(&self.route.screen()).cloned();
-        if popups.queue && self.queue.is_none() {
-            let model = self.model.clone();
-            self.queue = Some(
-                cx.new(|cx| queue::QueuePopup::new(model, window, cx))
-                    .into(),
-            );
-        }
         let library = cx.entity();
         let settings = cx.entity();
         let keys_model = self.model.clone();
         let queue_model = self.model.clone();
         let close_model = self.model.clone();
-        let (top_click, status_click) = (cx.entity(), cx.entity());
+        let press = cx.entity();
+        let (top_down, top_up) = (cx.entity(), cx.entity());
+        let (status_down, status_up) = (cx.entity(), cx.entity());
         let popup = popups.keys || popups.queue;
+        let queue = (popups.queue || self.queue_leaving.is_some())
+            .then(|| self.queue_box(popups.queue, cx))
+            .flatten();
         kit::root("app", window, cx)
+            // Each left press starts outside the bars until a bar takes it.
+            .capture_any_mouse_down(move |_, _, cx| {
+                press.update(cx, |app, _| app.bar_press = None);
+            })
             .on_action(move |_: &GoLibrary, window, cx| {
                 library.update(cx, |app, cx| {
                     if app.route.screen() != ScreenId::Setup {
@@ -821,13 +999,17 @@ impl Render for AppView {
                 });
             })
             // A click in the top bar or the status bar gives the focus back to the screen, so
-            // its keys go on (the Svelte app takes them on the window).
+            // its keys go on (the Svelte app takes them on the window): only a press that began
+            // in that bar, and not while the queue is open.
             .child(
                 div()
                     .flex_none()
                     .w_full()
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        top_down.update(cx, |app, _| app.bar_press = Some(Bar::Top));
+                    })
                     .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                        top_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                        top_up.update(cx, |app, cx| app.bar_released(Bar::Top, window, cx));
                     })
                     .child(
                         AnyView::from(self.top_bar.clone()).cached(
@@ -860,8 +1042,13 @@ impl Render for AppView {
                         div()
                             .flex_none()
                             .w_full()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                status_down.update(cx, |app, _| app.bar_press = Some(Bar::Status));
+                            })
                             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                                status_click.update(cx, |app, cx| app.focus_screen(window, cx));
+                                status_up.update(cx, |app, cx| {
+                                    app.bar_released(Bar::Status, window, cx);
+                                });
                             })
                             .child(
                                 AnyView::from(self.status_bar.clone()).cached(
@@ -881,15 +1068,7 @@ impl Render for AppView {
                                 .child(self.keys_list(cx)),
                         )
                     })
-                    .when(popups.queue, |el| {
-                        el.children(self.queue.clone().map(|queue| {
-                            div()
-                                .absolute()
-                                .right(px(theme::size::SPACE_2))
-                                .bottom(px(theme::size::STATUSBAR_HEIGHT + theme::size::SPACE_2))
-                                .child(queue)
-                        }))
-                    })
+                    .children(queue)
                     .child(self.snackbar.clone()),
             )
     }

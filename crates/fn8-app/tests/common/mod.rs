@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fn8_app::model::{AppModel, Startup, quiet_app};
-use fn8_app::shell::{AppView, Route};
+use fn8_app::screens::editor::{EditorState, EditorView};
+use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_ui::{Backend, MockBackend};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
@@ -177,4 +178,66 @@ pub fn themed_mock(dark: bool) -> MockBackend {
     mock.write_config(&config)
         .expect("the mock writes its config");
     mock
+}
+
+/// The window of the app on the editor of the first clip of the mock: the base of a test of
+/// an editor package (WP-GP6, WP-GP7, WP-GP8). `app` ends the app in a test
+/// (`shell::end_app`). A mock clip has no video file.
+pub struct EditorApp<'a> {
+    /// The mock backend.
+    pub mock: Arc<MockBackend>,
+    /// The app of the model.
+    pub app: Arc<fn8_ui::AppState>,
+    /// The model.
+    pub model: Entity<AppModel>,
+    /// The window.
+    pub view: Entity<AppView>,
+    /// The shared state of the editor.
+    pub state: Entity<EditorState>,
+    /// The path of the clip.
+    pub path: std::path::PathBuf,
+    /// The length of the clip in ms.
+    pub duration: f64,
+    /// The window context.
+    pub cx: &'a mut VisualTestContext,
+}
+
+/// The editor of a window on the first clip of a new mock ([`EditorApp`]).
+pub fn editor_app(cx: &mut TestAppContext) -> EditorApp<'_> {
+    init(cx);
+    let mock = Arc::new(MockBackend::new());
+    let app = quiet_app(Arc::clone(&mock));
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0)
+        .meta;
+    let route = Route::Editor {
+        path: clip.path.clone(),
+    };
+    let view_model = model.clone();
+    let (view, cx) =
+        cx.add_window_view(move |window, cx| AppView::new(view_model, route, false, window, cx));
+    cx.run_until_parked();
+    let state = editor_state(cx, &view);
+    EditorApp {
+        mock,
+        app,
+        model,
+        view,
+        state,
+        path: clip.path,
+        duration: f64::from(clip.duration_ms),
+        cx,
+    }
+}
+
+/// The shared state of the editor of the window `view` (the editor was opened once).
+pub fn editor_state(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<EditorState> {
+    view.read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
+        .expect("the editor")
+        .downcast::<EditorView>()
+        .expect("an editor view")
+        .read_with(cx, |editor, _| editor.state().clone())
 }

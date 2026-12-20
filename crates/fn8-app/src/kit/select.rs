@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::menu::{
@@ -16,6 +16,75 @@ use super::menu::{
 use super::{Icon, Look, StyleExt as _, child_id, data, focus_ring, key, text, use_focus};
 use crate::icons::IconName;
 use crate::theme::{font, size, theme};
+
+/// The button of a select (`.select`): the value `label` as data and the arrow down, the key
+/// context `CONTROL`. A click opens or closes the menu of `closer`, Up and Down open it on the
+/// item `first`. A [`Select`] and a [`super::MenuButton::select`] draw it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_button(
+    id: &ElementId,
+    aria: SharedString,
+    label: SharedString,
+    open: bool,
+    disabled: bool,
+    look: Look,
+    focus: &FocusHandle,
+    closer: &Closer,
+    first: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let c = theme(cx).colors;
+    let ring = focus_ring(focus, size::LINE, look, window, cx);
+    let (border, fg) = if disabled {
+        (c.stroke, c.text_disabled)
+    } else {
+        (c.stroke_control, c.text)
+    };
+    let click_closer = closer.clone();
+    let key_state = closer.state.clone();
+    let key_focus = closer.menu_focus.clone();
+    let selector = id.to_string();
+    div()
+        .id(child_id(id, "button"))
+        .debug_selector(|| selector)
+        .role(Role::ComboBox)
+        .aria_label(aria)
+        .aria_value(label.clone())
+        .aria_expanded(open)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(size::SPACE_2))
+        .min_w(px(88.0))
+        .h(px(size::CONTROL_HEIGHT))
+        .px(px(size::SPACE_2))
+        .border(px(size::LINE))
+        .border_color(border)
+        .bg(c.control)
+        .text_color(fg)
+        .type_style(font::BODY)
+        .whitespace_nowrap()
+        .when(!disabled, |el| {
+            el.key_context(super::CONTROL)
+                .track_focus(&focus.clone().tab_stop(true))
+                .cursor_pointer()
+                .hover(|s| s.border_color(c.text))
+                .on_click(move |_, window, cx| {
+                    toggle_menu(&click_closer, first, window, cx);
+                })
+                .on_key_down(move |event, window, cx| {
+                    if matches!(key(event), Some("up" | "down")) {
+                        cx.stop_propagation();
+                        open_menu(&key_state, &key_focus, first, window, cx);
+                    }
+                })
+        })
+        .child(data(child_id(id, "value"), label))
+        .child(Icon::new(IconName::Down, fg))
+        .children(ring)
+}
 
 /// A change callback.
 type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -107,12 +176,10 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
 
 impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = theme(cx).colors;
         let state = window.use_keyed_state(child_id(&self.id, "menu-state"), cx, |_, _| {
             MenuState::default()
         });
-        let button_id = child_id(&self.id, "button");
-        let focus = use_focus(&button_id, window, cx);
+        let focus = use_focus(&child_id(&self.id, "button"), window, cx);
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
         let label = self
             .options
@@ -175,54 +242,19 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             )
             .list(self.list)
         });
-        let ring = focus_ring(&focus, size::LINE, self.look, window, cx);
-        let (border, fg) = if self.disabled {
-            (c.stroke, c.text_disabled)
-        } else {
-            (c.stroke_control, c.text)
-        };
-        let click_closer = closer.clone();
-        let key_state = state.clone();
-        let key_focus = menu_focus.clone();
-        let button = div()
-            .id(button_id.clone())
-            .debug_selector(|| self.id.to_string())
-            .role(Role::ComboBox)
-            .aria_label(self.aria.clone())
-            .aria_value(label.clone())
-            .aria_expanded(open)
-            .relative()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(size::SPACE_2))
-            .min_w(px(88.0))
-            .h(px(size::CONTROL_HEIGHT))
-            .px(px(size::SPACE_2))
-            .border(px(size::LINE))
-            .border_color(border)
-            .bg(c.control)
-            .text_color(fg)
-            .type_style(font::BODY)
-            .whitespace_nowrap()
-            .when(!self.disabled, |el| {
-                el.key_context(super::CONTROL)
-                    .track_focus(&focus.tab_stop(true))
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(c.text))
-                    .on_click(move |_, window, cx| {
-                        toggle_menu(&click_closer, first, window, cx);
-                    })
-                    .on_key_down(move |event, window, cx| {
-                        if matches!(key(event), Some("up" | "down")) {
-                            cx.stop_propagation();
-                            open_menu(&key_state, &key_focus, first, window, cx);
-                        }
-                    })
-            })
-            .child(data(child_id(&self.id, "value"), label))
-            .child(Icon::new(IconName::Down, fg))
-            .children(ring);
+        let button = select_button(
+            &self.id,
+            self.aria.clone(),
+            label,
+            open,
+            self.disabled,
+            self.look,
+            &focus,
+            &closer,
+            first,
+            window,
+            cx,
+        );
         opener_area(div().id(self.id.clone()), &state, cx)
             .relative()
             .flex_none()

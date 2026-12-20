@@ -8,8 +8,9 @@
 //! WP-GP8).
 //!
 //! The layout of this file and its keys belong to WP-GP6: the header (Library, Prev, Next, the
-//! title, the facts, the tag, the size badge, `More`, then the slot [`EditorParts::save`]), the
-//! player column, the right panel with its 2 tabs, and the status bar data. A part package
+//! title, the facts, the tag, the size badge, then the slot [`EditorParts::save`] with `Keep`
+//! and `Copy`, then `More`: `Editor.svelte` lines 1693 to 1712), the player column, the right
+//! panel with its 2 tabs, and the status bar data. A part package
 //! fills only its own files and changes the shared state only through the methods of
 //! [`EditorState`] ([`state`]). A key whose action is in another part is an
 //! [`state::EditorOrder`].

@@ -590,7 +590,9 @@ pub(crate) fn below(opener: Bounds<Pixels>, end: bool, menu: Menu) -> impl IntoE
     )
 }
 
-/// The `...` button of a card or a toolbar, with its menu.
+/// The `...` button of a card or a toolbar, with its menu; or, with [`MenuButton::select`], a
+/// button with the look of a select whose menu has separators, data with a detail and
+/// disabled items (Settings > Clip > GPU, `Settings.svelte` lines 805 to 824).
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
@@ -599,6 +601,7 @@ pub struct MenuButton {
     icon: IconName,
     end: bool,
     disabled: bool,
+    select: Option<SharedString>,
 }
 
 impl MenuButton {
@@ -615,6 +618,7 @@ impl MenuButton {
             icon: IconName::More,
             end: false,
             disabled: false,
+            select: None,
         }
     }
 
@@ -627,6 +631,15 @@ impl MenuButton {
     /// A disabled button opens no menu.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The button has the look and the keys of a select (`.select`, a combo box): `value` as
+    /// data and the arrow down; Up and Down open the menu on the checked item. The items keep
+    /// their check marks, details, separators and disabled state. The menu opens above the
+    /// button when the window has no room below it.
+    pub fn select(mut self, value: impl Into<SharedString>) -> Self {
+        self.select = Some(value.into());
         self
     }
 }
@@ -653,6 +666,21 @@ impl RenderOnce for MenuButton {
             toggle_menu(&click_closer, first, window, cx);
         });
         let opener_bounds = opener_place(&state, shown, window, cx);
+        let select = self.select.clone().map(|value| {
+            super::select::select_button(
+                &self.id,
+                self.aria.clone(),
+                value,
+                open,
+                self.disabled,
+                super::Look::Rest,
+                &opener,
+                &closer,
+                first,
+                window,
+                cx,
+            )
+        });
         let menu = shown.then(|| {
             Menu::new(
                 child_id(&self.id, "menu"),
@@ -661,16 +689,19 @@ impl RenderOnce for MenuButton {
                 closer,
             )
         });
+        let button = match select {
+            Some(select) => select.into_any_element(),
+            None => IconButton::new(button_id, self.icon, self.aria.clone())
+                .with_focus(opener)
+                .expanded(open)
+                .disabled(self.disabled)
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+                .into_any_element(),
+        };
         opener_area(div().id(self.id.clone()), &state, cx)
             .relative()
             .flex_none()
-            .child(
-                IconButton::new(button_id, self.icon, self.aria.clone())
-                    .with_focus(opener)
-                    .expanded(open)
-                    .disabled(self.disabled)
-                    .on_click(move |event, window, cx| on_click(event, window, cx)),
-            )
+            .child(button)
             .children(menu.map(|menu| below(opener_bounds, self.end, menu)))
     }
 }

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use fn8_types::events::RecorderState;
 use fn8_ui::{ExportState, QueuedExport};
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::IconName;
@@ -101,12 +101,15 @@ pub struct StatusBar {
     data: Option<SharedString>,
     folder: Option<PathBuf>,
     keys: bool,
+    /// The focus handle of the Queue button: the shell gives the focus back to it after a
+    /// close of the queue that it opened.
+    queue_button: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl StatusBar {
-    /// The status bar of `model`.
-    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+    /// The status bar of `model`; `queue_button` is the focus handle of its Queue button.
+    pub fn new(model: Entity<AppModel>, queue_button: FocusHandle, cx: &mut Context<Self>) -> Self {
         let subscriptions = [
             PartKind::Jobs,
             PartKind::Popups,
@@ -122,6 +125,7 @@ impl StatusBar {
             data: None,
             folder: None,
             keys: true,
+            queue_button,
             _subscriptions: subscriptions,
         }
     }
@@ -215,6 +219,7 @@ impl Render for StatusBar {
         let keys_model = self.model.clone();
         let failed = matches!(queue, QueueView::Failed { .. });
         let queue_button = Button::new("queue", "Queue")
+            .with_focus(self.queue_button.clone())
             .size(ButtonSize::Small)
             .hint("Q")
             .title("Queue (Q)")

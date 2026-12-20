@@ -16,7 +16,7 @@ use fn8_app::kit::{
 use gpui::{
     AppContext as _, ClipboardItem, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, ParentElement as _, ScrollDelta, ScrollEvent, SharedString, Styled as _,
-    TestAppContext, div, point, px,
+    TestAppContext, div, point, prelude::FluentBuilder as _, px,
 };
 
 #[gpui::test]
@@ -1836,4 +1836,182 @@ fn a_percent_step_draws_the_view_of_the_bar_once_and_nothing_after_it(cx: &mut T
     assert!(frames < 30, "the motion of the fill never ended");
     assert!(drawn <= 9, "1 step drew the owner {drawn} times");
     println!("motion on: 1 step drew the owner {drawn} times in {frames} frames");
+}
+
+#[gpui::test]
+fn a_text_input_has_the_look_of_a_title_a_bare_field_or_a_typed_line(cx: &mut TestAppContext) {
+    use fn8_app::kit::InputLook;
+    let looks = [
+        InputLook::Box,
+        InputLook::Title,
+        InputLook::Bare(24.0),
+        InputLook::Line,
+    ];
+    let inputs: Vec<gpui::Entity<TextInput>> = looks
+        .iter()
+        .map(|look| {
+            let look = *look;
+            cx.new(move |cx| {
+                let mut input = TextInput::new("Name", cx);
+                input.set_text("GG", cx);
+                input.set_look(look, cx);
+                input
+            })
+        })
+        .collect();
+    let fields = inputs.clone();
+    let cx = open(cx, move |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .children(fields.iter().enumerate().map(|(index, field)| {
+                div()
+                    .id(SharedString::from(format!("look-{index}")))
+                    .debug_selector(move || format!("look-{index}"))
+                    // A bare field is as wide as its text; the others fill 240 px.
+                    .when(index != 2, |el| el.w(px(240.0)))
+                    .child(field.clone())
+            }))
+            .into_any_element()
+    });
+    cx.run_until_parked();
+    let bounds = |cx: &mut gpui::VisualTestContext, index: usize| {
+        let selector: &'static str = format!("look-{index}").leak();
+        cx.debug_bounds(selector).expect("a field")
+    };
+    let (boxed, title, bare, line) = (bounds(cx, 0), bounds(cx, 1), bounds(cx, 2), bounds(cx, 3));
+    assert_eq!(boxed.size.height, px(28.0), "the box of `.input`");
+    assert_eq!(title.size.height, px(20.0), "`.input--title` is 20 px high");
+    assert_eq!(
+        title.size.width,
+        px(240.0),
+        "the title takes the full width"
+    );
+    assert_eq!(line.size.height, px(20.0), "`.sub-edit` is 20 px high");
+    assert!(
+        (f32::from(bare.size.height) - 24.0 * 1.2).abs() <= 0.5,
+        "a bare field: a line of 1.2 em: {:?}",
+        bare.size.height
+    );
+    assert!(
+        bare.size.width > px(0.0) && bare.size.width < px(120.0),
+        "a bare field is as wide as its text: {:?}",
+        bare.size.width
+    );
+    let quads = cx.update(|window, _| window.painted_quads());
+    let scale = cx.update(|window, _| window.scale_factor());
+    let inside = |quad: &gpui::Quad, area: gpui::Bounds<gpui::Pixels>| {
+        let x = quad.bounds.origin.x.0 / scale;
+        let y = quad.bounds.origin.y.0 / scale;
+        x >= f32::from(area.origin.x) - 0.5
+            && y >= f32::from(area.origin.y) - 0.5
+            && x < f32::from(area.origin.x + area.size.width)
+            && y < f32::from(area.origin.y + area.size.height)
+    };
+    let bordered = |quad: &gpui::Quad| quad.border_widths.top.0 > 0.0;
+    assert!(
+        !quads.iter().any(|q| inside(q, bare) && bordered(q)),
+        "a bare field draws no box"
+    );
+    assert!(
+        quads
+            .iter()
+            .any(|q| inside(q, line) && bordered(q) && q.border_style == gpui::BorderStyle::Dashed),
+        "a typed line has a dashed border"
+    );
+    // The bare field grows with its text (`field-sizing: content`).
+    cx.update(|_, cx| inputs[2].update(cx, |input, cx| input.set_text("GG WP all", cx)));
+    cx.run_until_parked();
+    assert!(
+        bounds(cx, 2).size.width > bare.size.width,
+        "the bare field grew"
+    );
+}
+
+#[gpui::test]
+fn a_menu_button_with_the_look_of_a_select_keeps_its_items(cx: &mut TestAppContext) {
+    let runs = calls::<&'static str>();
+    let seen = Rc::clone(&runs);
+    let cx = open(cx, move |_, _| {
+        let (auto, card, basic) = (Rc::clone(&seen), Rc::clone(&seen), Rc::clone(&seen));
+        MenuButton::new(
+            "gpu",
+            "GPU",
+            vec![
+                Some(
+                    MenuItem::new("Auto", move |_, _| auto.borrow_mut().push("auto")).checked(true),
+                ),
+                Some(
+                    MenuItem::new("Radeon", move |_, _| card.borrow_mut().push("card"))
+                        .detail("AV1 · H.264")
+                        .checked(false),
+                ),
+                None,
+                Some(
+                    MenuItem::new("Basic", move |_, _| basic.borrow_mut().push("basic"))
+                        .detail("None")
+                        .checked(false)
+                        .disabled(true),
+                ),
+            ],
+        )
+        .select("Auto")
+        .into_any_element()
+    });
+    assert_eq!(
+        common::count_nodes(cx, "ComboBox", Some("GPU")),
+        1,
+        "the button is a select"
+    );
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("GPU"));
+    // Up and Down open the menu, as on a select; Down skips the separator and the disabled item.
+    keys(cx, "down");
+    assert!(tree(cx).contains("\"Menu\""), "Down opens the menu");
+    keys(cx, "down enter");
+    assert_eq!(*runs.borrow(), vec!["card"]);
+    // From Radeon, Down skips the separator and the disabled item: it wraps to Auto.
+    keys(cx, "down down down enter");
+    assert_eq!(*runs.borrow(), vec!["card", "auto"]);
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("GPU"),
+        "the focus goes back to the select"
+    );
+    click(cx, "gpu");
+    click(cx, "gpu-menu-item-3");
+    assert_eq!(
+        *runs.borrow(),
+        vec!["card", "auto"],
+        "a disabled item does nothing"
+    );
+}
+
+#[gpui::test]
+fn a_segment_has_a_help_glyph_that_is_its_own_tab_stop(cx: &mut TestAppContext) {
+    let cx = open(cx, move |_, _| {
+        Segmented::new(
+            "profile",
+            "Profile",
+            vec![
+                Segment::new(0u8, "Fluid").help("AV1 at 60 fps."),
+                Segment::new(1u8, "Sharp").help("AV1 with the largest picture."),
+            ],
+            Some(0),
+        )
+        .into_any_element()
+    });
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Fluid"));
+    keys(cx, "tab");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Help: Fluid"),
+        "the glyph of the cell"
+    );
+    assert_eq!(common::count_nodes(cx, "Tooltip", None), 1, "its tip shows");
+    // The unchecked cell is no Tab stop; its glyph is.
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Help: Sharp"));
 }

@@ -11,7 +11,7 @@
 
 mod shared;
 
-use fn8_types::config::{BufferMode, CaptureMode};
+use fn8_types::config::{BufferMode, CaptureMode, EncodeProfile};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
@@ -21,9 +21,9 @@ use gpui::{
 use crate::icons::IconName;
 use crate::kit::{
     self, Button, ButtonKind, ButtonSize, GridHandle, GridSection, Help, IconButton, InfoBar,
-    KeysList, KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea, Segment,
-    Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb, ThumbCache,
-    VirtualGrid, text,
+    InputLook, KeysList, KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea,
+    Segment, Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb,
+    ThumbCache, VirtualGrid, text,
 };
 use crate::model::{AppModel, Snack, SnackAction, SnackBadge};
 use crate::shell::{AppView, Screen, ScreenEntry, ScreenId, modes, screen_root};
@@ -102,6 +102,10 @@ pub struct LiveValues {
     pub gain: u8,
     /// The list tabs.
     pub list: &'static str,
+    /// The segmented control `Profile` with a help glyph after each cell.
+    pub profile: EncodeProfile,
+    /// The select-look menu `GPU`: `None` is `Auto`.
+    pub gpu: Option<&'static str>,
 }
 
 impl Default for LiveValues {
@@ -116,6 +120,8 @@ impl Default for LiveValues {
             volume: 40,
             gain: 65,
             list: "clips",
+            profile: EncodeProfile::Fluid,
+            gpu: None,
         }
     }
 }
@@ -127,6 +133,9 @@ pub struct Gallery {
     values: LiveValues,
     input: Entity<TextInput>,
     filled: Entity<TextInput>,
+    /// The 3 other looks of a text input: the title, a bare field over the video, a typed
+    /// subtitle line.
+    looks: [Entity<TextInput>; 3],
     cache: Entity<ThumbCache>,
     scroll: ScrollHandle,
     grid: GridHandle,
@@ -170,6 +179,19 @@ impl Screen for Gallery {
             input.set_text("Ace on Ascent", cx);
             input
         });
+        let look = |aria: &'static str, text: &'static str, look: InputLook| {
+            move |cx: &mut Context<TextInput>| {
+                let mut input = TextInput::new(aria, cx);
+                input.set_text(text, cx);
+                input.set_look(look, cx);
+                input
+            }
+        };
+        let looks = [
+            cx.new(look("Clip title", "Ace on Ascent", InputLook::Title)),
+            cx.new(look("Text", "GG", InputLook::Bare(24.0))),
+            cx.new(look("Words of line 1", "nice shot", InputLook::Line)),
+        ];
         Self {
             cache: ThumbCache::new(kit::THUMB_CACHE_SIZE, &model, cx),
             model,
@@ -177,6 +199,7 @@ impl Screen for Gallery {
             values: LiveValues::default(),
             input,
             filled,
+            looks,
             scroll: ScrollHandle::new(),
             grid: GridHandle::default(),
         }
@@ -192,6 +215,11 @@ impl Gallery {
     /// The text inputs: `Search` and `Title`.
     pub fn inputs(&self) -> (&Entity<TextInput>, &Entity<TextInput>) {
         (&self.input, &self.filled)
+    }
+
+    /// The text inputs of the other looks: the title, the bare field, the typed line.
+    pub fn input_looks(&self) -> &[Entity<TextInput>; 3] {
+        &self.looks
     }
 
     /// The scroll position of the gallery: it outlives a change of the screen.
@@ -433,6 +461,22 @@ impl Render for Gallery {
             Segmented::new("g-source", "Source", sources(), Some(v.source))
                 .on_change(set(&this, |v, mode| v.source = *mode))
                 .into_any_element(),
+            // A help glyph after each cell: `Profile` of Settings > Clip.
+            Segmented::new(
+                "g-profile",
+                "Profile",
+                vec![
+                    Segment::new(EncodeProfile::Fluid, "Fluid")
+                        .help("AV1 at 60 fps, and long clips get a smaller picture."),
+                    Segment::new(EncodeProfile::Sharp, "Sharp")
+                        .help("AV1 with the largest picture, and long clips drop to 30 fps."),
+                    Segment::new(EncodeProfile::Classic, "Classic")
+                        .help("H.264 plays on every phone and PC."),
+                ],
+                Some(v.profile),
+            )
+            .on_change(set(&this, |v, profile| v.profile = *profile))
+            .into_any_element(),
         ];
         let segmented_states = vec![
             Segmented::new(
@@ -483,6 +527,22 @@ impl Render for Gallery {
                     .into_any_element(),
             );
         }
+        let gpu_item = |name: Option<&'static str>, detail: &'static str, h264: bool| {
+            let gallery = this.clone();
+            let item = MenuItem::new(name.unwrap_or("Auto"), move |_, cx| {
+                gallery.update(cx, |gallery, cx| {
+                    gallery.values.gpu = name;
+                    cx.notify();
+                });
+            })
+            .checked(v.gpu == name)
+            .disabled(!h264);
+            Some(if name.is_some() {
+                item.detail(detail)
+            } else {
+                item
+            })
+        };
         let menus = vec![
             MenuButton::new(
                 "more",
@@ -495,6 +555,20 @@ impl Render for Gallery {
                     Some(MenuItem::new("Folder", |_, _| {}).disabled(true)),
                 ],
             )
+            .into_any_element(),
+            // A menu with the look of a select: Settings > Clip > GPU.
+            MenuButton::new(
+                "gpu",
+                "GPU",
+                vec![
+                    gpu_item(None, "", true),
+                    gpu_item(Some("NVIDIA GeForce RTX 4070"), "AV1 · H.264", true),
+                    gpu_item(Some("Intel UHD Graphics 770"), "H.264", true),
+                    gpu_item(Some("Microsoft Basic Display Adapter"), "None", false),
+                ],
+            )
+            .select(v.gpu.unwrap_or("Auto"))
+            .end()
             .into_any_element(),
         ];
         let sliders_live = vec![
@@ -515,6 +589,7 @@ impl Render for Gallery {
                 .disabled(true)
                 .into_any_element(),
         ];
+        let [title_look, bare_look, line_look] = self.looks.clone();
         let inputs = vec![
             div()
                 .id("in-search")
@@ -527,6 +602,33 @@ impl Render for Gallery {
                 .debug_selector(|| "in-title".into())
                 .w(px(240.0))
                 .child(self.filled.clone())
+                .into_any_element(),
+            // `.input--title`: the rename of a clip title.
+            div()
+                .id("in-look-title")
+                .debug_selector(|| "in-look-title".into())
+                .w(px(240.0))
+                .child(title_look)
+                .into_any_element(),
+            // `.video-text input`: a bare field of 24 px in the color of its parent.
+            div()
+                .id("in-look-bare")
+                .debug_selector(|| "in-look-bare".into())
+                .px(px(6.0))
+                .py(px(2.0))
+                .border(px(size::LINE))
+                .border_dashed()
+                .border_color(theme(cx).colors.text)
+                .text_color(theme(cx).colors.text)
+                .child(bare_look)
+                .into_any_element(),
+            // `.sub-edit`: a typed subtitle line in a row of the caption type.
+            div()
+                .id("in-look-line")
+                .debug_selector(|| "in-look-line".into())
+                .w(px(240.0))
+                .type_style(font::CAPTION)
+                .child(line_look)
                 .into_any_element(),
         ];
         let tab_items = || {

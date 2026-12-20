@@ -87,9 +87,10 @@ pub use grid::{
 };
 pub use help::{Help, Placement, Tip};
 pub use info::{InfoBar, KeysList, KindTag, Mark, MarkKind, SizeBadge, SnackbarView};
-pub use input::{TextInput, TextInputEvent};
+pub use input::{InputLook, TextInput, TextInputEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
 pub use motion::motion_on;
+pub(crate) use motion::{animation as motion_animation, duration as motion_duration};
 pub use scroll::ScrollArea;
 pub use select::{ListTabs, Select};
 pub use slider::Slider;

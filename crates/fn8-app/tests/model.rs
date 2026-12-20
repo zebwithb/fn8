@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{app, app_on, click, count_nodes, focused_name, keys, tree};
+use common::{
+    EditorApp, app, app_on, click, count_nodes, editor_app, editor_state, focused_name, keys, tree,
+};
 use fn8_app::model::{AppModel, PartKind};
 use fn8_app::shell::{AppView, Route, ScreenId};
 use fn8_types::config::BufferMode;
@@ -1544,53 +1546,6 @@ fn the_end_of_a_job_shows_its_snackbar_also_with_the_queue_never_open(cx: &mut T
     assert_eq!(snack(cx), None, "the queue is open");
 }
 
-/// The editor of a window on the first clip of the mock, with its app for the end.
-struct EditorApp<'a> {
-    mock: Arc<MockBackend>,
-    app: Arc<fn8_ui::AppState>,
-    model: Entity<AppModel>,
-    view: Entity<AppView>,
-    state: Entity<EditorState>,
-    path: std::path::PathBuf,
-    duration: f64,
-    cx: &'a mut VisualTestContext,
-}
-
-fn editor_app(cx: &mut TestAppContext) -> EditorApp<'_> {
-    common::init(cx);
-    let mock = Arc::new(MockBackend::new());
-    let app = quiet_app(Arc::clone(&mock));
-    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
-    let clip = mock
-        .list_clips(&fn8_ui::ClipFilter::default())
-        .expect("the mock clips")
-        .remove(0)
-        .meta;
-    let route = Route::Editor {
-        path: clip.path.clone(),
-    };
-    let view_model = model.clone();
-    let (view, cx) =
-        cx.add_window_view(move |window, cx| AppView::new(view_model, route, false, window, cx));
-    cx.run_until_parked();
-    let state = view
-        .read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
-        .expect("the editor")
-        .downcast::<EditorView>()
-        .expect("an editor view")
-        .read_with(cx, |editor, _| editor.state().clone());
-    EditorApp {
-        mock,
-        app,
-        model,
-        view,
-        state,
-        path: clip.path,
-        duration: f64::from(clip.duration_ms),
-        cx,
-    }
-}
-
 /// Trim the start of the clip of `state` to `start` ms: 1 commit.
 fn trim(cx: &mut VisualTestContext, state: &Entity<EditorState>, start: f64, duration: f64) {
     let changed = cx.update(|_, cx| {
@@ -1874,15 +1829,6 @@ fn a_key_of_a_screen_never_takes_the_key_of_a_focused_control(cx: &mut TestAppCo
         shell::screen_keys("Test", "ctrl-c"),
         "Test && !KeyCapture && !Popup"
     );
-}
-
-/// The shared state of the editor of the window `view`.
-fn editor_state(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<EditorState> {
-    view.read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
-        .expect("the editor")
-        .downcast::<EditorView>()
-        .expect("an editor view")
-        .read_with(cx, |editor, _| editor.state().clone())
 }
 
 #[gpui::test]
@@ -2250,5 +2196,146 @@ fn a_hold_of_the_store_also_holds_the_store_at_the_leave_and_at_the_end(cx: &mut
             .expect("the stored edits")
             .map(|edits| edits.start_ms),
         Some(1000)
+    );
+}
+
+/// Run `navigate(route)` inside an update of the view `V` of `screen`: what a key or a click
+/// of that screen does (`cx.listener`).
+fn navigate_from<V: 'static>(
+    cx: &mut VisualTestContext,
+    view: &Entity<AppView>,
+    screen: ScreenId,
+    route: Route,
+) {
+    cx.update(|window, cx| {
+        let screen = view
+            .read(cx)
+            .screen_view(screen)
+            .cloned()
+            .expect("the screen")
+            .downcast::<V>()
+            .unwrap_or_else(|_| panic!("the view of the screen"));
+        let app = view.clone();
+        screen.update(cx, |_, cx| {
+            app.update(cx, |app, cx| app.navigate(route, window, cx));
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_screen_navigates_from_its_own_handler(cx: &mut TestAppContext) {
+    use fn8_app::screens::library::LibraryView;
+    let mock = Arc::new(MockBackend::new());
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips");
+    let (a, b) = (clips[0].meta.path.clone(), clips[1].meta.path.clone());
+    let (_, model, view, cx) = app_on(cx, mock, Route::Library, false);
+    let route = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.route().clone());
+    // Enter on a card of the Library: the order of the grid for Prev and Next, then the editor.
+    let order = vec![a.clone(), b.clone()];
+    cx.update(|_, cx| model.update(cx, |m, cx| m.open_clip_from_list(&a, order, cx)));
+    navigate_from::<LibraryView>(
+        cx,
+        &view,
+        ScreenId::Library,
+        Route::Editor { path: a.clone() },
+    );
+    assert_eq!(route(cx), Route::Editor { path: a.clone() });
+    let state = editor_state(cx, &view);
+    assert_eq!(state.read_with(cx, |s, _| s.path().cloned()), Some(a));
+    // Page Down of the editor: the next clip, and the same screen opens again.
+    cx.update(|window, cx| {
+        let editor = view
+            .read(cx)
+            .screen_view(ScreenId::Editor)
+            .cloned()
+            .expect("the editor")
+            .downcast::<EditorView>()
+            .expect("an editor view");
+        let (app, model) = (view.clone(), model.clone());
+        editor.update(cx, |_, cx| {
+            let next = model
+                .update(cx, |m, cx| {
+                    m.step_clip(fn8_view::navigation::Step::Next, cx)
+                })
+                .expect("a next clip");
+            app.update(cx, |app, cx| {
+                app.navigate(Route::Editor { path: next }, window, cx)
+            });
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(route(cx), Route::Editor { path: b.clone() });
+    assert_eq!(state.read_with(cx, |s, _| s.path().cloned()), Some(b));
+    // Esc of the editor: the Library, with the focus.
+    navigate_from::<EditorView>(cx, &view, ScreenId::Editor, Route::Library);
+    assert_eq!(route(cx), Route::Library);
+    let focused = cx.update(|window, cx| {
+        view.read(cx)
+            .screen_focus(ScreenId::Library)
+            .is_some_and(|focus| focus.is_focused(window))
+    });
+    assert!(focused, "the Library has the focus");
+}
+
+#[gpui::test]
+fn the_queue_takes_the_focus_at_each_open_and_gives_it_back(cx: &mut TestAppContext) {
+    let (favorites, _) = library_keys(cx);
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let open = |cx: &mut VisualTestContext| model.read_with(cx, |m, cx| m.popups(cx).queue);
+    // `Q`: the popup takes the focus. Esc closes it, and the screen has the focus again.
+    keys(cx, "q");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Queue"),
+        "Q: the popup has the focus"
+    );
+    keys(cx, "escape");
+    assert!(!open(cx));
+    keys(cx, "f");
+    assert_eq!(
+        favorites.get(),
+        1,
+        "F after the close of a queue that Q opened"
+    );
+    // The Queue button: the popup takes the focus at its second open, also after the release
+    // over the status bar; Esc gives the focus back to the button.
+    click(cx, "queue");
+    assert!(open(cx), "the button opens the queue");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Queue"),
+        "the button: the popup has the focus"
+    );
+    keys(cx, "escape");
+    assert!(!open(cx));
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Queue: no exports"),
+        "the focus went back to the Queue button"
+    );
+}
+
+#[gpui::test]
+fn the_queue_stays_for_its_close_motion_then_goes(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    keys(cx, "q");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(tree(cx).contains("\"QUEUE\""));
+    keys(cx, "q");
+    assert!(!model.read_with(cx, |m, cx| m.popups(cx).queue));
+    assert!(
+        tree(cx).contains("\"QUEUE\""),
+        "the popup shows for its close motion"
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(
+        !tree(cx).contains("\"QUEUE\""),
+        "the popup goes after its close motion"
     );
 }
