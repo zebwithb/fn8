@@ -31,24 +31,37 @@ pub enum Request {
     },
     SaveNow,
     ReloadConfig,
-    /// The next press of the key of the test sends `Event::HotkeyPressed` and does not save:
-    /// the save key, or the long key when `long` (a press of the other key saves as usual).
-    /// The test ends after that press, after 10 s, on `CancelHotkeyTest`, or when the UI
-    /// disconnects. Then the key saves clips again. An app of an older version sends no
-    /// `long`: the save key.
+    /// The key test of `key` (Settings > Save `Test`, Settings > Audio `Test`). The next press
+    /// of the save key, the long key or the mark key sends `Event::HotkeyPressed` and does not
+    /// save or mark; the next key-down of the push-to-talk key sends it and opens the
+    /// microphone as usual. A press of another key works as usual. The test ends after that
+    /// press, after 10 s, on `CancelHotkeyTest`, or when the UI disconnects. A request without
+    /// `key` (an older app) tests the save key.
     TestHotkey {
         #[serde(default)]
-        long: bool,
+        key: TestKey,
     },
-    /// The test of the push-to-talk key (WP-MD5, `audio.push_to_talk_vk`): its next key-down
-    /// sends `Event::HotkeyPressed`, and the microphone opens as usual. The save keys save as
-    /// usual. The test ends as `TestHotkey` does.
-    TestTalkKey,
-    /// Ends a running `TestHotkey` or `TestTalkKey` at once.
+    /// Ends a running `TestHotkey` at once.
     CancelHotkeyTest,
     /// The recorder finishes a running save, then exits. `fn8-update.exe` sends it
     /// before it replaces the program files.
     Quit,
+}
+
+/// The key of a key test (`Request::TestHotkey`, and the command `test_hotkey` of the app).
+/// JSON: `save`, `long`, `talk`, `bookmark`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestKey {
+    /// The save key (`hotkey.save_vk`).
+    #[default]
+    Save,
+    /// The long key (`hotkey.long_vk`).
+    Long,
+    /// The push-to-talk key (`audio.push_to_talk_vk`, WP-MD5): the test waits for its key-down.
+    Talk,
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6).
+    Bookmark,
 }
 
 // One event for each change of the state, never in a hot loop: a `Box` would only change the
@@ -280,18 +293,20 @@ mod tests {
             serde_json::to_string(&Request::CancelHotkeyTest).unwrap(),
             r#"{"type":"cancel_hotkey_test"}"#
         );
-        assert_eq!(
-            serde_json::to_string(&Request::TestHotkey { long: true }).unwrap(),
-            r#"{"type":"test_hotkey","long":true}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Request::TestTalkKey).unwrap(),
-            r#"{"type":"test_talk_key"}"#
-        );
+        for (key, word) in [
+            (TestKey::Long, "long"),
+            (TestKey::Talk, "talk"),
+            (TestKey::Bookmark, "bookmark"),
+        ] {
+            let request = Request::TestHotkey { key };
+            let text = serde_json::to_string(&request).unwrap();
+            assert_eq!(text, format!(r#"{{"type":"test_hotkey","key":"{word}"}}"#));
+            assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        }
         // The request of an older app: the save key.
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"type":"test_hotkey"}"#).unwrap(),
-            Request::TestHotkey { long: false }
+            Request::TestHotkey { key: TestKey::Save }
         );
         assert_eq!(
             serde_json::to_string(&Request::Quit).unwrap(),

@@ -59,7 +59,8 @@ pub fn save_now(state: App<'_>) -> AppResult<()> {
     state.save_now()
 }
 
-/// Wait for one press of the save key, the long key or the push-to-talk key (`key`).
+/// Wait for one press of `key`: the save key, the long key, the push-to-talk key or the mark
+/// key. The recorder does not save or mark on it.
 #[tauri::command(async)]
 pub fn test_hotkey(state: App<'_>, key: TestKey) -> AppResult<HotkeyTestResult> {
     state.test_hotkey(key)

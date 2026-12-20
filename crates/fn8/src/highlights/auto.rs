@@ -10,6 +10,7 @@ use fn8_library::{Library, highlight_path};
 use fn8_types::Ticks;
 use fn8_types::highlight::{HighlightLabel, HighlightMark};
 
+use crate::bookmarks::offsets;
 use crate::save::{CutClip, SaveTarget, SavedClip, write_clip};
 use crate::win::local_stamp;
 
@@ -69,7 +70,8 @@ fn marks(highlights: &[Highlight], start: Ticks) -> Vec<HighlightMark> {
 }
 
 /// Writes the clip of `plan` (its packets in `cut`) into the folder `Highlights` of
-/// `target.out_dir` and adds its row to `library` with its label and its marks.
+/// `target.out_dir` and adds its row to `library` with its label, its marks and the presses of
+/// the mark key in `bookmarks` that it holds (WP-MD6).
 ///
 /// The label and the marks describe the file: a mark is the time of a highlight minus the
 /// time of the first video frame of the file. A file that starts after `plan.start` (the
@@ -84,6 +86,7 @@ pub fn save_highlight(
     library: &Library,
     target: &SaveTarget,
     since: Ticks,
+    bookmarks: &[Ticks],
 ) -> anyhow::Result<AutoSaved> {
     let end = cut.end();
     if switches
@@ -96,7 +99,8 @@ pub fn save_highlight(
         )));
     }
     let path = highlight_path(&target.out_dir, &target.game_name, local_stamp());
-    let (saved, meta) = write_clip(cut, &path, target, since)?;
+    let (saved, mut meta) = write_clip(cut, &path, target, since)?;
+    meta.bookmarks = offsets(bookmarks, saved.start, saved.duration);
     let highlights = shown(&plan.highlights, saved.start, end);
     let Some(label) = switches.label(&highlights) else {
         let _ = std::fs::remove_file(&path);
@@ -179,7 +183,7 @@ mod tests {
             ..target(dir.path())
         };
         let AutoSaved::Saved { saved, .. } =
-            save_highlight(cut, &plan, &switches, &library, &target, last).unwrap()
+            save_highlight(cut, &plan, &switches, &library, &target, last, &[]).unwrap()
         else {
             panic!("no clip");
         };
@@ -201,7 +205,8 @@ mod tests {
 
     /// A plan whose clip starts before the buffer: the file starts at the first keyframe of
     /// the ring, its marks count from that frame, and its label counts only the highlights
-    /// that it shows (WP-AC7, part 2.2).
+    /// that it shows (WP-AC7, part 2.2). The presses of the mark key count the same way
+    /// (WP-MD6): only those inside the file, from its first frame.
     #[test]
     fn the_label_and_the_marks_describe_the_file_that_exists() {
         let dir = tempfile::tempdir().unwrap();
@@ -225,9 +230,21 @@ mod tests {
         };
         let cut = cut_clip(&ring, &tracks, plan.end, plan.end - plan.start).unwrap();
         let since = last;
-        let AutoSaved::Saved { clip, .. } =
-            save_highlight(cut, &plan, &switches, &library, &target(dir.path()), since).unwrap()
-        else {
+        // 2 presses of the mark key: 1 before the file (in the plan, not in the buffer), 1 in it.
+        let presses = [
+            first - Ticks::from_secs(5),
+            first + Ticks::from_millis(3_250),
+        ];
+        let AutoSaved::Saved { clip, .. } = save_highlight(
+            cut,
+            &plan,
+            &switches,
+            &library,
+            &target(dir.path()),
+            since,
+            &presses,
+        )
+        .unwrap() else {
             panic!("no clip");
         };
         assert_eq!(clip.label, HighlightLabel::Kills { count: 2 });
@@ -248,6 +265,11 @@ mod tests {
             "{:?}",
             clip.start - first
         );
+        let row = library.get(&clip.path).unwrap().unwrap();
+        assert_eq!(
+            row.bookmarks,
+            [(presses[1] - clip.start).as_millis() as u32]
+        );
     }
 
     /// A file that shows no highlight of the plan gives no clip and leaves no file.
@@ -267,8 +289,16 @@ mod tests {
             ..Switches::default()
         };
         let cut = cut_clip(&ring, &tracks, plan.end, plan.end - plan.start).unwrap();
-        let saved =
-            save_highlight(cut, &plan, &switches, &library, &target(dir.path()), last).unwrap();
+        let saved = save_highlight(
+            cut,
+            &plan,
+            &switches,
+            &library,
+            &target(dir.path()),
+            last,
+            &[],
+        )
+        .unwrap();
         assert!(matches!(saved, AutoSaved::NotSaved(_)), "{saved:?}");
         assert!(!library.highlights_folder().exists());
         assert!(library.all_highlights().unwrap().is_empty());

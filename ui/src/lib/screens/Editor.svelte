@@ -61,6 +61,7 @@
   import { approxTime, clipLength, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
   import { syncIndicator } from "../motion";
+  import { stepMark } from "../marks";
   import { neighborPath } from "../navigation";
   import { Player, type PlayerLanes } from "../player";
   import type {
@@ -1063,8 +1064,13 @@
 
   /** N and Shift+N: the playhead goes to the next or the previous highlight. */
   function jumpMark(step: 1 | -1) {
-    const times = (card?.highlight?.marks ?? []).map((mark) => mark.at_ms).sort((a, b) => a - b);
-    const next = step > 0 ? times.find((ms) => ms > playheadMs + 1) : times.findLast((ms) => ms < playheadMs - 1);
+    const next = stepMark((card?.highlight?.marks ?? []).map((mark) => mark.at_ms), playheadMs, step);
+    if (next !== undefined) seek(next);
+  }
+
+  /** B and Shift+B (WP-MD6): the playhead goes to the next or the previous press of the mark key. */
+  function jumpBookmark(step: 1 | -1) {
+    const next = stepMark(card?.bookmarks ?? [], playheadMs, step);
     if (next !== undefined) seek(next);
   }
 
@@ -1320,7 +1326,8 @@
       }
       return;
     }
-    const target = event.target as HTMLElement;
+    // A key event sent to `window` or `document` has no element target: count it as the page body.
+    const target = event.target instanceof HTMLElement ? event.target : document.body;
     const typing =
       (target instanceof HTMLInputElement && (target.type === "text" || target.type === "number" || target.type === "search")) ||
       target instanceof HTMLTextAreaElement ||
@@ -1376,6 +1383,7 @@
     } else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
     else if (lower === "f") void setFavorite();
     else if (lower === "n") jumpMark(event.shiftKey ? -1 : 1);
+    else if (lower === "b") jumpBookmark(event.shiftKey ? -1 : 1);
     else if (lower === "k" && card && isListed(card)) void keepNow();
     else if (key === "F2") renaming = true;
     else if (key === "Delete" && (selectedText !== null || selectedLine !== null)) removeTool();
@@ -2040,6 +2048,7 @@
         oncolumns={(n) => (columns = n)}
         marks={card?.highlight?.marks ?? []}
         onmark={seek}
+        bookmarks={card?.bookmarks ?? []}
         workspace={workspaceView}
         actions={{
           onfold: (number) => setLayout(unfoldedSpeakers.includes(number) ? unfoldedSpeakers.filter((n) => n !== number) : [...unfoldedSpeakers, number], clipUnfolded),

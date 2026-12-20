@@ -1364,9 +1364,12 @@ mod tests {
         ] {
             assert!(check.findings.iter().any(|f| f.group == group), "{group:?}");
         }
-        // The JSON keys and words of the window.
+        // The JSON keys and words of the window. The order of the keys of a `Value` depends
+        // on a feature of `serde_json` that another crate of the workspace can turn on
+        // (`preserve_order`, with GPUI), so the test sorts them.
         let json = serde_json::to_value(&check.findings[0]).unwrap();
-        let keys: Vec<&String> = json.as_object().unwrap().keys().collect();
+        let mut keys: Vec<&String> = json.as_object().unwrap().keys().collect();
+        keys.sort();
         assert_eq!(keys, ["detail", "fix", "group", "id", "level", "name"]);
         assert_eq!(json["level"], "blocks");
         assert_eq!(

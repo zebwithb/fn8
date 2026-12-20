@@ -115,6 +115,7 @@ export function listedClip(root: string, stampOrMs: string | number, game: strin
     favorite: false,
     title: null,
     tracks: structuredClone(TRACKS),
+    bookmarks: [],
     edited: null,
     last_target: null,
     highlight: { label, marks: marksOf(label), listed: true, kept: false },

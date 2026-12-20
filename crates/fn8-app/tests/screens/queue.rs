@@ -59,6 +59,7 @@ fn sample_clip(
         favorite: false,
         title: title.map(str::to_owned),
         tracks: Vec::new(),
+        bookmarks: Vec::new(),
     });
     if edited {
         clip.edited = Some(EditedVersion {

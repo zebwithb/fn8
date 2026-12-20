@@ -29,4 +29,9 @@ pub struct ClipMeta {
     /// the clip has no tracks file (a clip from before WP-A4, or an export).
     #[serde(default)]
     pub tracks: Vec<TrackInfo>,
+    /// The presses of the mark key (WP-MD6) inside the clip, as milliseconds from the first
+    /// video frame of the file, in time order. The editor shows a tick at each. Empty for a
+    /// clip without a press, a clip from before WP-MD6, and an export.
+    #[serde(default)]
+    pub bookmarks: Vec<u32>,
 }

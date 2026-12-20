@@ -28,6 +28,9 @@ pub enum InputEvent {
     /// The push-to-talk key went up, or the stuck-key check of the listener found it up: the
     /// microphone closes after its release tail. `time` is the QPC time of the key event.
     TalkUp { time: Ticks },
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6) went down: mark the moment `time` (the QPC
+    /// time of the key event) for the next saves. It saves nothing.
+    BookmarkKey { time: Ticks },
 }
 
 /// The window that has focus.

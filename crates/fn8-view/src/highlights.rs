@@ -713,6 +713,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         });
         assert_eq!(card_label(&clip), None);
         clip.highlight = Some(ClipHighlight {

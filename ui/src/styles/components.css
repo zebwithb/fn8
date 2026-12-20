@@ -3849,6 +3849,37 @@ button.job-name:hover {
   pointer-events: none;
 }
 
+/* A press of the mark key (WP-MD6): a short tick inside the top edge of the video row, so it never
+   covers a lane above the video or the ruler. The button is 10 px wide for the pointer; the tick is its
+   2 px middle, with the 2 tones of the playhead so that it shows on each picture. In `.tl-over` it
+   comes after `.tl-drop` and `.kept`: a removed range does not dim it. A click moves the playhead. */
+.bookmark-tick {
+  position: absolute;
+  top: var(--tl-top);
+  width: 10px;
+  height: 12px;
+  margin-left: -5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.bookmark-tick::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  content: "";
+}
+
+.bookmark-tick:hover::before {
+  left: 3px;
+  width: 4px;
+}
+
 /* ---------- PC check, buffer health (design/v2/spec.md section 21, copied from design/v2/components.css) ---------- */
 
 /* The button Run of the row Last run. Its 2 words, Run and Running, get the same width,

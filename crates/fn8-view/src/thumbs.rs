@@ -80,6 +80,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         })
     }
 

@@ -198,19 +198,25 @@ describe("formats", () => {
     expect([mouseButtonToVk(3), mouseButtonToVk(4), mouseButtonToVk(0), mouseButtonToVk(2)]).toEqual([0x05, 0x06, null, null]);
   });
 
-  test("the clash check of the 3 keys: same chord for save and long, same main key for push to talk (WP-MD5)", () => {
-    const keys = { save: { vk: 0x77, mods: 0 }, long: { vk: 0x77, mods: 1 }, talk: { vk: 0x05, mods: 0 } };
+  test("the clash check of the 4 keys: same chord for save, long and mark, same main key for push to talk (WP-MD5, WP-MD6)", () => {
+    const keys = { save: { vk: 0x77, mods: 0 }, long: { vk: 0x77, mods: 1 }, talk: { vk: 0x05, mods: 0 }, bookmark: { vk: 0x78, mods: 4 } };
     // Save and long: only the same chord clashes.
     expect(keyClash("long", { vk: 0x77, mods: 0 }, keys)).toBe("save");
     expect(keyClash("long", { vk: 0x77, mods: 4 }, keys)).toBeNull();
     expect(keyClash("save", { vk: 0x77, mods: 1 }, keys)).toBe("long");
     // Push to talk: the same main key clashes whatever the modifiers (fn8_input ignores such a key).
     expect(keyClash("talk", { vk: 0x77, mods: 4 }, keys)).toBe("save");
-    expect(keyClash("talk", { vk: 0x78, mods: 0 }, keys)).toBeNull();
+    expect(keyClash("talk", { vk: 0x79, mods: 0 }, keys)).toBeNull();
     expect(keyClash("save", { vk: 0x05, mods: 2 }, keys)).toBe("talk");
     expect(keyClash("long", { vk: 0x05, mods: 0 }, keys)).toBe("talk");
+    // The mark key: the same chord as save or long, and the main key of push to talk.
+    expect(keyClash("bookmark", { vk: 0x77, mods: 1 }, keys)).toBe("long");
+    expect(keyClash("bookmark", { vk: 0x77, mods: 2 }, keys)).toBeNull();
+    expect(keyClash("bookmark", { vk: 0x05, mods: 8 }, keys)).toBe("talk");
+    expect(keyClash("talk", { vk: 0x78, mods: 0 }, keys)).toBe("bookmark");
+    expect(keyClash("save", { vk: 0x78, mods: 4 }, keys)).toBe("bookmark");
     // A key that is not set clashes with nothing; a key never clashes with itself.
-    expect(keyClash("talk", { vk: 0x78, mods: 0 }, { ...keys, long: { vk: 0x78, mods: 0 } })).toBe("long");
+    expect(keyClash("talk", { vk: 0x79, mods: 0 }, { ...keys, long: { vk: 0x79, mods: 0 } })).toBe("long");
     expect(keyClash("long", { vk: 0, mods: 0 }, { ...keys, long: { vk: 0, mods: 0 }, talk: { vk: 0, mods: 0 } })).toBeNull();
     expect(keyClash("talk", { vk: 0x05, mods: 1 }, keys)).toBeNull();
   });

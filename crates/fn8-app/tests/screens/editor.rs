@@ -155,6 +155,7 @@ fn the_facts_of_the_clip_are_the_game_the_day_the_time_the_length_and_the_format
         favorite: false,
         title: None,
         tracks: Vec::new(),
+        bookmarks: Vec::new(),
     };
     let now = 1_796_416_233_000;
     // A PC at UTC+1.

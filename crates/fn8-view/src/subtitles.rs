@@ -798,6 +798,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: ids.iter().map(|&id| TrackInfo::new(id, 2)).collect(),
+            bookmarks: Vec::new(),
         };
         assert_eq!(voices_of(&clip(&[])), [VoiceTrack::Mix]);
         assert_eq!(

@@ -1092,18 +1092,10 @@ pub struct DeletedClip {
     pub can_undo: bool,
 }
 
-/// The key of a key test (the command `test_hotkey`): the save key, the long key or the
-/// push-to-talk key (WP-MD5). JSON: `save`, `long`, `talk`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TestKey {
-    /// The save key (`hotkey.save_vk`).
-    Save,
-    /// The long key (`hotkey.long_vk`).
-    Long,
-    /// The push-to-talk key (`audio.push_to_talk_vk`): the test waits for its key-down.
-    Talk,
-}
+/// The key of a key test (the command `test_hotkey`): the rows `Key`, `Long key`, `Mark key`
+/// of Settings > Save and `Push to talk` of Settings > Audio. The one enum of the recorder's
+/// `Request::TestHotkey`. JSON: `save`, `long`, `talk`, `bookmark`.
+pub use fn8_types::ipc::TestKey;
 
 /// Result of running a hotkey test press (used in first run and settings).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
