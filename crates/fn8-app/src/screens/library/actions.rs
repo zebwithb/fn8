@@ -331,7 +331,12 @@ impl LibraryView {
         let Some(path) = self.renaming.take() else {
             return;
         };
-        let clip = self.clips.iter().find(|clip| clip.path == path);
+        // Also a clip that the filter of now does not list: a new filter can end the rename.
+        let clip = self
+            .clips
+            .iter()
+            .chain(&self.all)
+            .find(|clip| clip.path == path);
         let text = self.rename.read(cx).text().trim().to_owned();
         let title = (!text.is_empty()).then_some(text);
         let changed = save && clip.is_some_and(|clip| clip.title != title);

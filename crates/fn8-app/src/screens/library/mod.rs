@@ -1443,10 +1443,14 @@ impl LibraryView {
     }
 
     /// The `...` menu of the card of `path` closed with no item (Esc, Tab, a press outside):
-    /// the card takes the focus and the ring (`onmenuclose` of `Library.svelte` line 967).
+    /// the card takes the focus and the ring at once (`onmenuclose` of `Library.svelte` line
+    /// 967). A control that the press outside hit takes the focus after it, and keeps it: no
+    /// later frame gives the focus back to the card.
     fn menu_closed(&mut self, path: &Path, ran: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !ran && self.shown_now {
-            self.focus_card(Some(path.to_path_buf()), window, cx);
+            self.set_ring(path, cx);
+            let handle = self.card_focus(path, cx);
+            window.focus(&handle, cx);
         }
     }
 
@@ -1945,6 +1949,10 @@ impl LibraryView {
             Ok(image) => Still::Ready(image),
             Err(StillError::Stopped) => {
                 self.stills.remove(&version);
+                // The next draw starts the load again when the Library shows by now.
+                if self.shown_now {
+                    cx.notify();
+                }
                 return;
             }
             Err(error) => {

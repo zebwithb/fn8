@@ -798,6 +798,29 @@ fn a_card_whose_thumbnail_does_not_load_shows_its_frame_at_1_s(cx: &mut TestAppC
     std::fs::remove_dir_all(&folder).ok();
 }
 
+/// The pictures of the cards load only into the picture cache of the grid, which drops a
+/// picture that left the view (the grid is a `div` with `.image_cache(..)`, which gives its
+/// cache to the layout, the prepaint and the paint of the cards). The asset cache of the app
+/// keeps each load until the app ends: it must never get a thumbnail.
+#[gpui::test]
+fn a_thumbnail_loads_only_into_the_picture_cache_of_the_grid(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let (folder, files) = sample_copies("thumb-cache", &["a.webm"]);
+    let mut clips = mock_clips(&mock);
+    clips[0].meta.path = files[0].clone();
+    let thumb = folder.join("gone.jpg");
+    clips[0].thumb = Some(thumb.clone());
+    show(cx, &library, &mock, clips);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let resource = gpui::Resource::Path(thumb.into());
+    assert!(
+        !cx.update(|_, cx| cx.has_asset::<gpui::ImgResourceLoader>(&resource)),
+        "the asset cache of the app holds the thumbnail"
+    );
+    std::fs::remove_dir_all(&folder).ok();
+}
+
 #[gpui::test]
 fn a_card_whose_video_does_not_play_shows_broken_after_the_hover_until_the_next_open(
     cx: &mut TestAppContext,
@@ -1561,6 +1584,33 @@ fn esc_in_the_more_menu_gives_the_focus_to_the_card(cx: &mut TestAppContext) {
     common::keys(cx, "right");
     let name = common::focused_name(cx).expect("a focus");
     assert!(name.starts_with(&name_of(&clips[1])), "Right acts: {name}");
+}
+
+/// A rename ends with a save also when a new filter no longer lists its clip.
+#[gpui::test]
+fn a_rename_ends_with_a_save_when_a_new_filter_drops_its_clip(cx: &mut TestAppContext) {
+    let (mock, _, _, library, cx) = open(cx, Arc::new(MockBackend::new()));
+    let clips = mock_clips(&mock);
+    let clip = clips[0].path.clone();
+    focus(cx, &library, &clip);
+    common::keys(cx, "f2");
+    cx.simulate_input("Typed");
+    let storage = mock.storage_usage().expect("the storage");
+    let (listed, all) = (clips[1..].to_vec(), clips);
+    library.update_in(cx, |library, window, cx| {
+        library.apply(
+            listed,
+            all,
+            None,
+            storage,
+            ClipList::Clips,
+            Vec::new(),
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert_renamed(cx, &library, &mock, &clip, "a new filter");
 }
 
 #[gpui::test]
