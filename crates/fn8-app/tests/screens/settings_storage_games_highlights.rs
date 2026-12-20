@@ -13,7 +13,7 @@ use fn8_app::model::AppModel;
 use fn8_app::shell::{AppView, Route};
 use fn8_types::config::{Config, GameOverride};
 use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
-use fn8_types::ipc::{DiskState, DiskStatus, Status};
+use fn8_types::ipc::Status;
 use fn8_ui::types::UiEvent;
 use fn8_ui::{AppEvent, Backend, GameScan, MockBackend};
 use gpui::{
@@ -194,10 +194,16 @@ fn the_index_of_200_games_builds_the_rows_in_view_and_idles_after_a_scroll(
     );
     assert!(rows.contains(&"Game 001, Folder".to_owned()), "{rows:?}");
     assert!(tree(cx).contains("\"200\""), "the count of the index");
-    // The list fills the pane down to the status bar.
-    let list = cx.debug_bounds("game-row-0").expect("the first row");
+    // The list fills the pane down to the status bar: the rows that it built reach the bar
+    // (a list of the least height, 160 px, would build 5 rows).
+    let first = cx.debug_bounds("game-row-0").expect("the first row");
     let bar = cx.debug_bounds("statusbar").expect("the status bar");
-    assert!(list.top() < bar.top());
+    let end = first.top() + px(rows.len() as f32 * 32.0);
+    assert!(
+        end >= bar.top() - px(1.0),
+        "the built rows end at {end:?}, the status bar starts at {:?}",
+        bar.top()
+    );
     // The wheel scrolls the index, not the pane.
     let at = common::center(cx, "game-row-2");
     cx.simulate_event(ScrollEvent {
@@ -382,10 +388,14 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
         .cloned()
         .expect("the settings of Celeste");
     assert_eq!(own.microphone, Some(false));
-    // Esc closes the panel; the row has the tag `Custom` with its settings in the title.
+    // Esc closes the panel and gives the focus back to the switch of its row; the arrows go
+    // on from there. The row has the tag `Custom`.
     keys(cx, "escape");
     assert_eq!(count(cx, "Group", "Settings of Celeste"), 0);
-    assert!(tree(cx).to_lowercase().contains("custom"));
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Celeste"));
+    keys(cx, "down");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Counter-Strike 2"));
+    assert!(texts(cx).contains(&"CUSTOM".to_owned()), "{:?}", texts(cx));
     // `Reset` takes each row back to `Default`.
     click(cx, "game-game:folder:d:\\games\\celeste-more");
     keys(cx, "enter");
@@ -399,21 +409,52 @@ fn a_game_gets_its_own_settings_in_its_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_new_length_of_the_recorded_game_restarts_the_buffer(cx: &mut TestAppContext) {
+fn a_new_profile_of_the_recorded_game_restarts_the_buffer_and_other_changes_do_not(
+    cx: &mut TestAppContext,
+) {
     let (_, model, _, cx) = section(cx, "games", None, |_| {});
+    let own = |model: &Entity<AppModel>, cx: &mut VisualTestContext, path: &str| {
+        config(model, cx)
+            .games
+            .overrides
+            .get(path)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let restarts = |model: &Entity<AppModel>, cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, cx| model.buffer_restarts(cx))
+    };
+    // The microphone of the recorded game (the mock records Valorant): no restart.
+    click(cx, "game-game:riot:valorant.live-more");
+    keys(cx, "enter");
+    click(cx, "game-microphone-segment-1");
+    assert_eq!(
+        own(&model, cx, r"C:\Riot Games\Valorant").microphone,
+        Some(false)
+    );
+    assert!(!restarts(&model, cx), "the microphone restarts no buffer");
+    assert!(!tree(cx).contains("Buffer restarts"));
+    // The profile of a game that does not record: no restart.
+    keys(cx, "escape");
+    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    keys(cx, "enter");
+    click(cx, "game-profile-segment-2");
+    assert_eq!(
+        own(&model, cx, r"D:\Games\Celeste").profile,
+        Some(fn8_types::config::EncodeProfile::Sharp)
+    );
+    assert!(!restarts(&model, cx), "another game restarts no buffer");
+    // The profile of the recorded game: `Buffer restarts`.
+    keys(cx, "escape");
     click(cx, "game-game:riot:valorant.live-more");
     keys(cx, "enter");
     click(cx, "game-profile-segment-2");
     assert_eq!(
-        config(&model, cx)
-            .games
-            .overrides
-            .get(r"C:\Riot Games\Valorant")
-            .and_then(|own| own.profile),
+        own(&model, cx, r"C:\Riot Games\Valorant").profile,
         Some(fn8_types::config::EncodeProfile::Sharp)
     );
     assert!(tree(cx).contains("Buffer restarts"));
-    assert!(model.read_with(cx, |model, cx| model.buffer_restarts(cx)));
+    assert!(restarts(&model, cx));
 }
 
 #[gpui::test]
@@ -550,7 +591,16 @@ fn no_detection_shows_with_turn_off(cx: &mut TestAppContext) {
     send_status(&model, cx, lost_status());
     let text = tree(cx);
     assert!(text.contains("No detection"));
-    assert!(text.contains("Valorant · 20:30"));
+    // The time is local: the PC of the owner and the CI have other time zones.
+    let now = config(&model, cx);
+    let expected = fn8_view::highlights::lost_bar(
+        Some(&lost_status().highlights),
+        Some(&now.highlights),
+        fn8_app::model::local_offset_min(),
+    )
+    .expect("the bar")
+    .detail;
+    assert!(text.contains(&expected), "{expected}: {:?}", texts(cx));
     assert_eq!(
         count(cx, "ListItem", "Valorant, no detection"),
         1,
@@ -568,7 +618,7 @@ fn no_detection_shows_with_turn_off(cx: &mut TestAppContext) {
 // ---------- Storage ----------
 
 #[gpui::test]
-fn storage_shows_the_folder_the_cap_and_a_low_disk(cx: &mut TestAppContext) {
+fn storage_shows_the_folder_the_cap_and_no_disk_bar(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = section(cx, "storage", None, |config| {
         config.storage.cap_bytes = None;
     });
@@ -583,16 +633,286 @@ fn storage_shows_the_folder_the_cap_and_a_low_disk(cx: &mut TestAppContext) {
     assert_eq!(mock.audit_log().opened_folders.len(), 1);
     click(cx, "folder-change");
     assert!(tree(cx).contains("Not in demo"));
-    // A low disk.
+    // The bar of the drive shows in the Library only (`Settings.svelte` has none here).
     let mut status = fn8_ui::backend::sample_status();
-    status.disk = DiskStatus {
-        state: DiskState::Low,
-        free_bytes: 3_200_000_000,
-    };
+    status.disk.state = fn8_types::ipc::DiskState::Low;
     send_status(&model, cx, status);
-    let text = tree(cx);
-    assert!(text.contains("Disk low"), "the disk bar");
-    assert!(text.contains("3.2 GB"));
+    assert!(!tree(cx).contains("Disk low"));
+}
+
+#[gpui::test]
+fn the_storage_cap_takes_its_largest_value_and_never_wraps(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "storage", None, |config| {
+        config.storage.cap_bytes = Some(50_000_000_000);
+    });
+    // 1 GB more than a cap of bytes in a `u64` can hold: the field takes its largest value, the
+    // largest whole GB that the config file holds (a TOML integer is an `i64`).
+    click(cx, "number-Cap in GB");
+    keys(cx, "ctrl-a 1 8 4 4 6 7 4 4 0 7 4 enter");
+    assert!(!model.read_with(cx, |model, cx| model.config_not_saved(cx)));
+    let cap = config(&model, cx).storage.cap_bytes.expect("a cap");
+    assert_eq!(cap, 9_223_372_036_000_000_000);
+    // An empty field gives 50 GB (`valueAsNumber || 50`).
+    click(cx, "number-Cap in GB");
+    keys(cx, "ctrl-a backspace enter");
+    assert_eq!(config(&model, cx).storage.cap_bytes, Some(50_000_000_000));
+}
+
+#[gpui::test]
+fn the_highlights_cap_follows_the_svelte_rules(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "highlights", None, |config| {
+        config.highlights.enabled = true;
+        config.highlights.cap_bytes = 10_000_000_000;
+    });
+    // An empty field is 0, and `setCap` makes it the least cap: 1 GB.
+    click(cx, "number-Cap in GB");
+    keys(cx, "ctrl-a backspace enter");
+    assert_eq!(config(&model, cx).highlights.cap_bytes, 1_000_000_000);
+    // A cap above 100 GB is 100 GB.
+    click(cx, "number-Cap in GB");
+    keys(cx, "ctrl-a 1 5 0 enter");
+    assert_eq!(config(&model, cx).highlights.cap_bytes, 100_000_000_000);
+}
+
+#[gpui::test]
+fn highlights_and_storage_idle_with_no_input(cx: &mut TestAppContext) {
+    for slug in ["highlights", "storage"] {
+        let (_, _, _, cx) = section(cx, slug, None, |config| {
+            config.highlights.enabled = true;
+        });
+        cx.simulate_accessibility_activation();
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        let before = frame_number(cx);
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        assert_eq!(frame_number(cx), before, "{slug} drew frames while idle");
+    }
+}
+
+// ---------- The fixes of WP-GP10F: Games ----------
+
+#[gpui::test]
+fn a_second_click_on_add_game_closes_its_menu(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |_| {});
+    click(cx, "add-game");
+    assert_eq!(count(cx, "Menu", "Add game"), 1);
+    click(cx, "add-game");
+    assert_eq!(count(cx, "Menu", "Add game"), 0, "the second click closes it");
+    // The same for `More`.
+    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    assert_eq!(count(cx, "Menu", "More for Celeste"), 1);
+    click(cx, "game-game:folder:d:\\games\\celeste-more");
+    assert_eq!(count(cx, "Menu", "More for Celeste"), 0);
+}
+
+#[gpui::test]
+fn a_press_outside_the_menu_leaves_the_focus_where_it_went(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |_| {});
+    keys(cx, "a");
+    assert_eq!(count(cx, "Menu", "Add game"), 1);
+    click(cx, "auto-start");
+    assert_eq!(count(cx, "Menu", "Add game"), 0);
+    assert_eq!(focused_name(cx).as_deref(), Some("Auto start"));
+}
+
+#[gpui::test]
+fn up_in_the_menu_goes_on_to_the_last_item(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "games", None, |config| config.games.allow.clear());
+    // The first item is active; Up goes on to `Browse…`, whose picker a quiet model blocks.
+    keys(cx, "a up enter");
+    assert!(tree(cx).contains("Not in demo"));
+    assert!(config(&model, cx).games.allow.is_empty(), "no program added");
+}
+
+#[gpui::test]
+fn shift_f10_then_del_removes_nothing_behind_the_menu(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "games", None, |config| {
+        config.games.allow = vec!["osu!.exe".into()];
+    });
+    click(cx, "game-entry:osu!.exe-switch");
+    click(cx, "game-entry:osu!.exe-switch");
+    keys(cx, "shift-f10");
+    assert_eq!(count(cx, "Menu", "More for osu!.exe"), 1);
+    keys(cx, "delete pagedown");
+    assert_eq!(config(&model, cx).games.allow, vec!["osu!.exe".to_owned()]);
+    assert_eq!(count(cx, "Menu", "More for osu!.exe"), 1, "the menu stays");
+    keys(cx, "escape a");
+    assert_eq!(count(cx, "Menu", "Add game"), 1, "A opens Add game");
+}
+
+#[gpui::test]
+fn more_then_a_scroll_then_a_opens_add_game(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
+        config.games.allow.clear();
+    });
+    click(cx, "game-game:steam:1-more");
+    assert_eq!(count(cx, "Menu", "More for Game 001"), 1);
+    let at = common::center(cx, "game-row-8");
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-1600.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(count(cx, "Menu", "More for Game 001"), 0, "its row left");
+    keys(cx, "a");
+    assert_eq!(count(cx, "Menu", "Add game"), 1, "A opens Add game");
+}
+
+#[gpui::test]
+fn the_index_after_a_search_from_a_scrolled_place_shows_its_rows(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", Some(many_games(60)), |config| {
+        config.games.allow.clear();
+    });
+    let at = common::center(cx, "game-row-2");
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-4000.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(index_rows(cx).contains(&"Game 060, Folder".to_owned()));
+    // `Game 005` and `Game 050` to `Game 059`.
+    keys(cx, "/ 0 5");
+    assert!(tree(cx).contains("\"11/60\""));
+    assert_eq!(index_rows(cx).len(), 11, "{:?}", index_rows(cx));
+}
+
+#[gpui::test]
+fn the_index_after_a_maximize_builds_the_rows_that_fit(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", Some(many_games(200)), |config| {
+        config.games.allow.clear();
+    });
+    let small = index_rows(cx).len();
+    cx.simulate_resize(size(px(2560.0), px(1440.0)));
+    cx.run_until_parked();
+    let large = index_rows(cx).len();
+    let first = cx.debug_bounds("game-row-0").expect("the first row");
+    let bar = cx.debug_bounds("statusbar").expect("the status bar");
+    let fit = ((bar.top() - first.top()) / px(32.0)).ceil() as usize;
+    assert!(
+        large >= fit && large > small,
+        "{large} rows after the maximize, {fit} fit, {small} before"
+    );
+}
+
+#[gpui::test]
+fn the_index_is_1_tab_stop(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = section(cx, "games", None, |config| {
+        config.games.allow = vec!["osu!.exe".into()];
+        config.games.deny.clear();
+    });
+    keys(cx, "/ tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Add game"));
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Celeste"));
+    keys(cx, "tab");
+    let next = focused_name(cx).unwrap_or_default();
+    for inside in ["Record ", "Remove ", "More for "] {
+        assert!(!next.starts_with(inside), "a second Tab stop in the index: {next}");
+    }
+    // Back in the index, the row with the focus is the Tab stop.
+    keys(cx, "shift-tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Celeste"));
+    keys(cx, "end shift-tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Add game"));
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Valorant"));
+}
+
+#[gpui::test]
+fn a_locked_switch_keeps_the_focus_and_takes_no_change(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "games", None, |config| {
+        config.games.auto_arm = false;
+        config.games.allow.clear();
+    });
+    keys(cx, "/ tab tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Celeste"));
+    keys(cx, "space down");
+    assert!(config(&model, cx).games.deny.is_empty(), "Space changes nothing");
+    assert_eq!(focused_name(cx).as_deref(), Some("Record Counter-Strike 2"));
+    keys(cx, "shift-f10");
+    assert_eq!(count(cx, "Menu", "More for Counter-Strike 2"), 1);
+}
+
+#[gpui::test]
+fn no_key_of_the_lists_acts_behind_the_keys_list(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "games", None, |config| {
+        config.games.allow = vec!["osu!.exe".into()];
+    });
+    // 2 clicks: the switch of the row has the focus, and the program is on again.
+    click(cx, "game-entry:osu!.exe-switch");
+    click(cx, "game-entry:osu!.exe-switch");
+    keys(cx, "shift-/");
+    assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
+    keys(cx, "delete shift-f10 down");
+    assert_eq!(config(&model, cx).games.allow, vec!["osu!.exe".to_owned()]);
+    assert_eq!(count(cx, "Menu", "More for osu!.exe"), 0);
+    assert_eq!(focused_name(cx).as_deref(), Some("Record osu!.exe"));
+}
+
+#[gpui::test]
+fn no_arrow_of_the_highlights_list_acts_behind_the_keys_list(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = section(cx, "highlights", None, |config| {
+        config.highlights.enabled = true;
+    });
+    click(cx, "highlight-Overwatch 2-switch");
+    click(cx, "highlight-Overwatch 2-switch");
+    let first = focused_name(cx);
+    assert_eq!(first.as_deref(), Some("Highlights in Overwatch 2"));
+    keys(cx, "shift-/");
+    assert!(model.read_with(cx, |model, cx| model.popups(cx).keys));
+    keys(cx, "up");
+    assert_eq!(focused_name(cx), first);
+    keys(cx, "escape up");
+    assert_eq!(
+        focused_name(cx).as_deref(),
+        Some("Highlights in Valorant"),
+        "Up moves after the Keys list closed"
+    );
+}
+
+#[gpui::test]
+fn a_failed_write_shows_no_removed(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("fn8-app-gp10f-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).expect("the temp folder");
+    let file = folder.join("config.toml");
+    let mock = MockBackend::with_config_path(
+        file.clone(),
+        Arc::new(fn8_ui::RecordingRecycler::new()),
+    );
+    let mut config_file = mock.read_config().expect("the default config");
+    config_file.games.allow = vec!["osu!.exe".into(), "game.exe".into()];
+    mock.write_config(&config_file).expect("the first file");
+    let (_, model, view, cx) = app_on(cx, Arc::new(mock), Route::Library, false);
+    cx.simulate_resize(size(px(1280.0), px(800.0)));
+    go(cx, &view, Route::settings(Some("games")));
+    // The detail of the snackbar that shows.
+    let snack_detail = |model: &Entity<AppModel>, cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, cx| {
+            model
+                .snack(cx)
+                .and_then(|snack| snack.detail.clone())
+                .map(|detail| detail.to_string())
+        })
+    };
+    // A write that works shows `Removed`.
+    click(cx, "game-entry:game.exe-remove");
+    assert!(tree(cx).contains("\"Removed\""));
+    assert_eq!(snack_detail(&model, cx).as_deref(), Some("game.exe"));
+    assert_eq!(config(&model, cx).games.allow, vec!["osu!.exe".to_owned()]);
+    // Another program holds the file: the write fails (its `.part` file is a folder).
+    std::fs::create_dir_all(file.with_extension("toml.part")).expect("the blocking folder");
+    click(cx, "game-entry:osu!.exe-remove");
+    assert!(model.read_with(cx, |model, cx| model.config_not_saved(cx)));
+    assert_ne!(
+        snack_detail(&model, cx).as_deref(),
+        Some("osu!.exe"),
+        "Removed of a write that failed"
+    );
+    std::fs::remove_dir_all(&folder).ok();
 }
 
 // ---------- The GPU: pictures in hidden windows (`--ignored`) ----------
@@ -651,16 +971,6 @@ fn lost_status() -> Status {
             reason: LostReason::PictureShape,
             since_ms: 1_796_675_405_000,
         }),
-    };
-    status
-}
-
-/// The status with a low disk.
-fn low_disk_status() -> Status {
-    let mut status = fn8_ui::backend::sample_status();
-    status.disk = DiskStatus {
-        state: DiskState::Low,
-        free_bytes: 3_200_000_000,
     };
     status
 }
@@ -725,11 +1035,11 @@ const SHOTS: &[Shot] = &[
         keys: &[],
     },
     Shot {
-        name: "storage-low",
+        name: "storage",
         slug: "storage",
         config: |_| {},
         scan: None,
-        status: Some(low_disk_status),
+        status: None,
         keys: &[],
     },
 ];

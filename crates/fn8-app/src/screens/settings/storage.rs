@@ -29,10 +29,11 @@ pub const TIP_NO_CAP: &str = "No storage cap is set, so fn8 never deletes clips.
 pub const GB: u64 = 1_000_000_000;
 /// The cap that the switch `Cap` sets, and the value that the field shows with no cap.
 pub const DEFAULT_CAP: u64 = 50 * GB;
-/// The largest cap that the field takes, in GB: the largest whole GB in a `u64` of bytes. A
-/// larger typed value becomes this one, so the cap in bytes never wraps to a small cap (the
-/// Svelte app fails the write there).
-pub const MAX_CAP_GB: u64 = u64::MAX / GB;
+/// The largest cap that the field takes, in GB: the largest whole GB of bytes that the config
+/// file holds (a TOML integer is an `i64`). A larger typed value becomes this one, so the cap
+/// in bytes never wraps to a small cap and the write never fails (the Svelte app fails the
+/// write there).
+pub const MAX_CAP_GB: u64 = i64::MAX as u64 / GB;
 
 /// The cap in GB that the field shows for `cap_bytes`.
 pub fn cap_gb(cap_bytes: Option<u64>) -> f64 {
