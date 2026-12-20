@@ -2747,3 +2747,60 @@ fn a_fill_section_takes_the_pane_and_the_pane_scrolls_in_a_low_window(cx: &mut T
         "the wheel did not scroll the pane"
     );
 }
+
+#[gpui::test]
+fn a_reply_of_a_model_call_that_is_older_than_an_event_changes_nothing(cx: &mut TestAppContext) {
+    use fn8_app::model::ModelKind;
+    use fn8_subtitles::ModelState;
+    let (_, model, _, cx) = settings(cx);
+    cx.run_until_parked();
+    let speech = |cx: &mut VisualTestContext| model.read_with(cx, |m, cx| m.models(cx).speech);
+    let voice_before = model.read_with(cx, |m, cx| m.models(cx).voice);
+    let downloading = ModelState::Downloading {
+        done_bytes: 0,
+        total_bytes: 10,
+    };
+    let failed_fast = ModelState::None {
+        download_bytes: 10,
+        disk_bytes: 20,
+    };
+    // The real backend sends its events while the call runs: the call gives `Downloading`
+    // back, and the newer event of a fast end arrives before that reply.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.model_action(ModelKind::Speech, cx, move |_| Ok(downloading))
+                .detach();
+            m.handle_event(
+                AppEvent::Ui(UiEvent::SubtitleModel { model: failed_fast }),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(speech(cx), Some(failed_fast), "the newer event stays");
+    // With no event during the call (the mock sends none), the reply is the state.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.model_action(ModelKind::Speech, cx, move |_| Ok(downloading))
+                .detach();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(speech(cx), Some(downloading));
+    // An event of the other model does not hide the reply, and the other model keeps its state.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.model_action(ModelKind::Speech, cx, move |_| Ok(failed_fast))
+                .detach();
+            if let Some(voice) = voice_before {
+                m.handle_event(AppEvent::Ui(UiEvent::VoiceModel { model: voice }), cx);
+            }
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(speech(cx), Some(failed_fast));
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.models(cx).voice),
+        voice_before
+    );
+}
