@@ -246,6 +246,7 @@ impl TopBar {
                         .min_w_0()
                         .child(
                             div()
+                                .debug_selector(|| "status-game-box".into())
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
@@ -305,8 +306,12 @@ impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws += 1;
         let c = theme(cx).colors;
+        // `.status` has `flex-shrink: 1000` in the web page: the status alone gives way in a
+        // narrow bar. The brand, the tabs and the buffer switch keep their width.
         let brand = div()
+            .debug_selector(|| "topbar-brand".into())
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .w(px(56.0))
@@ -345,6 +350,7 @@ impl Render for TopBar {
         bar.child(
             div()
                 .id("tabs")
+                .flex_none()
                 .role(Role::Navigation)
                 .aria_label("Screens")
                 .flex()
@@ -354,7 +360,9 @@ impl Render for TopBar {
         .children(status)
         .child(
             div()
+                .debug_selector(|| "topbar-buffer".into())
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(size::SPACE_2))
                 .pr(px(size::SPACE_4))

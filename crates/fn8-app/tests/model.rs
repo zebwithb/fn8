@@ -3382,6 +3382,50 @@ fn the_top_bar_shows_the_tag_of_the_highlights(cx: &mut TestAppContext) {
     assert_eq!(count_nodes(cx, "Image", Some("Warning")), 1);
 }
 
+/// In a narrow window with a long game name and the lost detection, only the name of the game
+/// gives way: the brand, the tabs and the buffer switch keep the width that they have in a
+/// wide window, and the switch stays inside the bar (`.status` has `flex-shrink: 1000`).
+#[gpui::test]
+fn a_narrow_top_bar_shrinks_only_the_name_of_the_game(cx: &mut TestAppContext) {
+    use fn8_types::highlight::DetectionState;
+    let (_, model, _, cx) = app(cx, Route::Library, false);
+    let mut status = fn8_ui::backend::sample_status();
+    status.game = Some("Counter-Strike 2: Global Offensive Championship Edition".into());
+    status.highlights.state = DetectionState::Lost;
+    let widths = |cx: &mut VisualTestContext| {
+        [
+            "topbar-brand",
+            "tab-library",
+            "tab-settings",
+            "topbar-buffer",
+        ]
+        .map(|name| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .size
+                .width
+        })
+    };
+    let game_width = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("status-game-box")
+            .expect("the game")
+            .size
+            .width
+    };
+    cx.simulate_resize(size(px(1600.0), px(800.0)));
+    send_status(cx, &model, Some(status));
+    let wide = widths(cx);
+    assert_eq!(wide[0], px(56.0), "the brand");
+    let game_wide = game_width(cx);
+
+    cx.simulate_resize(size(px(800.0), px(500.0)));
+    cx.run_until_parked();
+    assert_eq!(widths(cx), wide, "the brand, the tabs and the switch");
+    let buffer = cx.debug_bounds("topbar-buffer").expect("the switch");
+    assert!(buffer.right() <= px(800.0), "the switch is in the bar");
+    assert!(game_width(cx) < game_wide, "the name of the game gives way");
+}
+
 /// The top bar and the status bar draw again only for a value that they show: a change of
 /// the config that they do not show, a status event that changes no shown value and a job step
 /// that keeps the percent draw neither (`StatusBar.svelte` and `TopBar.svelte` show derived

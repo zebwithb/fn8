@@ -1958,7 +1958,13 @@ fn the_list_starts_at_its_top_at_each_open(cx: &mut TestAppContext) {
 /// no change of the focus (a new offset of the scroll handle draws only with a notify).
 #[gpui::test]
 fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
-    let (_, model, _, cx) = common::app(cx, Route::Library, false);
+    let (_, model, view, cx) = common::app(cx, Route::Library, false);
+    // No motion: with motion on (the Windows setting decides it in a test), a moved row is
+    // drawn at its old place until the clock moves, and the clock of this test stands still.
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| m.update_config(|c| c.ui.motion = false, cx));
+    });
+    cx.run_until_parked();
     let done = forty_done_jobs();
     send_jobs(cx, &model, done.clone());
     keys(cx, "q");
@@ -1966,13 +1972,21 @@ fn down_on_the_last_row_scrolls_it_back_into_view(cx: &mut TestAppContext) {
         keys(cx, "down");
     }
     assert!(row_in_view(cx, 1), "the last row (job 1) shows");
-    // 10 queued jobs join at the top; Home scrolls the list to its top: the focused last row
-    // is out of view, and keeps the focus.
+    // 10 queued jobs join at the top: the open popup draws them with no other event, the
+    // last row goes below the view, and keeps the focus.
+    let popup = kept_popup(cx, &view);
+    let draws = popup.read_with(cx, |p, _| p.popup_draws());
     let mut more: Vec<QueuedExport> = (101..=110).map(queued_job).collect();
     more.extend(done);
     send_jobs(cx, &model, more);
-    keys(cx, "home");
-    assert!(!row_in_view(cx, 1), "the last row is out of view");
+    assert!(
+        popup.read_with(cx, |p, _| p.popup_draws()) > draws,
+        "the open popup draws the jobs that join"
+    );
+    assert!(
+        !row_in_view(cx, 1),
+        "the new jobs pushed the last row out of view"
+    );
     assert!(
         focused_name(cx).is_some_and(|name| name.starts_with("Clip 1,")),
         "the last row keeps the focus"
@@ -2787,12 +2801,15 @@ fn a_leaving_row_moves_8_px_to_the_right(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_click_during_the_close_motion_changes_nothing(cx: &mut TestAppContext) {
     let (mock, model, _, cx) = common::app(cx, Route::Library, false);
-    motion_on(cx);
+    // The config first: the shell sets the motion again at each change of the config, from
+    // `ui.motion` and the setting of Windows.
     cx.update(|_, cx| {
         model.update(cx, |m, cx| {
             m.update_config(|c| c.ui.wait_for_game = false, cx)
         });
     });
+    cx.run_until_parked();
+    motion_on(cx);
     send_jobs(cx, &model, vec![queued_job(1)]);
     keys(cx, "q");
     settle(cx);
